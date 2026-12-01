@@ -1,0 +1,8 @@
+# Architecture & Product Decisions (`DECISIONS.md`)
+
+1. **Repository root layout:** Cloned `https://github.com/samolubukun/NovaClip.git` directly into the workspace root (`<project-path>`) with remote `upstream` pointing to NovaClip, rather than nesting a `framely/` subdirectory inside `Framely/`.
+2. **Design system migration strategy (Phase 0 -> Phase 1):** Introduce Framely `--fr-*` CSS variables (`tokens.css`) and Google Fonts (`Inter` + `Space Grotesk`) in Phase 0 while mapping legacy NovaClip `--bg-*` / `--accent` variables to them so existing pages continue compiling until Phase 1 replaces the shell with the 4-screen core flow.
+3. **Theme toggling:** Default to dark theme (`:root`), expose `[data-theme="light"]` token overrides, and persist choice in `localStorage` (`framely_theme`).
+4. **Docker local STT fix:** Upstream `backend/crates/api/Cargo.toml` disables `vosk` and `whisper` features by default, which breaks zero-key local transcription in Docker. Enable `--features vosk,whisper` in `backend/Dockerfile` and pass `VOSK_LIB_DIR` to `models/vosk-linux-x86_64-0.3.45`.
+5. **Host toolchain gap handling:** On the current Windows host, Node.js, Python 3.11/3.13, FFmpeg, and `yt-dlp.exe` are installed, while `docker` and `cargo`/`rustc` are not installed. Phase 0 verifies everything possible locally (`frontend` install, `tsc -b`, `vite build`, `yt-dlp.exe`, `ffmpeg`) and keeps Rust/Docker changes clean and CI-checked.
+6. **Prototype isolation policy:** Nova Studio (Stock/AI B-roll, AI Shorts), Nova Edit, and YouTube Studio will be moved under a collapsed **Labs** menu (or clean Packaging tools where promoted) in Phase 1/8 so they never clutter or destabilize the 4-screen Clipper core flow.

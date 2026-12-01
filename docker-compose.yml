@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   api:
     build:
@@ -10,13 +8,18 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: sqlite:///app/data/novaclip.db
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
-      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      STT_PROVIDER: ${STT_PROVIDER:-whisper}
+      VOSK_MODEL_PATH: ${VOSK_MODEL_PATH:-/app/models/vosk-model-small-en-us-0.15}
+      WHISPER_MODEL_PATH: ${WHISPER_MODEL_PATH:-/app/models/ggml-base.bin}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
       WAVESPEED_API_KEY: ${WAVESPEED_API_KEY:-}
       UPLOADPOST_API_KEY: ${UPLOADPOST_API_KEY:-}
+      GIPHY_API_KEY: ${GIPHY_API_KEY:-}
       SPACES_ENDPOINT: ${SPACES_ENDPOINT:-}
       SPACES_KEY: ${SPACES_KEY:-}
       SPACES_SECRET: ${SPACES_SECRET:-}

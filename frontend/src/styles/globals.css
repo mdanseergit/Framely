@@ -1,45 +1,58 @@
 @import "tailwindcss";
+@import "./tokens.css";
 
 :root {
-  --bg-base:        #080808;
-  --bg-surface:     #0f0f0f;
-  --bg-elevated:    #161616;
-  --bg-card:        #111111;
-  --bg-input:       #0d0d0d;
-  --accent:         #FFE000;
-  --accent-dim:     #CCB400;
-  --accent-glow:    rgba(255, 224, 0, 0.15);
-  --accent-glow-lg: rgba(255, 224, 0, 0.08);
-  --text-primary:   #FFFFFF;
-  --text-secondary: #A0A0A0;
-  --text-muted:     #505050;
-  --text-on-accent: #000000;
-  --success:        #22c55e;
-  --error:          #ef4444;
-  --warning:        #f59e0b;
-  --info:           #3b82f6;
-  --border:         rgba(255,255,255,0.06);
-  --border-accent:  rgba(255,224,0,0.3);
-  --border-hover:   rgba(255,255,255,0.12);
-  --radius-sm:      6px;
-  --radius:         10px;
-  --radius-lg:      16px;
-  --radius-xl:      24px;
-  --radius-full:    9999px;
+  /* Legacy aliases mapped onto Framely tokens for Phase 0->1 transition */
+  --bg-base:        var(--fr-bg);
+  --bg-surface:     var(--fr-surface);
+  --bg-elevated:    var(--fr-surface-2);
+  --bg-card:        var(--fr-surface);
+  --bg-input:       var(--fr-surface-2);
+  --accent:         var(--fr-primary);
+  --accent-dim:     var(--fr-primary-hover);
+  --accent-glow:    var(--fr-primary-glow);
+  --accent-glow-lg: var(--fr-primary-soft);
+  --text-primary:   var(--fr-text);
+  --text-secondary: var(--fr-text-muted);
+  --text-muted:     var(--fr-text-muted);
+  --text-on-accent: #FFFFFF;
+  --success:        var(--fr-success);
+  --error:          var(--fr-danger);
+  --warning:        var(--fr-warning);
+  --info:           var(--fr-accent);
+  --border:         var(--fr-border);
+  --border-accent:  var(--fr-primary);
+  --border-hover:   var(--fr-text-muted);
+  --radius-sm:      8px;
+  --radius:         var(--fr-radius-control);
+  --radius-lg:      var(--fr-radius-card);
+  --radius-xl:      var(--fr-radius-card);
+  --radius-full:    var(--fr-radius-pill);
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { font-size: 16px; -webkit-font-smoothing: antialiased; scroll-behavior: smooth; }
-body { font-family: 'Inter', -apple-system, sans-serif; background-color: var(--bg-base); color: var(--text-primary); line-height: 1.6; min-height: 100vh; }
+body { font-family: var(--fr-font-ui); background-color: var(--fr-bg); color: var(--fr-text); line-height: 1.6; min-height: 100vh; }
 #root { min-height: 100vh; }
 
 ::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: var(--bg-surface); }
-::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--accent-dim); }
+::-webkit-scrollbar-track { background: var(--fr-surface); }
+::-webkit-scrollbar-thumb { background: var(--fr-border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--fr-primary); }
 
-h1,h2,h3,h4,h5,h6 { font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; }
+h1,h2,h3,h4,h5,h6 { font-family: var(--fr-font-heading); font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; }
 a { color: inherit; text-decoration: none; }
+
+:focus-visible { outline: none; box-shadow: var(--fr-focus-ring); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 .container { max-width: 1200px; margin: 0 auto; padding: 0 1.5rem; }
 

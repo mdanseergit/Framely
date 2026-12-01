@@ -2,16 +2,20 @@
 FROM rust:1.83-slim AS builder
 
 RUN apt-get update && apt-get install -y \
-    pkg-config libssl-dev libpq-dev \
+    pkg-config libssl-dev libpq-dev cmake build-essential libclang-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 COPY Cargo.toml ./
 COPY crates ./crates
 COPY migrations ./migrations
+COPY models/vosk-linux-x86_64-0.3.45 ./models/vosk-linux-x86_64-0.3.45
 
-# Build the API binary (it runs the worker pipeline in-process)
-RUN cargo build --release
+ENV VOSK_LIB_DIR=/build/models/vosk-linux-x86_64-0.3.45
+
+# Build API with local Vosk + Whisper STT enabled, and standalone worker
+RUN cargo build --release -p novaclip-api --features vosk,whisper && \
+    cargo build --release -p novaclip-worker --no-default-features --features vosk,whisper
 
 # API runtime (runs the full pipeline in-process, including Python AI reframe)
 FROM debian:bookworm-slim AS api
@@ -35,6 +39,8 @@ RUN apt-get update && apt-get install -y \
 WORKDIR /app
 COPY --from=builder /build/target/release/novaclip-api ./
 COPY --from=builder /build/migrations ./migrations
+COPY --from=builder /build/models/vosk-linux-x86_64-0.3.45/libvosk.so /usr/local/lib/libvosk.so
+RUN ldconfig
 COPY pinterest_scraper.py edge_tts_runner.py ./
 COPY novaclip_reframe ./novaclip_reframe
 COPY models/vosk-model-small-en-us-0.15 ./models/vosk-model-small-en-us-0.15

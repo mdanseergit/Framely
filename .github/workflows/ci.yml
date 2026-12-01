@@ -28,8 +28,24 @@ jobs:
           npx tsc -b
         working-directory: frontend
 
+      - name: Install Linux deps for Rust crates (whisper/vosk)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential libclang-dev pkg-config libssl-dev
+
       - name: Backend cargo check
-        run: cargo check -p novaclip-api -p novaclip-worker
+        env:
+          VOSK_LIB_DIR: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
+        run: |
+          cargo check -p novaclip-api --features vosk,whisper
+          cargo check -p novaclip-worker --no-default-features --features vosk,whisper
+        working-directory: backend
+
+      - name: Backend cargo test
+        env:
+          VOSK_LIB_DIR: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
+          LD_LIBRARY_PATH: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
+        run: cargo test -p novaclip-db -p novaclip-api --features vosk,whisper
         working-directory: backend
 
       - name: Frontend build (smoke)
