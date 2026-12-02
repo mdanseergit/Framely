@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** All Planned Steps Complete (Phase 0, Steps 0, A, B, C, D, E, F1–F4 Complete; Rust/Docker/Host-App Checks Marked UNVERIFIED)  
+**Current Step:** Live Stack Running & Verified (Backend `:8000` + Frontend `:5173` + MinGW GNU Build)  
 **Updated:** 2026-12-02
 
 ## Done
@@ -39,10 +39,15 @@
 - **Settings -> Agents (`F3`):** Wired `/api/v1/agents`, `/api/v1/agents/keys`, and `/api/v1/agents/logs` in `api.ts` and `Settings.tsx` (create API keys, list & revoke sessions, view tool logs, link to `/get-started`).
 - **Verification (`F4`):** Passed `tsc -b && vite build`, `tests/mcp/run_step_e_tests.mjs`, `tests/agents/run_step_f_tests.mjs`, `scripts/check-contrast.mjs`, forbidden-color `rg` check (0 matches), and Chrome CDP `scripts/capture-screens.mjs` across 24 viewports (`1440px` & `390px`) with interactive keyboard tab & Gemini CLI `httpUrl` assertions; recorded results in `docs/GETTING_STARTED_TEST.md`.
 
+## Live Native Run & Rust Toolchain Verification
+- Installed user-space `BrechtSanders.WinLibs.POSIX.MSVCRT` (GCC 16.2.0) and `rustup` `stable-x86_64-pc-windows-gnu` (`rustc 1.100.1`), using ASCII `CARGO_TARGET_DIR=%USERPROFILE%\.framely-target` so `dlltool`/MinGW avoids the non-ASCII workspace directory name.
+- **Verified Rust backend compilation & binaries:** `cargo check -p novaclip-api`, `cargo test -p novaclip-db -p novaclip-api`, `cargo build -p novaclip-api --bin novaclip-api --bin framely`, and `framely.exe doctor` (`Framely Doctor: HEALTHY`).
+- **Verified live running servers:** `novaclip-api.exe` (`http://127.0.0.1:8000`, all 15 SQLite migrations applied, in-process worker + yt-dlp `2026.11.23` active) and Vite dev server (`http://127.0.0.1:5173`). Live roundtrips verified: `/healthz`, `/readyz`, `/api/v1/doctor`, `/open/mcp` (32 tools), `/.well-known/oauth-authorization-server`, `/llms.txt`, real YouTube `/api/v1/ingest/probe`, Vite proxy `/healthz`, and `framely-agents doctor --json` (`healthy: true`).
+
 ## UNVERIFIED (Environment Blockers)
-- **`cargo check` / `cargo test` (`UNVERIFIED`):** Rust compilation of backend edits is blocked on this Windows host by missing MSVC `link.exe` / Windows SDK.
-- **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and `wsl --status` returns `Wsl/E_ACCESS_DENIED`.
+- **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
+- **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.
 - **Live host testing of the 13 AI clients (`UNVERIFIED`):** Client schemas were verified against official docs (`2026-12-02`) and unit-tested against fake HOME folders, while interactive execution inside each host binary remains `UNVERIFIED`.
 
 ## Next
-- Run `cargo check` / `cargo test` and `docker compose up -d` on a machine with MSVC/Linux toolchain + Docker Desktop to verify the Rust backend end-to-end.
+- Open `http://127.0.0.1:5173` in your browser, or run `docker compose up -d` on a Docker host if container deployment is needed.
