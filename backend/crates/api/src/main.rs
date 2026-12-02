@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .merge(routes::health_router())
+        .merge(routes::ingest_router())
         .merge(routes::tasks_router())
         .merge(routes::clips_router())
         .merge(routes::media_router())

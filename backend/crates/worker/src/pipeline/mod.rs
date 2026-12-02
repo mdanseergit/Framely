@@ -1,4 +1,5 @@
 pub mod download;
+pub mod ingest;
 pub mod transcribe;
 pub mod analyze;
 pub mod dedup;

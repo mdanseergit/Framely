@@ -1,0 +1,24 @@
+{
+  "youtube_player_clients": [
+    {
+      "id": "default",
+      "label": "yt-dlp default (with JS runtime + EJS)",
+      "extractor_args": null
+    },
+    {
+      "id": "tv_mweb",
+      "label": "TV + Mobile Web fallback",
+      "extractor_args": "youtube:player-client=tv,mweb"
+    },
+    {
+      "id": "android_vr_safari",
+      "label": "Android VR + Web Safari fallback",
+      "extractor_args": "youtube:player-client=android_vr,web_safari"
+    },
+    {
+      "id": "web_embedded",
+      "label": "Web Embedded fallback",
+      "extractor_args": "youtube:player-client=web_embedded"
+    }
+  ]
+}

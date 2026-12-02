@@ -1,93 +1,31 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 use tracing::info;
+use crate::pipeline::ingest::{download_link, LinkAccessOptions};
 
-/// Download a YouTube video using yt-dlp and return the local file path.
+/// Download any supported video URL using the Framely resolver chain (yt-dlp + fallbacks).
 pub async fn download_youtube(url: &str, temp_dir: &str) -> Result<PathBuf> {
-    tokio::fs::create_dir_all(temp_dir).await?;
-
-    // Extract video ID for filename
-    let video_id = extract_video_id(url).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let output_template = format!("{}/{}.%(ext)s", temp_dir, video_id);
-
-    info!("Downloading YouTube video: {}", url);
-
-    let cur_ytdlp = std::env::current_dir().unwrap_or_default().join("yt-dlp.exe");
-    let temp_ytdlp = Path::new(temp_dir).join("yt-dlp.exe");
-
-    let ytdlp_cmd = if cur_ytdlp.exists() {
-        cur_ytdlp.to_string_lossy().to_string()
-    } else if temp_ytdlp.exists() {
-        temp_ytdlp.to_string_lossy().to_string()
-    } else {
-        "yt-dlp".to_string()
+    let opts = LinkAccessOptions {
+        temp_dir: temp_dir.to_string(),
+        source_height: 1080,
+        max_duration_seconds: 14_400,
+        ..Default::default()
     };
+    download_with_options(url, &opts).await
+}
 
-    info!("Using yt-dlp binary at: {}", ytdlp_cmd);
-
-    let output = tokio::process::Command::new(&ytdlp_cmd)
-        .args([
-            "--format", "bestvideo*+bestaudio/best",
-            "--merge-output-format", "mp4",
-            "--output", &output_template,
-            "--no-playlist",
-            "--retries", "5",
-            "--fragment-retries", "5",
-            "--http-chunk-size", "10M",
-            "--quiet",
-            "--no-warnings",
-            "--no-check-certificate",
-            "--add-header", "User-Agent:Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            url,
-        ])
-        .output()
+/// Download any supported video URL with explicit LinkAccessOptions (cookies, PO token, proxy, quality cap).
+pub async fn download_with_options(url: &str, opts: &LinkAccessOptions) -> Result<PathBuf> {
+    info!("Downloading media URL via resolver chain: {}", url);
+    download_link(url, opts)
         .await
-        .context("Failed to spawn yt-dlp. Is it installed?")?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("yt-dlp failed: {}", stderr);
-    }
-
-    // Find the downloaded file
-    let expected_mp4 = PathBuf::from(format!("{}/{}.mp4", temp_dir, video_id));
-    if expected_mp4.exists() {
-        info!("Download complete: {}", expected_mp4.display());
-        return Ok(expected_mp4);
-    }
-
-    // Scan temp dir for the video
-    let mut entries = tokio::fs::read_dir(temp_dir).await?;
-    while let Some(entry) = entries.next_entry().await? {
-        let path = entry.path();
-        if let Some(stem) = path.file_stem() {
-            if stem.to_string_lossy() == video_id {
-                return Ok(path);
-            }
-        }
-    }
-
-    anyhow::bail!("Downloaded file not found in {}", temp_dir)
+        .map_err(|e| anyhow::anyhow!("{}::{}", serde_json::to_string(&e).unwrap_or_default(), e.message))
 }
 
 /// Resolve an uploaded video path (upload://filename -> actual path)
 pub fn resolve_upload_path(url: &str, temp_dir: &str) -> PathBuf {
     let filename = url.strip_prefix("upload://").unwrap_or(url);
     PathBuf::from(format!("{}/uploads/{}", temp_dir, filename))
-}
-
-fn extract_video_id(url: &str) -> Option<String> {
-    if let Ok(parsed) = url::Url::parse(url) {
-        if parsed.host_str() == Some("youtu.be") {
-            return parsed.path_segments()?.next().map(|s| s.to_string());
-        }
-        for (key, val) in parsed.query_pairs() {
-            if key == "v" {
-                return Some(val.to_string());
-            }
-        }
-    }
-    None
 }
 
 /// Extract audio from video to mono MP3 for transcription

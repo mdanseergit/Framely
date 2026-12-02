@@ -15,7 +15,20 @@ struct WordRange { start_idx: usize, end_idx: usize, start_time: f64, end_time: 
 /// Start the in-process worker loop. Receives task IDs from the API via an
 /// mpsc channel and processes each in a spawned Tokio task.
 pub async fn run_worker(db: DbPool, mut rx: tokio::sync::mpsc::Receiver<Uuid>) {
-    info!("NovaClip Worker started — waiting for in-process jobs...");
+    info!("Framely Worker started — waiting for in-process jobs...");
+
+    // Auto-update yt-dlp at startup and once every 24h without blocking job intake.
+    let temp_dir = std::env::var("TEMP_DIR").unwrap_or_else(|_| "temp".into());
+    tokio::spawn(async move {
+        loop {
+            match pipeline::ingest::maybe_auto_update_ytdlp(&temp_dir, false).await {
+                Ok(msg) => info!("[yt-dlp] {}", msg),
+                Err(e) => warn!("[yt-dlp] auto-update check failed: {}", e),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
+        }
+    });
+
     while let Some(task_id) = rx.recv().await {
         let db_clone = db.clone();
         tokio::spawn(async move {
@@ -266,6 +279,46 @@ async fn publish_studio_video_if_requested(
     }
 }
 
+pub async fn load_link_access_options(db: &DbPool, temp_dir: &str) -> pipeline::ingest::LinkAccessOptions {
+    let row: Option<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i32,
+        i64,
+    )> = sqlx::query_as(
+        "SELECT cookies_encrypted, cookies_from_browser, pot_provider_url, ytdlp_proxy, cobalt_api_url, source_height, max_duration_seconds FROM link_access_settings WHERE id = 1",
+    )
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+
+    if let Some((cookies_enc, browser, pot, proxy, cobalt, height, max_dur)) = row {
+        let cookies_text = cookies_enc.as_deref().and_then(novaclip_db::decrypt_secret);
+        pipeline::ingest::LinkAccessOptions {
+            cookies_text,
+            cookies_from_browser: browser,
+            pot_provider_url: pot,
+            proxy_url: proxy,
+            cobalt_api_url: cobalt,
+            source_height: height,
+            max_duration_seconds: max_dur,
+            temp_dir: temp_dir.to_string(),
+            allow_playlist: false,
+        }
+    } else {
+        pipeline::ingest::LinkAccessOptions {
+            temp_dir: temp_dir.to_string(),
+            source_height: 1080,
+            max_duration_seconds: pipeline::ingest::DEFAULT_MAX_DURATION_SECS,
+            ..Default::default()
+        }
+    }
+}
+
 /// Standard pipeline: download video, transcribe, analyze, extract clips
 async fn process_standard_task(
     db: &DbPool,
@@ -282,7 +335,7 @@ async fn process_standard_task(
         originality::apply_originality_boost,
         translate::translate_words,
         dedup::{dedup_segments, timestamp_to_seconds},
-        download::{download_youtube, extract_audio, get_video_duration, resolve_upload_path},
+        download::{download_with_options, extract_audio, get_video_duration, resolve_upload_path},
         transcribe::{
             build_transcript_for_prompt, speaker_segments_for_window, transcribe_audio,
         },
@@ -299,7 +352,8 @@ async fn process_standard_task(
         }
         p
     } else {
-        download_youtube(&cfg.url, &cfg.temp_dir).await?
+        let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
+        download_with_options(&cfg.url, &link_opts).await?
     };
 
     if check_cancelled(db, task_id_str).await {

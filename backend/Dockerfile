@@ -1,4 +1,4 @@
-﻿# Multi-stage Rust build
+# Multi-stage Rust build
 FROM rust:1.83-slim AS builder
 
 RUN apt-get update && apt-get install -y \
@@ -20,13 +20,15 @@ RUN cargo build --release -p novaclip-api --features vosk,whisper && \
 # API runtime (runs the full pipeline in-process, including Python AI reframe)
 FROM debian:bookworm-slim AS api
 RUN apt-get update && apt-get install -y \
-    libssl3 libpq5 ca-certificates ffmpeg python3 python3-pip python3-venv \
+    libssl3 libpq5 ca-certificates curl unzip ffmpeg python3 python3-pip python3-venv \
     fonts-dejavu-core fonts-noto-color-emoji \
     libgl1 libglib2.0-0 libgomp1 \
     && rm -rf /var/lib/apt/lists/* && \
+    curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh && \
     python3 -m venv /app/novaclip_reframe/venv && \
     /app/novaclip_reframe/venv/bin/pip install --no-cache-dir \
-        yt-dlp \
+        "yt-dlp[default]" \
+        bgutil-ytdlp-pot-provider \
         edge-tts gtts \
         ultralytics>=8.3.0 \
         mediapipe==0.10.14 \
@@ -41,22 +43,25 @@ COPY --from=builder /build/target/release/novaclip-api ./
 COPY --from=builder /build/migrations ./migrations
 COPY --from=builder /build/models/vosk-linux-x86_64-0.3.45/libvosk.so /usr/local/lib/libvosk.so
 RUN ldconfig
+COPY config ./config
 COPY pinterest_scraper.py edge_tts_runner.py ./
 COPY novaclip_reframe ./novaclip_reframe
 COPY models/vosk-model-small-en-us-0.15 ./models/vosk-model-small-en-us-0.15
-RUN mkdir -p outputs temp/uploads
-ENV PATH="/app/novaclip_reframe/venv/bin:${PATH}"
+RUN mkdir -p outputs temp/uploads data
+ENV PATH="/app/novaclip_reframe/venv/bin:/usr/local/bin:${PATH}"
 EXPOSE 8000
 CMD ["./novaclip-api"]
 
 # Worker runtime (kept for standalone use / a future compose worker service)
 FROM debian:bookworm-slim AS worker
 RUN apt-get update && apt-get install -y \
-    libssl3 libpq5 ca-certificates ffmpeg python3 python3-pip python3-venv fonts-noto-color-emoji \
+    libssl3 libpq5 ca-certificates curl unzip ffmpeg python3 python3-pip python3-venv fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* && \
+    curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh && \
     python3 -m venv /app/venv && \
     /app/venv/bin/pip install --no-cache-dir \
-        yt-dlp \
+        "yt-dlp[default]" \
+        bgutil-ytdlp-pot-provider \
         edge-tts gtts \
         ultralytics>=8.3.0 \
         mediapipe==0.10.14 \
@@ -68,8 +73,9 @@ RUN apt-get update && apt-get install -y \
         torchvision>=0.17
 WORKDIR /app
 COPY --from=builder /build/target/release/novaclip-worker ./
+COPY config ./config
 COPY novaclip_reframe ./novaclip_reframe
 COPY pinterest_scraper.py edge_tts_runner.py ./
-RUN mkdir -p outputs temp/uploads
-ENV PATH="/app/venv/bin:${PATH}"
+RUN mkdir -p outputs temp/uploads data
+ENV PATH="/app/venv/bin:/usr/local/bin:${PATH}"
 CMD ["./novaclip-worker"]

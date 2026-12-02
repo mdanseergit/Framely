@@ -28,11 +28,23 @@ services:
       OUTPUT_DIR: /app/outputs
       TEMP_DIR: /app/temp
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+      YTDLP_PROXY: ${YTDLP_PROXY:-}
+      BGUTIL_POT_PROVIDER_URL: ${BGUTIL_POT_PROVIDER_URL:-}
+      COBALT_API_URL: ${COBALT_API_URL:-}
+      YTDLP_AUTO_UPDATE: ${YTDLP_AUTO_UPDATE:-true}
       PORT: 8000
     volumes:
       - sqlite_data:/app/data
       - media_data:/app/outputs
       - temp_data:/app/temp
+
+  bgutil-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    profiles: ["pot"]
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:4416:4416"
 
   frontend:
     build:

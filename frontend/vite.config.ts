@@ -12,9 +12,12 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      "/api": "http://localhost:8000",
       "/tasks": "http://localhost:8000",
       "/media": "http://localhost:8000",
       "/health": "http://localhost:8000",
+      "/healthz": "http://localhost:8000",
+      "/readyz": "http://localhost:8000",
       "/studio": "http://localhost:8000",
       "/youtube": "http://localhost:8000",
       "/mcp": "http://localhost:8000",

@@ -47,9 +47,18 @@ docker compose down
 ### Prerequisites
 - **Rust** 1.80+ (`cargo`, `rustc`) — *required to compile `backend/`*
 - **Node.js** 18+ (`node`, `npm`) — *verified on host: Node v24.13.0*
+- **Deno** 2.3+ (`deno`) — *recommended JS runtime for `yt-dlp` YouTube EJS challenge solving (verified on host: Deno 2.9.8)*
+  - Windows: `winget install --id DenoLand.Deno -e`
+  - macOS: `brew install deno`
+  - Linux: `curl -fsSL https://deno.land/install.sh | sh`
 - **Python** 3.11+ — *verified on host: Python 3.11.6 & 3.13.7*
 - **FFmpeg** & **ffprobe** in `PATH` — *verified on host: FFmpeg 8.1.2*
-- **yt-dlp** in `PATH` or `backend/yt-dlp.exe` — *verified on host: `backend/yt-dlp.exe` 2026.07.04*
+- **yt-dlp** in `PATH` or `backend/yt-dlp.exe` — *verified on host: `backend/yt-dlp.exe` 2026.11.23*
+
+Optional PO-Token sidecar (for flagged IPs in Docker):
+```bash
+BGUTIL_POT_PROVIDER_URL=http://bgutil-provider:4416 docker compose --profile pot up -d --build
+```
 
 ### 1. Frontend (verified working in Phase 0)
 ```powershell
