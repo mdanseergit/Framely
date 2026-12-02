@@ -4,10 +4,15 @@ import { BrowserRouter, MemoryRouter, Route, Routes, useLocation } from "react-r
 import "./styles/globals.css";
 import Nav from "./components/Nav";
 import Home from "./pages/Home";
+import Projects from "./pages/Projects";
+import Publish from "./pages/Publish";
+import Settings from "./pages/Settings";
+import Tools from "./pages/Tools";
+import Labs from "./pages/Labs";
+import TaskPage from "./pages/Task";
+import ClipEditor from "./pages/ClipEditor";
 import Studio from "./pages/Studio";
 import NovaEdit from "./pages/NovaEdit";
-import TaskPage from "./pages/Task";
-import History from "./pages/History";
 import Repurpose from "./pages/Repurpose";
 import YouTubeStudio from "./pages/YouTubeStudio";
 import DesignSystem from "./pages/DesignSystem";
@@ -31,12 +36,18 @@ function AppRoutes() {
       <Nav />
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/projects" element={<Projects />} />
+        <Route path="/history" element={<Projects />} />
+        <Route path="/publish" element={<Publish />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="/tools/:tool" element={<Tools />} />
+        <Route path="/labs" element={<Labs />} />
+        <Route path="/task/:id" element={<TaskPage />} />
+        <Route path="/task/:id/edit/:clipId" element={<ClipEditor />} />
         <Route path="/studio" element={<Studio />} />
         <Route path="/novaedit" element={<NovaEdit />} />
         <Route path="/repurpose" element={<Repurpose />} />
         <Route path="/youtube" element={<YouTubeStudio />} />
-        <Route path="/task/:id" element={<TaskPage />} />
-        <Route path="/history" element={<History />} />
         {import.meta.env.DEV && <Route path="/design" element={<DesignSystem />} />}
       </Routes>
       <BrutalistToaster />

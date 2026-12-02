@@ -46,6 +46,8 @@ export function Tabs({ items, activeId, onChange, ariaLabel = "Sections" }: Tabs
       style={{
         display: "inline-flex",
         flexWrap: "wrap",
+        maxWidth: "100%",
+        width: "fit-content",
         gap: "8px",
         padding: "6px",
         backgroundColor: "var(--fr-cream-2)",

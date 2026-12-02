@@ -1,5 +1,51 @@
 const isTauriRuntime = typeof window !== "undefined" && "__TAURI__" in window;
-const API_BASE = import.meta.env.VITE_API_URL || (isTauriRuntime ? "http://127.0.0.1:8000" : "");
+export const API_BASE = import.meta.env.VITE_API_URL || (isTauriRuntime ? "http://127.0.0.1:8000" : "");
+
+export interface ProbeResult {
+  url: string;
+  title: string;
+  thumbnail?: string | null;
+  duration_seconds?: number | null;
+  platform: string;
+  platform_label: string;
+  is_live: boolean;
+  is_playlist: boolean;
+  playlist_count?: number | null;
+  estimated_seconds?: number | null;
+  warnings: { code: string; message: string }[];
+  resolver_used: string;
+}
+
+export interface IngestErrorPayload {
+  code: string;
+  message: string;
+  action_label: string;
+  action_type: string;
+  details: string;
+}
+
+export interface LinkAccessSettings {
+  has_cookies: boolean;
+  cookies_updated_at?: string | null;
+  cookies_from_browser: string;
+  pot_provider_url: string;
+  ytdlp_proxy: string;
+  cobalt_api_url: string;
+  source_height: number;
+  max_duration_seconds: number;
+}
+
+export interface DoctorReport {
+  healthy: boolean;
+  ytdlp_version?: string | null;
+  ytdlp_age_days?: number | null;
+  js_runtime?: { runtime: string; path: string; version: string } | null;
+  ejs_solver: boolean;
+  ffmpeg_ok: boolean;
+  cookies_present: boolean;
+  pot_provider_reachable?: boolean | null;
+  checks: { name: string; status: string; detail: string; fix?: string | null }[];
+}
 
 export const api = {
   async createTask(payload: object) {
@@ -197,6 +243,62 @@ export const api = {
       body: JSON.stringify({ ...payload, ...(uploadpostKey ? { uploadpost_key: uploadpostKey } : {}) }),
     });
     if (!r.ok) throw new Error((await r.json()).error || r.statusText);
+    return r.json();
+  },
+
+  downloadAllUrl(taskId: string) {
+    return `${API_BASE}/tasks/${taskId}/download-all`;
+  },
+
+  async probeLink(url: string, allowPlaylist = false): Promise<ProbeResult> {
+    const r = await fetch(`${API_BASE}/api/v1/ingest/probe`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, allow_playlist: allowPlaylist }),
+    });
+    const body = await r.json();
+    if (!r.ok) {
+      const err = new Error(body?.error?.message || body?.error || "Could not probe link") as Error & {
+        ingestError?: IngestErrorPayload;
+      };
+      if (body?.error && typeof body.error === "object") {
+        err.ingestError = body.error;
+      }
+      throw err;
+    }
+    return body;
+  },
+
+  async getLinkAccess(): Promise<LinkAccessSettings> {
+    const r = await fetch(`${API_BASE}/api/v1/settings/link-access`);
+    if (!r.ok) throw new Error("Failed to load link access settings");
+    return r.json();
+  },
+
+  async updateLinkAccess(payload: Partial<LinkAccessSettings> & { cookies_text?: string }): Promise<LinkAccessSettings> {
+    const r = await fetch(`${API_BASE}/api/v1/settings/link-access`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) throw new Error("Failed to save link access settings");
+    return r.json();
+  },
+
+  async clearCookies() {
+    const r = await fetch(`${API_BASE}/api/v1/settings/link-access/cookies`, { method: "DELETE" });
+    return r.json();
+  },
+
+  async getIngestSupport() {
+    const r = await fetch(`${API_BASE}/api/v1/ingest/support`);
+    if (!r.ok) throw new Error("Failed to load ingest matrix");
+    return r.json();
+  },
+
+  async getDoctor(): Promise<DoctorReport> {
+    const r = await fetch(`${API_BASE}/api/v1/doctor`);
+    if (!r.ok) throw new Error("Doctor check unavailable");
     return r.json();
   },
 };
