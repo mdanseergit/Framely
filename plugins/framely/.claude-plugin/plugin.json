@@ -1,0 +1,11 @@
+{
+  "name": "framely",
+  "version": "0.1.0",
+  "description": "Turn long videos into ranked, captioned, vertical-ready clips via self-hosted Framely (/open/mcp & /api/v1).",
+  "author": {
+    "name": "Framely Contributors"
+  },
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json"
+}

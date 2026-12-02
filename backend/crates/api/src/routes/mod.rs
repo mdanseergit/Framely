@@ -6,6 +6,9 @@ pub mod media;
 pub mod ai_edit;
 pub mod youtube_studio;
 pub mod mcp;
+pub mod oauth;
+pub mod api_v1;
+pub mod open_mcp;
 
 pub use health::health_router;
 pub use ingest::ingest_router;
@@ -15,3 +18,6 @@ pub use media::media_router;
 pub use ai_edit::ai_edit_router;
 pub use youtube_studio::youtube_router;
 pub use mcp::mcp_router;
+pub use oauth::oauth_router;
+pub use api_v1::api_v1_router;
+pub use open_mcp::open_mcp_router;

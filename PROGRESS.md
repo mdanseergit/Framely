@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Step D Complete -> Starting Step E & Step F (Remaining Features, MCP/OAuth, `framely-agents` Installer, `/get-started`)  
+**Current Step:** Step E Complete -> Starting Step F (`framely-agents` Installer & `/get-started`)  
 **Updated:** 2026-12-02
 
 ## Done
@@ -23,10 +23,14 @@
 - **Large-Video Pipeline:** Streamed multipart upload (`media.rs`) + tus-style resumable chunked uploads (`POST/HEAD/PATCH /api/v1/uploads` up to 5 GB, wired in `api.ts` for files >8 MB); 360p cached proxy (`create_proxy_video`), overlapping 600s/15s chunked STT (`transcribe_audio_chunked`), Whisper auto-language & word-level timestamps, map-reduce transcript scoring (`analyze_transcript_mapreduce`), `4:5` & `3:4` aspect ratios, and HW encoder detection (`detect_hw_encoder`) + `-c copy` fast cuts.
 - **Captions, Zero-Key Mode & AI Edit Fixes:** Expanded captions to 21 templates + 12 fonts; added Ollama (`/api/chat`) + OpenRouter free + local heuristic zero-key scoring fallback; implemented `ai_edit.rs` actions (`change_captions`, `reframe`, `boost_originality`, `add_meme`, `merge`); added startup dependency report in `main.rs`; documented limits in `docs/LIMITS.md`.
 
+### Step E (Remaining Tier 2 APIs, MCP/OAuth 2.1, Agent Discovery, Bridge & SDKs)
+- **Migration & Discovery:** Added `backend/migrations/015_agents_oauth_webhooks.sql`, `skills/framely/SKILL.md`, `/install-plugin`, `/llms.txt`, `/agent-manifest.json`, and `plugins/framely/` starter bundle.
+- **OAuth 2.1 & REST `/api/v1`:** Built `oauth.rs` (RFC 8414/9728 metadata, RFC 7591 dynamic registration, PKCE `S256` `/oauth/authorize` + `/oauth/token` + `/oauth/device/code`) and `api_v1.rs` (OpenAPI 3.1, `/api/v1/videos*`, `/find-moments`, `/summarize`, `/notes`, `/mind-map`, `/chat`, `/transcript`, `/enhance`, `/jobs/*`, HMAC signed exports, `/agents*`, `/webhooks*`).
+- **Streamable HTTP MCP + Bridge + SDKs:** Built `open_mcp.rs` (`/open/mcp` with 32 `framely_*` tools, compact schemas, annotations, two-step `confirm_token` for `framely_publish_clip`, `agent_activity_logs`), `packages/mcp-stdio` (`@framely/mcp`), `sdk/typescript` (`@framely/sdk`), and `sdk/python` (`framely-sdk`). Verified offline + live mock HTTP integration via `node tests/mcp/run_step_e_tests.mjs` (PASS; Rust backend compilation remains `UNVERIFIED` until `link.exe`/Docker).
+
 ## UNVERIFIED (Environment Blockers)
 - **`cargo check` / `cargo test` (`UNVERIFIED`):** Rust compilation of backend edits is blocked on this Windows host by missing MSVC `link.exe` / Windows SDK.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and `wsl --status` returns `Wsl/E_ACCESS_DENIED`.
 
 ## Next
-- **Step E:** Remaining Tier 2 backend routes (Find Moments, Game Clips, Speech/Video Enhance, Chat-with-video, Notes, Mind map, Hooks, Brand Kit) + MCP `/open/mcp` + OAuth 2.1 + PKCE + `skills/framely/SKILL.md` + `/install-plugin` + REST `/api/v1` + SDKs.
 - **Step F:** `framely-agents` npm CLI installer package (`F1`), `/get-started` + Showcases + Guides + FAQ (`F2`), Settings -> Agents (`F3`), and full tests (`F4`).

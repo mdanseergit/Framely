@@ -21,6 +21,12 @@ export default defineConfig({
       "/studio": "http://localhost:8000",
       "/youtube": "http://localhost:8000",
       "/mcp": "http://localhost:8000",
+      "/open": "http://localhost:8000",
+      "/oauth": "http://localhost:8000",
+      "/.well-known": "http://localhost:8000",
+      "/install-plugin": "http://localhost:8000",
+      "/llms.txt": "http://localhost:8000",
+      "/agent-manifest.json": "http://localhost:8000",
     },
   },
   // Tauri expects the dev server to be available quickly; disable HMR overlay clash

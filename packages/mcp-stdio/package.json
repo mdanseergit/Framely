@@ -1,0 +1,17 @@
+{
+  "name": "@framely/mcp",
+  "version": "0.1.0",
+  "description": "Stdio-to-Streamable-HTTP MCP bridge for Framely (/open/mcp)",
+  "type": "module",
+  "bin": {
+    "framely-mcp": "./bin/framely-mcp.mjs"
+  },
+  "files": [
+    "bin/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

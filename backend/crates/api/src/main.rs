@@ -90,6 +90,9 @@ async fn main() -> anyhow::Result<()> {
         .merge(routes::ai_edit_router())
         .merge(routes::youtube_router())
         .merge(routes::mcp_router())
+        .merge(routes::oauth_router())
+        .merge(routes::api_v1_router())
+        .merge(routes::open_mcp_router())
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
