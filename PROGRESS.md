@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Step F1 Complete (`framely-agents`) -> Starting Step F2 (`/get-started`, Showcases, Guides, FAQ, Sample Video)  
+**Current Step:** All Planned Steps Complete (Phase 0, Steps 0, A, B, C, D, E, F1–F4 Complete; Rust/Docker/Host-App Checks Marked UNVERIFIED)  
 **Updated:** 2026-12-02
 
 ## Done
@@ -33,9 +33,16 @@
 - Verified official MCP & skill schemas/paths across all 13 clients on `2026-12-02` into `docs/CLIENT_MATRIX.md` (documenting gotchas: Gemini CLI `httpUrl` vs `url`, Claude Code `"type": "http"`, VS Code `"servers"` vs `"mcpServers"`, Antigravity `~/.gemini/config/mcp_config.json`, OpenCode/OpenClaw `mcp.servers`, Zed `context_servers`, Codex TOML `[mcp_servers.framely]`). All 13 remain `UNVERIFIED` pending live host testing.
 - Built zero-runtime-dep TypeScript ESM package `packages/framely-agents` (`clients.json`, `setup`, `plan`, `status`, `doctor --json/--report`, `update`, `remove`, `clients`) with dry-run plan preview, confirmation prompt, timestamped backups, duplicate detection, JSONC comment tolerance, and synced `frontend/src/data/clients.json`. Verified `npm run build` + `doctor --json` + `clients`.
 
+### Step F2–F4 (`/get-started`, Showcases/Guides/FAQ, `Settings -> Agents`, Sample Talk & Tests)
+- **Sample Video:** Created `scripts/make-sample.py` generating offline 180s `examples/framely-sample-talk.mp4` (2542 KB) with 6 Cream/Black/Pink chapter slides and zero copyrighted media.
+- **Documentation & Onboarding UI:** Built `/get-started` (`GetStarted.tsx` with sticky TOC, `/healthz` status chip, 13-client card grid from `clients.json` with explicit `Unverified` badges, tabbed One command / Manual config / SDK panel, CopyPrompt blocks, CLI reference, troubleshooting), `/showcases`, `/guides`, `/faq`, and footer links from `Home.tsx`. Updated `README.md`.
+- **Settings -> Agents (`F3`):** Wired `/api/v1/agents`, `/api/v1/agents/keys`, and `/api/v1/agents/logs` in `api.ts` and `Settings.tsx` (create API keys, list & revoke sessions, view tool logs, link to `/get-started`).
+- **Verification (`F4`):** Passed `tsc -b && vite build`, `tests/mcp/run_step_e_tests.mjs`, `tests/agents/run_step_f_tests.mjs`, `scripts/check-contrast.mjs`, forbidden-color `rg` check (0 matches), and Chrome CDP `scripts/capture-screens.mjs` across 24 viewports (`1440px` & `390px`) with interactive keyboard tab & Gemini CLI `httpUrl` assertions; recorded results in `docs/GETTING_STARTED_TEST.md`.
+
 ## UNVERIFIED (Environment Blockers)
 - **`cargo check` / `cargo test` (`UNVERIFIED`):** Rust compilation of backend edits is blocked on this Windows host by missing MSVC `link.exe` / Windows SDK.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and `wsl --status` returns `Wsl/E_ACCESS_DENIED`.
+- **Live host testing of the 13 AI clients (`UNVERIFIED`):** Client schemas were verified against official docs (`2026-12-02`) and unit-tested against fake HOME folders, while interactive execution inside each host binary remains `UNVERIFIED`.
 
 ## Next
-- **Step F:** `framely-agents` npm CLI installer package (`F1`), `/get-started` + Showcases + Guides + FAQ (`F2`), Settings -> Agents (`F3`), and full tests (`F4`).
+- Run `cargo check` / `cargo test` and `docker compose up -d` on a machine with MSVC/Linux toolchain + Docker Desktop to verify the Rust backend end-to-end.

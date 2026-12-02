@@ -1,4 +1,4 @@
-﻿// Crop module - smart vertical crop logic is handled in clip.rs via FFmpeg filters
+// Crop module - smart vertical crop logic is handled in clip.rs via FFmpeg filters
 // This module provides helper utilities for aspect ratio validation and dimension calculation.
 
 pub fn parse_aspect_ratio(ar: &str) -> Option<(u32, u32)> {

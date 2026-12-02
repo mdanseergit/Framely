@@ -16,6 +16,10 @@ import NovaEdit from "./pages/NovaEdit";
 import Repurpose from "./pages/Repurpose";
 import YouTubeStudio from "./pages/YouTubeStudio";
 import DesignSystem from "./pages/DesignSystem";
+import GetStarted from "./pages/GetStarted";
+import Showcases from "./pages/Showcases";
+import Guides from "./pages/Guides";
+import Faq from "./pages/Faq";
 import { BrutalistToaster } from "./ui";
 import { isTauri } from "./lib/tauri";
 
@@ -48,6 +52,10 @@ function AppRoutes() {
         <Route path="/novaedit" element={<NovaEdit />} />
         <Route path="/repurpose" element={<Repurpose />} />
         <Route path="/youtube" element={<YouTubeStudio />} />
+        <Route path="/get-started" element={<GetStarted />} />
+        <Route path="/showcases" element={<Showcases />} />
+        <Route path="/guides" element={<Guides />} />
+        <Route path="/faq" element={<Faq />} />
         {import.meta.env.DEV && <Route path="/design" element={<DesignSystem />} />}
       </Routes>
       <BrutalistToaster />

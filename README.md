@@ -1,5 +1,56 @@
 <div align="center">
 
+<img src="frontend/public/brand/logo-full.png" alt="Framely Logo" width="260" />
+
+# **Framely**
+
+### **Turn long videos into ranked, captioned, vertical-ready clips — locally, with zero mandatory paid keys.**
+
+Forked and extended from [NovaClip](https://github.com/samolubukun/NovaClip) (MIT License — see [`LICENSE`](LICENSE) for full attribution).  
+Designed with a high-contrast Cream / Black / Pink brutalist interface, resilient multi-resolver video link fetching (`yt-dlp` + Deno EJS + PO-token + cookies + Cobalt fallback), up to 5 GB chunked uploads, streaming HTTP Range + chunked ZIP exports, and an open MCP + Skill ecosystem for AI assistants.
+
+</div>
+
+---
+
+## Quick Start
+
+### 1. Run with Docker Compose
+```bash
+docker compose up -d
+# Optional PO-token provider sidecar for YouTube bot checks:
+docker compose --profile pot up -d
+```
+Open `http://localhost:3000` (Docker) or `http://localhost:5173` (`vite` dev) and API on `http://localhost:8000`.  
+Detailed setup, Windows/macOS/Linux toolchain steps, and zero-key Whisper/Ollama setup live in [`docs/RUNNING.md`](docs/RUNNING.md).
+
+### 2. Connect an AI Agent (13 clients supported)
+Open `/get-started` in the Framely web app, or run:
+```bash
+npx framely-agents setup
+npx framely-agents doctor --json
+```
+- Streamable HTTP MCP endpoint: `http://localhost:8000/open/mcp` (32 `framely_*` tools + OAuth 2.1/PKCE)
+- Stdio bridge for desktop/stdio hosts: `npx -y @framely/mcp --server http://localhost:8000`
+- Agent skill template: [`skills/framely/SKILL.md`](skills/framely/SKILL.md)
+- Discovery files: `/llms.txt`, `/agent-manifest.json`, `/install-plugin`, `/api/v1/openapi.json`
+
+### 3. Documentation & Matrices
+- [`PROGRESS.md`](PROGRESS.md) — Current build state & explicit `UNVERIFIED` markers
+- [`DECISIONS.md`](DECISIONS.md) — Architecture decisions & fixes
+- [`docs/AUDIT.md`](docs/AUDIT.md) — Upstream NovaClip dependency audit & gap matrix
+- [`docs/INGEST_MATRIX.md`](docs/INGEST_MATRIX.md) — Tested real-world video link matrix
+- [`docs/CLIENT_MATRIX.md`](docs/CLIENT_MATRIX.md) — Verified config paths & schemas for 13 AI clients
+- [`docs/LIMITS.md`](docs/LIMITS.md) — 5 GB streaming & pipeline limits
+- [`docs/GETTING_STARTED_TEST.md`](docs/GETTING_STARTED_TEST.md) — Automated UI, CLI & accessibility test results
+
+---
+
+<details>
+<summary>Upstream NovaClip Reference (Original README below)</summary>
+
+<div align="center">
+
 <img src="frontend/public/logo.jpg" alt="NovaClip Logo" width="160" style="border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);" />
 
 # **NovaClip**
@@ -446,3 +497,5 @@ feature, we'd love your help.
 Distributed under the **MIT License**. See [LICENSE](LICENSE).
 
 MIT License © [Samuel Olubukun](https://github.com/samolubukun)
+
+</details>

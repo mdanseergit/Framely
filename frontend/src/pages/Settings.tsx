@@ -1,11 +1,31 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, KeyRound, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type DoctorReport, type LinkAccessSettings } from "@/lib/api";
-import { Badge, Button, Card, Input, Select, Tabs } from "@/ui";
+import { Badge, Button, Card, CopyPrompt, Input, Select, Tabs } from "@/ui";
 
 type SettingsTab = "providers" | "link-access" | "agents" | "brand-kit";
+
+interface AgentSessionRow {
+  id: string;
+  client_name: string;
+  scope: string;
+  token_type: string;
+  revoked: boolean;
+  last_used_at?: string;
+  created_at: string;
+}
+
+interface AgentLogRow {
+  id: number;
+  agent_name?: string;
+  tool_name: string;
+  job_id?: string;
+  scope: string;
+  status: string;
+  created_at: string;
+}
 
 interface PlatformSupportRow {
   platform: string;
@@ -44,6 +64,12 @@ export default function Settings() {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [supportRows, setSupportRows] = useState<PlatformSupportRow[]>([]);
 
+  // Connected Agents
+  const [agentsList, setAgentsList] = useState<AgentSessionRow[]>([]);
+  const [agentLogs, setAgentLogs] = useState<AgentLogRow[]>([]);
+  const [newKeyName, setNewKeyName] = useState("");
+  const [issuedKey, setIssuedKey] = useState<string | null>(null);
+
   // Brand Kit
   const [brandFont, setBrandFont] = useState(() => localStorage.getItem("framely_brand_font") || "THEBOLDFONT");
   const [brandCaption, setBrandCaption] = useState(() => localStorage.getItem("framely_brand_caption") || "default");
@@ -66,9 +92,22 @@ export default function Settings() {
     } catch {}
   };
 
+  const refreshAgents = async () => {
+    try {
+      const [aRes, lRes] = await Promise.all([
+        api.listAgents().catch(() => ({ agents: [] })),
+        api.getAgentLogs().catch(() => ({ logs: [] })),
+      ]);
+      setAgentsList(aRes.agents || []);
+      setAgentLogs(lRes.logs || []);
+    } catch {}
+  };
+
   useEffect(() => {
     if (tab === "link-access") {
       refreshDiagnostics();
+    } else if (tab === "agents") {
+      refreshAgents();
     }
   }, [tab]);
 
@@ -370,42 +409,154 @@ export default function Settings() {
 
       {/* Tab 3: Agents (F3 small connected agents manager) */}
       {tab === "agents" && (
-        <Card style={{ maxWidth: "780px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "16px", flexWrap: "wrap", marginBottom: "20px" }}>
-            <div>
-              <h2 style={{ fontSize: "1.35rem" }}>Connected Agents</h2>
-              <p style={{ color: "var(--fr-ink-muted)", marginTop: "4px" }}>
-                Manage OAuth sessions, headless API keys, and recent agent tool calls.
-              </p>
+        <div style={{ display: "flex", flexDirection: "column", gap: "24px", maxWidth: "820px" }}>
+          <Card>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "16px", flexWrap: "wrap", marginBottom: "20px" }}>
+              <div>
+                <h2 style={{ fontSize: "1.35rem" }}>Connected Agents</h2>
+                <p style={{ color: "var(--fr-ink-muted)", marginTop: "4px" }}>
+                  Revoke OAuth clients, create headless API keys, and inspect MCP tool calls.
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                <Button variant="secondary" size="sm" onClick={() => void refreshAgents()}>
+                  <RefreshCw size={14} /> Refresh
+                </Button>
+                <Link to="/get-started">
+                  <Button variant="primary">
+                    <span>Open Get Started setup</span>
+                    <ArrowRight size={16} />
+                  </Button>
+                </Link>
+              </div>
             </div>
-            <Link to="/get-started">
-              <Button variant="primary">
-                <span>Open Get Started setup</span>
-                <ArrowRight size={16} />
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newKeyName.trim()) return;
+                try {
+                  const res = await api.createAgentKey(newKeyName.trim());
+                  setIssuedKey(res.api_key || null);
+                  setNewKeyName("");
+                  toast.success("API key issued");
+                  void refreshAgents();
+                } catch {
+                  toast.error("Start the Framely backend server to issue API keys");
+                }
+              }}
+              style={{ display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap", marginBottom: "20px" }}
+            >
+              <div style={{ flex: "1 1 240px" }}>
+                <Input
+                  label="Create headless API key"
+                  placeholder="e.g. github-actions-clipper"
+                  value={newKeyName}
+                  onChange={(e) => setNewKeyName(e.target.value)}
+                />
+              </div>
+              <Button type="submit" variant="secondary">
+                <KeyRound size={15} /> Create API key
               </Button>
-            </Link>
-          </div>
+            </form>
 
-          <div style={{ padding: "16px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream-2)", marginBottom: "16px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "6px" }}>
-              <Shield size={18} />
-              <span>MCP Endpoint &amp; OAuth Status</span>
+            {issuedKey && (
+              <div style={{ marginBottom: "20px" }}>
+                <CopyPrompt label="Copy your new API key (shown once)" text={issuedKey} />
+              </div>
+            )}
+
+            <div style={{ padding: "16px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream-2)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "10px" }}>
+                <Shield size={18} />
+                <span>Authorized Clients &amp; Keys ({agentsList.length})</span>
+              </div>
+              {agentsList.length === 0 ? (
+                <p style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)" }}>
+                  No active remote agent sessions yet. Local MCP calls via <code>/open/mcp</code> work out of the box—see{" "}
+                  <Link to="/get-started" style={{ textDecoration: "underline", fontWeight: 700 }}>/get-started</Link> for client setup.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {agentsList.map((ag) => (
+                    <div
+                      key={ag.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "12px",
+                        padding: "10px 12px",
+                        border: "var(--fr-border-thin)",
+                        backgroundColor: "var(--fr-cream)",
+                      }}
+                    >
+                      <div>
+                        <strong>{ag.client_name}</strong>{" "}
+                        <Badge variant={ag.revoked ? "outline" : "pink"}>{ag.revoked ? "revoked" : ag.token_type}</Badge>
+                        <div style={{ fontSize: "0.8rem", color: "var(--fr-ink-muted)" }}>
+                          Scope: <code>{ag.scope}</code> • Created {ag.created_at}
+                        </div>
+                      </div>
+                      {!ag.revoked && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={async () => {
+                            await api.revokeAgent(ag.id);
+                            toast.success(`Revoked ${ag.client_name}`);
+                            void refreshAgents();
+                          }}
+                        >
+                          <Trash2 size={14} /> Revoke
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            <p style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)" }}>
-              No active remote agent sessions yet. Visit <Link to="/get-started" style={{ textDecoration: "underline", fontWeight: 700 }}>/get-started</Link> to connect Claude Code, Codex, Cursor, OpenCode, or Gemini CLI.
-            </p>
-          </div>
+          </Card>
 
-          <div style={{ padding: "16px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "6px" }}>
+          <Card>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "10px" }}>
               <CheckCircle2 size={18} />
-              <span>Agent Tool Activity Log</span>
+              <span>Recent Agent Tool Activity ({agentLogs.length})</span>
             </div>
-            <p style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)" }}>
-              Tool calls from connected agents appear here with timestamp, scope, and job ID.
-            </p>
-          </div>
-        </Card>
+            {agentLogs.length === 0 ? (
+              <p style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)" }}>
+                Tool calls from connected agents will appear here with timestamp, scope, and job ID.
+              </p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "0.875rem" }}>
+                  <thead>
+                    <tr style={{ borderBottom: "var(--fr-border-thin)" }}>
+                      <th style={{ padding: "8px" }}>Agent</th>
+                      <th style={{ padding: "8px" }}>Tool</th>
+                      <th style={{ padding: "8px" }}>Job</th>
+                      <th style={{ padding: "8px" }}>Status</th>
+                      <th style={{ padding: "8px" }}>Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {agentLogs.slice(0, 20).map((log) => (
+                      <tr key={log.id} style={{ borderBottom: "1px solid var(--fr-black)" }}>
+                        <td style={{ padding: "8px", fontWeight: 600 }}>{log.agent_name || "local"}</td>
+                        <td style={{ padding: "8px", fontFamily: "var(--fr-font-mono)" }}>{log.tool_name}</td>
+                        <td style={{ padding: "8px", fontFamily: "var(--fr-font-mono)" }}>{log.job_id || "-"}</td>
+                        <td style={{ padding: "8px" }}>
+                          <Badge variant={log.status === "ok" ? "pink" : "black"}>{log.status}</Badge>
+                        </td>
+                        <td style={{ padding: "8px" }}>{log.created_at}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* Tab 4: Brand Kit */}

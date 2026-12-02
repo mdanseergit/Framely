@@ -15,7 +15,12 @@ export function resolveHome(homeOverride?: string): string {
 }
 
 export function resolveAppData(homeDir: string): string {
-  if (process.env.APPDATA && !process.env.FRAMELY_HOME) {
+  const realHome = os.homedir();
+  if (
+    process.env.APPDATA &&
+    !process.env.FRAMELY_HOME &&
+    path.resolve(homeDir) === path.resolve(realHome)
+  ) {
     return process.env.APPDATA;
   }
   return path.join(homeDir, "AppData", "Roaming");

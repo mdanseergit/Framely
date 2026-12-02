@@ -434,6 +434,29 @@ export default function Home() {
         )}
       </section>
 
+      <footer
+        style={{
+          marginTop: "56px",
+          paddingTop: "20px",
+          borderTop: "var(--fr-border-thin)",
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "16px",
+          justifyContent: "space-between",
+          alignItems: "center",
+          fontSize: "0.9rem",
+          color: "var(--fr-ink-muted)",
+        }}
+      >
+        <span>Framely • Self-hosted local clipper & MCP agent hub</span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "16px", fontWeight: 700, color: "var(--fr-black)" }}>
+          <Link to="/get-started">Get Started (Agents)</Link>
+          <Link to="/showcases">Showcases</Link>
+          <Link to="/guides">Guides</Link>
+          <Link to="/faq">FAQ</Link>
+        </div>
+      </footer>
+
       <SetupModal
         open={setupOpen}
         onClose={() => setSetupOpen(false)}

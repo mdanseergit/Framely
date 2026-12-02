@@ -362,4 +362,34 @@ export const api = {
     if (!r.ok) throw new Error("Doctor check unavailable");
     return r.json();
   },
+
+  async listAgents() {
+    const r = await fetch(`${API_BASE}/api/v1/agents`);
+    if (!r.ok) throw new Error("Failed to load connected agents");
+    return r.json();
+  },
+
+  async createAgentKey(name: string, scope = "read clip") {
+    const r = await fetch(`${API_BASE}/api/v1/agents/keys`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, scope }),
+    });
+    if (!r.ok) throw new Error("Failed to create agent key");
+    return r.json();
+  },
+
+  async revokeAgent(id: string) {
+    const r = await fetch(`${API_BASE}/api/v1/agents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!r.ok) throw new Error("Failed to revoke agent");
+    return r.json();
+  },
+
+  async getAgentLogs() {
+    const r = await fetch(`${API_BASE}/api/v1/agents/logs`);
+    if (!r.ok) throw new Error("Failed to load agent logs");
+    return r.json();
+  },
 };

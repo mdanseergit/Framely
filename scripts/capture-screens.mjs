@@ -32,8 +32,13 @@ const ROUTES = [
   { name: "projects", route: "/projects" },
   { name: "publish", route: "/publish" },
   { name: "settings", route: "/settings" },
+  { name: "settings-agents", route: "/settings?tab=agents" },
   { name: "tools-find-moments", route: "/tools/find-moments" },
   { name: "labs", route: "/labs" },
+  { name: "get-started", route: "/get-started" },
+  { name: "showcases", route: "/showcases" },
+  { name: "guides", route: "/guides" },
+  { name: "faq", route: "/faq" },
 ];
 
 async function waitForHttp(url, timeoutMs = 20000) {
@@ -152,6 +157,43 @@ async function main() {
 
     if (overflowFailures > 0) {
       throw new Error(`${overflowFailures} viewport(s) had horizontal overflow`);
+    }
+
+    // Interactive check on /get-started: 13 clients, client switch, ArrowRight keyboard tab switch
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send("Page.navigate", { url: `${baseUrl}/get-started` });
+    await new Promise((res) => setTimeout(res, 1000));
+    const interactive = await cdp.send("Runtime.evaluate", {
+      expression: `(async () => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const cards = [...document.querySelectorAll('button[aria-pressed]')];
+        const geminiBtn = cards.find(b => b.textContent && b.textContent.includes('Gemini CLI'));
+        if (!geminiBtn) return { ok: false, reason: 'Gemini CLI card missing', count: cards.length };
+        geminiBtn.click();
+        await sleep(60);
+        const manualTab = [...document.querySelectorAll('button[role="tab"]')].find(t => t.textContent?.includes('Manual'));
+        if (!manualTab) return { ok: false, reason: 'Manual tab missing' };
+        manualTab.click();
+        await sleep(60);
+        const preText = [...document.querySelectorAll('pre')].map(p => p.textContent).join('\\n');
+        const hasHttpUrl = preText.includes('"httpUrl"');
+        manualTab.focus();
+        manualTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        await sleep(60);
+        const selectedTab = document.querySelector('button[role="tab"][aria-selected="true"]')?.textContent || '';
+        return { ok: cards.length === 13 && hasHttpUrl && selectedTab.includes('SDK'), count: cards.length, hasHttpUrl, selectedTab };
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    console.log("Interactive /get-started check:", JSON.stringify(interactive.result.value));
+    if (!interactive.result.value?.ok) {
+      throw new Error(`Interactive /get-started check failed: ${JSON.stringify(interactive.result.value)}`);
     }
   } finally {
     if (cdp) cdp.close();
