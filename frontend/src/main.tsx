@@ -1,7 +1,6 @@
 import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { Toaster } from "sonner";
+import { BrowserRouter, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import "./styles/globals.css";
 import Nav from "./components/Nav";
 import Home from "./pages/Home";
@@ -11,31 +10,23 @@ import TaskPage from "./pages/Task";
 import History from "./pages/History";
 import Repurpose from "./pages/Repurpose";
 import YouTubeStudio from "./pages/YouTubeStudio";
+import DesignSystem from "./pages/DesignSystem";
+import { BrutalistToaster } from "./ui";
+import { isTauri } from "./lib/tauri";
 
-const INTERNAL_ROUTE_KEY = "novaclip_internal_route";
+const INTERNAL_ROUTE_KEY = "framely_internal_route";
 
 function RoutePersistence() {
   const location = useLocation();
-
   useEffect(() => {
     sessionStorage.setItem(INTERNAL_ROUTE_KEY, `${location.pathname}${location.search}`);
   }, [location.pathname, location.search]);
-
   return null;
 }
 
-const browserRoute = `${window.location.pathname}${window.location.search}`;
-const initialRoute = browserRoute !== "/"
-  ? browserRoute
-  : sessionStorage.getItem(INTERNAL_ROUTE_KEY) || "/";
-
-if (window.location.pathname !== "/" || window.location.search) {
-  window.history.replaceState(null, "", "/");
-}
-
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <MemoryRouter initialEntries={[initialRoute]}>
+function AppRoutes() {
+  return (
+    <>
       <RoutePersistence />
       <Nav />
       <Routes>
@@ -46,18 +37,28 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <Route path="/youtube" element={<YouTubeStudio />} />
         <Route path="/task/:id" element={<TaskPage />} />
         <Route path="/history" element={<History />} />
+        {import.meta.env.DEV && <Route path="/design" element={<DesignSystem />} />}
       </Routes>
-      <Toaster
-        theme="dark"
-        position="bottom-right"
-        toastOptions={{
-          style: {
-            background: "var(--bg-elevated)",
-            border: "1px solid var(--border)",
-            color: "var(--text-primary)",
-          },
-        }}
-      />
-    </MemoryRouter>
+      <BrutalistToaster />
+    </>
+  );
+}
+
+const initialRoute =
+  `${window.location.pathname}${window.location.search}` !== "/"
+    ? `${window.location.pathname}${window.location.search}`
+    : sessionStorage.getItem(INTERNAL_ROUTE_KEY) || "/";
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    {isTauri() ? (
+      <MemoryRouter initialEntries={[initialRoute]}>
+        <AppRoutes />
+      </MemoryRouter>
+    ) : (
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    )}
   </React.StrictMode>
 );

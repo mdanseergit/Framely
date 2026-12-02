@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Framely mark">
+  <!-- Upper sweeping black F crossbar -->
+  <path d="M12 62 C14 34 32 16 62 16 H108 L96 36 C91 44 82 48 70 48 H44 C28 48 19 54 12 62 Z" fill="#0B0D0B"/>
+  <!-- Lower left black F stem -->
+  <path d="M13 78 C15 62 27 54 46 54 H54 V102 H13 V78 Z" fill="#0B0D0B"/>
+  <!-- Pink rounded play triangle -->
+  <path d="M62 60 C62 56 66.5 53.8 70 55.8 L100 73.2 C103.5 75.2 103.5 80.3 100 82.3 L70 99.7 C66.5 101.7 62 99.5 62 95.5 Z" fill="#EB64B6"/>
+</svg>
