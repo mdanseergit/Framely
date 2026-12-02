@@ -1,0 +1,332 @@
+[
+  {
+    "id": "claude-code",
+    "name": "Claude Code",
+    "category": "CLI",
+    "shortNote": "Streamable HTTP + Skill (~/.claude.json)",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://code.claude.com/docs/en/mcp",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.claude.json" },
+      "project": { "default": ".mcp.json" }
+    },
+    "skillPaths": {
+      "user": "~/.claude/skills/framely/SKILL.md",
+      "project": ".claude/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.claude.json", "~/.claude"],
+    "detectCommands": ["claude"],
+    "transport": "http",
+    "cliQuickCommand": "claude mcp add --transport http framely <SERVER>/open/mcp"
+  },
+  {
+    "id": "cursor",
+    "name": "Cursor",
+    "category": "IDE",
+    "shortNote": "HTTP MCP + Skill (~/.cursor/mcp.json)",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://docs.cursor.com/context/model-context-protocol",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.cursor/mcp.json" },
+      "project": { "default": ".cursor/mcp.json" }
+    },
+    "skillPaths": {
+      "user": "~/.cursor/skills/framely/SKILL.md",
+      "project": ".cursor/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.cursor"],
+    "detectCommands": ["cursor"],
+    "transport": "http-url"
+  },
+  {
+    "id": "codex",
+    "name": "Codex CLI",
+    "category": "CLI",
+    "shortNote": "TOML [mcp_servers.framely] + Skill",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://developers.openai.com/codex/mcp",
+    "format": "toml",
+    "rootPath": ["mcp_servers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.codex/config.toml" },
+      "project": { "default": ".codex/config.toml" }
+    },
+    "skillPaths": {
+      "user": "~/.agents/skills/framely/SKILL.md",
+      "project": ".agents/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.codex"],
+    "detectCommands": ["codex"],
+    "transport": "http-url",
+    "cliQuickCommand": "codex mcp add framely --url <SERVER>/open/mcp"
+  },
+  {
+    "id": "windsurf",
+    "name": "Windsurf",
+    "category": "IDE",
+    "shortNote": "Cascade MCP (serverUrl) + Skill",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://docs.windsurf.com/windsurf/cascade/mcp",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": false,
+    "configPaths": {
+      "user": { "default": "~/.codeium/windsurf/mcp_config.json" }
+    },
+    "skillPaths": {
+      "user": "~/.codeium/windsurf/skills/framely/SKILL.md",
+      "project": ".windsurf/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.codeium/windsurf"],
+    "detectCommands": ["windsurf"],
+    "transport": "windsurf-serverUrl"
+  },
+  {
+    "id": "vscode",
+    "name": "VS Code",
+    "category": "IDE",
+    "shortNote": "Copilot mcp-config.json / .mcp.json",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://code.visualstudio.com/docs/copilot/chat/mcp-servers",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.copilot/mcp-config.json" },
+      "project": { "default": ".mcp.json" }
+    },
+    "skillPaths": {
+      "user": "~/.agents/skills/framely/SKILL.md",
+      "project": ".github/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.copilot", "~/.vscode"],
+    "detectCommands": ["code"],
+    "transport": "http"
+  },
+  {
+    "id": "claude-desktop",
+    "name": "Claude Desktop",
+    "category": "Desktop",
+    "shortNote": "Stdio bridge (@framely/mcp) for Desktop app",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://modelcontextprotocol.io/quickstart/user",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": false,
+    "configPaths": {
+      "user": {
+        "darwin": "~/Library/Application Support/Claude/claude_desktop_config.json",
+        "win32": "%APPDATA%/Claude/claude_desktop_config.json",
+        "linux": "~/.config/Claude/claude_desktop_config.json",
+        "default": "~/.config/Claude/claude_desktop_config.json"
+      }
+    },
+    "skillPaths": {
+      "user": "~/.claude/skills/framely/SKILL.md",
+      "project": ".claude/skills/framely/SKILL.md"
+    },
+    "detectPaths": [
+      "%APPDATA%/Claude",
+      "~/Library/Application Support/Claude",
+      "~/.config/Claude"
+    ],
+    "detectCommands": [],
+    "transport": "stdio-bridge"
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "category": "CLI",
+    "shortNote": "opencode.json mcp.servers.framely (remote)",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://opencode.ai/docs/mcp-servers/",
+    "format": "json",
+    "rootPath": ["mcp", "servers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.config/opencode/opencode.json" },
+      "project": { "default": "opencode.json" }
+    },
+    "skillPaths": {
+      "user": "~/.config/opencode/skills/framely/SKILL.md",
+      "project": ".opencode/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.config/opencode"],
+    "detectCommands": ["opencode"],
+    "transport": "opencode-remote",
+    "cliQuickCommand": "opencode mcp add framely --url <SERVER>/open/mcp"
+  },
+  {
+    "id": "gemini-cli",
+    "name": "Gemini CLI",
+    "category": "CLI",
+    "shortNote": "Uses httpUrl in ~/.gemini/settings.json",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://geminicli.com/docs/tools/mcp-server/",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.gemini/settings.json" },
+      "project": { "default": ".gemini/settings.json" }
+    },
+    "skillPaths": {
+      "user": "~/.gemini/skills/framely/SKILL.md",
+      "project": ".gemini/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.gemini/settings.json"],
+    "detectCommands": ["gemini"],
+    "transport": "gemini-httpUrl",
+    "cliQuickCommand": "gemini mcp add --transport http framely <SERVER>/open/mcp"
+  },
+  {
+    "id": "antigravity",
+    "name": "Antigravity",
+    "category": "IDE",
+    "shortNote": "~/.gemini/config/mcp_config.json + Skill",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://antigravity.google",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.gemini/config/mcp_config.json" },
+      "project": { "default": ".agents/mcp_config.json" }
+    },
+    "skillPaths": {
+      "user": "~/.gemini/config/skills/framely/SKILL.md",
+      "project": ".agents/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.gemini/config", "~/.gemini/antigravity"],
+    "detectCommands": ["agy"],
+    "transport": "http-url"
+  },
+  {
+    "id": "cline",
+    "name": "Cline",
+    "category": "Extension",
+    "shortNote": "streamableHttp in cline_mcp_settings.json",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://docs.cline.bot/mcp-servers/configuring-mcp-servers",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": false,
+    "configPaths": {
+      "user": { "default": "~/.cline/data/settings/cline_mcp_settings.json" }
+    },
+    "skillPaths": {
+      "user": "~/.cline/skills/framely/SKILL.md",
+      "project": ".cline/skills/framely/SKILL.md"
+    },
+    "detectPaths": [
+      "~/.cline",
+      "%APPDATA%/Code/User/globalStorage/saoudrizwan.claude-dev",
+      "~/.config/Code/User/globalStorage/saoudrizwan.claude-dev"
+    ],
+    "detectCommands": ["cline"],
+    "transport": "cline-streamableHttp"
+  },
+  {
+    "id": "zed",
+    "name": "Zed",
+    "category": "IDE",
+    "shortNote": "context_servers in Zed settings.json",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://zed.dev/docs/ai/mcp",
+    "format": "json",
+    "rootPath": ["context_servers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": {
+        "win32": "%APPDATA%/Zed/settings.json",
+        "default": "~/.config/zed/settings.json"
+      },
+      "project": { "default": ".zed/settings.json" }
+    },
+    "skillPaths": {
+      "user": "~/.agents/skills/framely/SKILL.md",
+      "project": ".agents/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.config/zed", "%APPDATA%/Zed"],
+    "detectCommands": ["zed"],
+    "transport": "http-url"
+  },
+  {
+    "id": "kiro",
+    "name": "Kiro",
+    "category": "IDE",
+    "shortNote": "~/.kiro/settings/mcp.json + Skill",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://kiro.dev/docs/mcp/",
+    "format": "json",
+    "rootPath": ["mcpServers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.kiro/settings/mcp.json" },
+      "project": { "default": ".kiro/settings/mcp.json" }
+    },
+    "skillPaths": {
+      "user": "~/.kiro/skills/framely/SKILL.md",
+      "project": ".kiro/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.kiro"],
+    "detectCommands": ["kiro"],
+    "transport": "stdio-bridge"
+  },
+  {
+    "id": "openclaw",
+    "name": "OpenClaw",
+    "category": "Agent",
+    "shortNote": "mcp.servers.framely (streamable-http)",
+    "verified": false,
+    "schemaVerified": true,
+    "lastChecked": "2026-12-02",
+    "docUrl": "https://docs.openclaw.ai/",
+    "format": "json",
+    "rootPath": ["mcp", "servers"],
+    "supportsProject": true,
+    "configPaths": {
+      "user": { "default": "~/.openclaw/openclaw.json" },
+      "project": { "default": ".openclaw/openclaw.json" }
+    },
+    "skillPaths": {
+      "user": "~/.openclaw/skills/framely/SKILL.md",
+      "project": ".openclaw/skills/framely/SKILL.md"
+    },
+    "detectPaths": ["~/.openclaw"],
+    "detectCommands": ["openclaw"],
+    "transport": "openclaw-http",
+    "cliQuickCommand": "openclaw mcp add framely --url <SERVER>/open/mcp"
+  }
+]

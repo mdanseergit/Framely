@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Step E Complete -> Starting Step F (`framely-agents` Installer & `/get-started`)  
+**Current Step:** Step F1 Complete (`framely-agents`) -> Starting Step F2 (`/get-started`, Showcases, Guides, FAQ, Sample Video)  
 **Updated:** 2026-12-02
 
 ## Done
@@ -27,6 +27,11 @@
 - **Migration & Discovery:** Added `backend/migrations/015_agents_oauth_webhooks.sql`, `skills/framely/SKILL.md`, `/install-plugin`, `/llms.txt`, `/agent-manifest.json`, and `plugins/framely/` starter bundle.
 - **OAuth 2.1 & REST `/api/v1`:** Built `oauth.rs` (RFC 8414/9728 metadata, RFC 7591 dynamic registration, PKCE `S256` `/oauth/authorize` + `/oauth/token` + `/oauth/device/code`) and `api_v1.rs` (OpenAPI 3.1, `/api/v1/videos*`, `/find-moments`, `/summarize`, `/notes`, `/mind-map`, `/chat`, `/transcript`, `/enhance`, `/jobs/*`, HMAC signed exports, `/agents*`, `/webhooks*`).
 - **Streamable HTTP MCP + Bridge + SDKs:** Built `open_mcp.rs` (`/open/mcp` with 32 `framely_*` tools, compact schemas, annotations, two-step `confirm_token` for `framely_publish_clip`, `agent_activity_logs`), `packages/mcp-stdio` (`@framely/mcp`), `sdk/typescript` (`@framely/sdk`), and `sdk/python` (`framely-sdk`). Verified offline + live mock HTTP integration via `node tests/mcp/run_step_e_tests.mjs` (PASS; Rust backend compilation remains `UNVERIFIED` until `link.exe`/Docker).
+
+### Step F1 (`framely-agents` CLI Installer & `docs/CLIENT_MATRIX.md`)
+- Checked npm package name availability (`npm view framely-agents` -> 404 Not Found, available).
+- Verified official MCP & skill schemas/paths across all 13 clients on `2026-12-02` into `docs/CLIENT_MATRIX.md` (documenting gotchas: Gemini CLI `httpUrl` vs `url`, Claude Code `"type": "http"`, VS Code `"servers"` vs `"mcpServers"`, Antigravity `~/.gemini/config/mcp_config.json`, OpenCode/OpenClaw `mcp.servers`, Zed `context_servers`, Codex TOML `[mcp_servers.framely]`). All 13 remain `UNVERIFIED` pending live host testing.
+- Built zero-runtime-dep TypeScript ESM package `packages/framely-agents` (`clients.json`, `setup`, `plan`, `status`, `doctor --json/--report`, `update`, `remove`, `clients`) with dry-run plan preview, confirmation prompt, timestamped backups, duplicate detection, JSONC comment tolerance, and synced `frontend/src/data/clients.json`. Verified `npm run build` + `doctor --json` + `clients`.
 
 ## UNVERIFIED (Environment Blockers)
 - **`cargo check` / `cargo test` (`UNVERIFIED`):** Rust compilation of backend edits is blocked on this Windows host by missing MSVC `link.exe` / Windows SDK.

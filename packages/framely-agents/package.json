@@ -1,0 +1,27 @@
+{
+  "name": "framely-agents",
+  "version": "0.1.0",
+  "description": "Zero-dependency CLI installer and doctor for connecting AI coding assistants and agents to Framely",
+  "type": "module",
+  "bin": {
+    "framely-agents": "./dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "clients.json",
+    "skill-template.md",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "license": "MIT"
+}
