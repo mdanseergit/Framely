@@ -167,22 +167,18 @@ export default function TaskPage() {
 
   const downloadSelected = () => {
     if (!task) return;
-    const targets = sortedClips.filter((c) => selectedIds.has(c.id));
-    if (targets.length === 0) {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) {
       toast.error("Select at least one clip first.");
       return;
     }
-    targets.forEach((c, idx) => {
-      setTimeout(() => {
-        const a = document.createElement("a");
-        a.href = api.clipFileUrl(task.id, c.id);
-        a.download = c.filename || `clip-${c.clip_order + 1}.mp4`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      }, idx * 250);
-    });
-    toast.success(`Downloading ${targets.length} selected clip(s)`);
+    const a = document.createElement("a");
+    a.href = api.downloadAllUrl(task.id, ids);
+    a.download = `framely-selected-${task.id.slice(0, 8)}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    toast.success(`Streaming ZIP for ${ids.length} selected clip(s)`);
   };
 
   const handlePublish = async () => {

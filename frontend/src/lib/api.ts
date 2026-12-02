@@ -129,24 +129,82 @@ export const api = {
     return r.json();
   },
 
-  async uploadVideo(file: File, onProgress?: (pct: number) => void) {
-    return new Promise<{ video_path: string }>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      const fd = new FormData();
-      fd.append("video", file);
-      xhr.open("POST", `${API_BASE}/media/upload`);
-      if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded / e.total * 100);
-      xhr.onload = () => {
-        if (xhr.status < 300) resolve(JSON.parse(xhr.responseText));
-        else reject(new Error(JSON.parse(xhr.responseText).error));
-      };
-      xhr.onerror = () => reject(new Error("Upload failed"));
-      xhr.send(fd);
+  async uploadVideo(file: File, onProgress?: (pct: number) => void): Promise<{ video_path: string }> {
+    const CHUNK_BYTES = 8 * 1024 * 1024;
+    if (file.size <= CHUNK_BYTES) {
+      return new Promise<{ video_path: string }>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const fd = new FormData();
+        fd.append("video", file);
+        xhr.open("POST", `${API_BASE}/media/upload`);
+        if (onProgress) xhr.upload.onprogress = (e) => onProgress((e.loaded / e.total) * 100);
+        xhr.onload = () => {
+          if (xhr.status < 300) resolve(JSON.parse(xhr.responseText));
+          else reject(new Error(JSON.parse(xhr.responseText).error || "Upload failed"));
+        };
+        xhr.onerror = () => reject(new Error("Upload failed"));
+        xhr.send(fd);
+      });
+    }
+
+    // Resumable tus-style chunked upload for large files (up to 5 GB)
+    const initResp = await fetch(`${API_BASE}/api/v1/uploads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: file.name, total_bytes: file.size }),
     });
+    if (!initResp.ok) throw new Error((await initResp.json()).error || "Could not start upload");
+    const initData = await initResp.json();
+    const uploadId: string = initData.upload_id;
+    let offset = 0;
+
+    while (offset < file.size) {
+      const end = Math.min(offset + CHUNK_BYTES, file.size);
+      const chunk = file.slice(offset, end);
+      let attempts = 0;
+      while (true) {
+        try {
+          const patchResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "Upload-Offset": String(offset),
+            },
+            body: chunk,
+          });
+          if (patchResp.status === 409) {
+            const headResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, { method: "HEAD" });
+            offset = Number(headResp.headers.get("upload-offset") || offset);
+            break;
+          }
+          if (!patchResp.ok) throw new Error("Chunk upload failed");
+          const patchData = await patchResp.json();
+          offset = patchData.offset;
+          if (onProgress) onProgress((offset / file.size) * 100);
+          if (patchData.completed) {
+            return { video_path: patchData.video_path };
+          }
+          break;
+        } catch (err) {
+          attempts++;
+          if (attempts >= 3) throw err;
+          await new Promise((r) => setTimeout(r, 800 * attempts));
+        }
+      }
+    }
+    return { video_path: initData.video_path };
   },
 
   clipFileUrl(taskId: string, clipId: string) {
     return `${API_BASE}/tasks/${taskId}/clips/${clipId}/file`;
+  },
+
+  clipSrtUrl(taskId: string, clipId: string) {
+    return `${API_BASE}/tasks/${taskId}/clips/${clipId}/srt`;
+  },
+
+  clipThumbUrl(taskId: string, clipId: string) {
+    return `${API_BASE}/tasks/${taskId}/clips/${clipId}/thumbnail`;
   },
 
   clipExportUrl(taskId: string, clipId: string, preset: string) {
@@ -246,7 +304,10 @@ export const api = {
     return r.json();
   },
 
-  downloadAllUrl(taskId: string) {
+  downloadAllUrl(taskId: string, clipIds?: string[]) {
+    if (clipIds && clipIds.length > 0) {
+      return `${API_BASE}/tasks/${taskId}/download-all?clip_ids=${encodeURIComponent(clipIds.join(","))}`;
+    }
     return `${API_BASE}/tasks/${taskId}/download-all`;
   },
 

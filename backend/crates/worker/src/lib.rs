@@ -327,7 +327,7 @@ async fn process_standard_task(
     task_id_str: &str,
 ) -> anyhow::Result<()> {
     use pipeline::{
-        analyze::analyze_transcript,
+        analyze::analyze_transcript_mapreduce,
         caption::{burn_captions, get_caption_style, get_clip_words},
         clip::{build_crop_filter, extract_clip},
         crop::output_dimensions,
@@ -335,9 +335,9 @@ async fn process_standard_task(
         originality::apply_originality_boost,
         translate::translate_words,
         dedup::{dedup_segments, timestamp_to_seconds},
-        download::{download_with_options, extract_audio, get_video_duration, resolve_upload_path},
+        download::{create_proxy_video, download_with_options, extract_audio, get_video_duration, resolve_upload_path},
         transcribe::{
-            build_transcript_for_prompt, speaker_segments_for_window, transcribe_audio,
+            build_transcript_for_prompt, speaker_segments_for_window, transcribe_audio_chunked,
         },
     };
 
@@ -363,12 +363,21 @@ async fn process_standard_task(
     let duration = get_video_duration(&video_path).await?;
     info!("Video duration: {:.1}s", duration);
 
+    // Build 360p proxy for large sources (>10 min) so analysis/preview stays lightweight
+    let _proxy_path = if duration > 600.0 {
+        create_proxy_video(&video_path, &cfg.temp_dir).await.ok()
+    } else {
+        None
+    };
+
     emit_progress(db, task_id_str, 15, "Extracting audio...", "processing").await;
     let audio_path = extract_audio(&video_path, &cfg.temp_dir).await?;
 
     emit_progress(db, task_id_str, 25, "Transcribing audio...", "processing").await;
-    let transcript = transcribe_audio(
+    let transcript = transcribe_audio_chunked(
         &audio_path,
+        duration,
+        &cfg.temp_dir,
         &cfg.stt_provider,
         &cfg.deepgram_api_key,
         Path::new(&cfg.vosk_model_path),
@@ -392,7 +401,7 @@ async fn process_standard_task(
     }
 
     emit_progress(db, task_id_str, 40, "Analyzing virality with AI...", "processing").await;
-    let analysis = analyze_transcript(
+    let analysis = analyze_transcript_mapreduce(
         &transcript_text,
         cfg.num_clips,
         &cfg.llm_provider,

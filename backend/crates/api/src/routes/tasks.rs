@@ -26,6 +26,7 @@ pub fn tasks_router() -> Router<AppState> {
         .route("/tasks/{id}", get(get_task).delete(delete_task).patch(update_task))
         .route("/tasks/{id}/progress", get(task_progress_sse))
         .route("/tasks/{id}/download-all", get(download_all_clips))
+        .route("/tasks/{id}/manifest", get(task_manifest))
         .route("/tasks/{id}/cancel", post(cancel_task))
         .route("/tasks/{id}/resume", post(resume_task))
         .route("/tasks/{id}/settings", post(apply_settings))
@@ -314,7 +315,7 @@ struct CreateTaskRequest {
 
 fn validate_aspect_ratio(ar: &str) -> &str {
     match ar {
-        "9:16" | "1:1" | "4:3" | "16:9" | "original" => ar,
+        "9:16" | "1:1" | "4:5" | "3:4" | "4:3" | "16:9" | "original" => ar,
         _ => "9:16",
     }
 }
@@ -1412,53 +1413,259 @@ async fn merge_clips(
     Ok(Json(json!({"message": "Merge queued", "clip_ids": req.clip_ids})))
 }
 
-async fn download_all_clips(
+struct ZipEntryMeta {
+    name: Vec<u8>,
+    crc32: u32,
+    size: u32,
+    offset: u32,
+}
+
+fn push_u16_le(buf: &mut Vec<u8>, v: u16) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_u32_le(buf: &mut Vec<u8>, v: u32) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+fn zip_local_header(name: &[u8]) -> Vec<u8> {
+    // Flag bit 3 (0x0008): data descriptor follows file data (so CRC/size stream on the fly!)
+    let mut hdr = Vec::with_capacity(30 + name.len());
+    push_u32_le(&mut hdr, 0x0403_4b50);
+    push_u16_le(&mut hdr, 20); // version needed
+    push_u16_le(&mut hdr, 0x0008 | 0x0800); // data descriptor + UTF-8 filename
+    push_u16_le(&mut hdr, 0); // STORE
+    push_u16_le(&mut hdr, 0);
+    push_u16_le(&mut hdr, 0);
+    push_u32_le(&mut hdr, 0); // crc (in descriptor)
+    push_u32_le(&mut hdr, 0); // compressed size
+    push_u32_le(&mut hdr, 0); // uncompressed size
+    push_u16_le(&mut hdr, name.len() as u16);
+    push_u16_le(&mut hdr, 0); // extra len
+    hdr.extend_from_slice(name);
+    hdr
+}
+
+fn zip_data_descriptor(crc32: u32, size: u32) -> Vec<u8> {
+    let mut dd = Vec::with_capacity(16);
+    push_u32_le(&mut dd, 0x0807_4b50);
+    push_u32_le(&mut dd, crc32);
+    push_u32_le(&mut dd, size);
+    push_u32_le(&mut dd, size);
+    dd
+}
+
+fn zip_central_directory_and_eocd(entries: &[ZipEntryMeta], cd_offset: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for e in entries {
+        push_u32_le(&mut out, 0x0201_4b50);
+        push_u16_le(&mut out, 20);
+        push_u16_le(&mut out, 20);
+        push_u16_le(&mut out, 0x0008 | 0x0800);
+        push_u16_le(&mut out, 0); // STORE
+        push_u16_le(&mut out, 0);
+        push_u16_le(&mut out, 0);
+        push_u32_le(&mut out, e.crc32);
+        push_u32_le(&mut out, e.size);
+        push_u32_le(&mut out, e.size);
+        push_u16_le(&mut out, e.name.len() as u16);
+        push_u16_le(&mut out, 0);
+        push_u16_le(&mut out, 0);
+        push_u16_le(&mut out, 0);
+        push_u16_le(&mut out, 0);
+        push_u32_le(&mut out, 0);
+        push_u32_le(&mut out, e.offset);
+        out.extend_from_slice(&e.name);
+    }
+    let cd_size = out.len() as u32;
+    let count = entries.len() as u16;
+    push_u32_le(&mut out, 0x0605_4b50);
+    push_u16_le(&mut out, 0);
+    push_u16_le(&mut out, 0);
+    push_u16_le(&mut out, count);
+    push_u16_le(&mut out, count);
+    push_u32_le(&mut out, cd_size);
+    push_u32_le(&mut out, cd_offset);
+    push_u16_le(&mut out, 0);
+    out
+}
+
+fn build_clips_csv(clips: &[GeneratedClip]) -> String {
+    let mut csv = String::from("order,id,filename,title,start_time,end_time,duration,virality_score,hook_score,engagement_score,value_score,shareability_score\n");
+    for c in clips {
+        let title = c.hook_title.as_deref().unwrap_or("").replace('"', "\"\"");
+        let name = crate::routes::clips::meaningful_clip_filename(c, "mp4");
+        csv.push_str(&format!(
+            "{},{},\"{}\",\"{}\",{},{},{:.2},{},{},{},{},{}\n",
+            c.clip_order + 1,
+            c.id,
+            name,
+            title,
+            c.start_time,
+            c.end_time,
+            c.duration,
+            c.virality_score,
+            c.hook_score,
+            c.engagement_score,
+            c.value_score,
+            c.shareability_score
+        ));
+    }
+    csv
+}
+
+async fn task_manifest(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Result<Response, (StatusCode, Json<Value>)> {
     let clips = sqlx::query_as::<_, GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC"
+        "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC",
     )
     .bind(&id)
     .fetch_all(&state.db)
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
 
+    if q.get("format").map(|s| s.as_str()) == Some("csv") {
+        let csv = build_clips_csv(&clips);
+        return Response::builder()
+            .header("Content-Type", "text/csv; charset=utf-8")
+            .header("Content-Disposition", format!("attachment; filename=\"clips-{}.csv\"", &id[..8.min(id.len())]))
+            .body(axum::body::Body::from(csv))
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))));
+    }
+
+    let body = serde_json::to_string_pretty(&json!({ "task_id": id, "clips": clips })).unwrap_or_default();
+    Response::builder()
+        .header("Content-Type", "application/json")
+        .header("Content-Disposition", format!("attachment; filename=\"clips-{}.json\"", &id[..8.min(id.len())]))
+        .body(axum::body::Body::from(body))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+}
+
+/// Streams a batch ZIP on the fly (64 KB chunked reads, zero giant RAM buffers or temp ZIP files).
+async fn download_all_clips(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Response, (StatusCode, Json<Value>)> {
+    let mut clips = sqlx::query_as::<_, GeneratedClip>(
+        "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC",
+    )
+    .bind(&id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+
+    if let Some(filter_ids) = q.get("clip_ids").filter(|s| !s.trim().is_empty()) {
+        let wanted: std::collections::HashSet<&str> = filter_ids.split(',').map(|s| s.trim()).collect();
+        clips.retain(|c| wanted.contains(c.id.as_str()));
+    }
+
     if clips.is_empty() {
         return Err((StatusCode::NOT_FOUND, Json(json!({"error": "No clips found for this task"}))));
     }
 
-    let mut zip_buf = Vec::new();
-    {
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut zip_buf));
-        let options = zip::write::FileOptions::<()>::default()
-            .compression_method(zip::CompressionMethod::Stored);
-
-        let output_dir = std::path::PathBuf::from(&state.config.output_dir).join(&id);
+    let output_dir = PathBuf::from(&state.config.output_dir).join(&id);
+    let stream = async_stream::stream! {
+        use tokio::io::AsyncReadExt;
+        let mut entries: Vec<ZipEntryMeta> = Vec::new();
+        let mut cursor_offset: u32 = 0;
 
         for (i, clip) in clips.iter().enumerate() {
-            let file_path = output_dir.join(&clip.filename);
+            let mut file_path = PathBuf::from(&clip.file_path);
+            if !file_path.exists() {
+                file_path = output_dir.join(&clip.filename);
+            }
             if file_path.exists() {
-                if let Ok(file_data) = std::fs::read(&file_path) {
-                    let zip_filename = format!("clip_{:02}_{}.mp4", i + 1, &clip.id[..8.min(clip.id.len())]);
-                    zip.start_file(zip_filename, options).ok();
-                    std::io::Write::write_all(&mut zip, &file_data).ok();
+                if let Ok(mut f) = tokio::fs::File::open(&file_path).await {
+                    let mp4_name = format!("{:02}-{}", i + 1, crate::routes::clips::meaningful_clip_filename(clip, "mp4"));
+                    let name_bytes = mp4_name.into_bytes();
+                    let entry_offset = cursor_offset;
+                    let hdr = zip_local_header(&name_bytes);
+                    cursor_offset = cursor_offset.saturating_add(hdr.len() as u32);
+                    yield Ok::<bytes::Bytes, std::io::Error>(bytes::Bytes::from(hdr));
+
+                    let mut hasher = crc32fast::Hasher::new();
+                    let mut size: u32 = 0;
+                    let mut buf = vec![0u8; 64 * 1024];
+                    loop {
+                        match f.read(&mut buf).await {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                hasher.update(&buf[..n]);
+                                size = size.saturating_add(n as u32);
+                                cursor_offset = cursor_offset.saturating_add(n as u32);
+                                yield Ok(bytes::Bytes::copy_from_slice(&buf[..n]));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let crc32 = hasher.finalize();
+                    let dd = zip_data_descriptor(crc32, size);
+                    cursor_offset = cursor_offset.saturating_add(dd.len() as u32);
+                    yield Ok(bytes::Bytes::from(dd));
+                    entries.push(ZipEntryMeta { name: name_bytes, crc32, size, offset: entry_offset });
                 }
             }
-        }
-        zip.finish().ok();
-    }
 
-    let response = Response::builder()
+            // Include per-clip .srt subtitle file
+            let srt_text = crate::routes::clips::build_clip_srt(clip);
+            if !srt_text.is_empty() {
+                let srt_bytes = srt_text.into_bytes();
+                let srt_name = format!("{:02}-{}", i + 1, crate::routes::clips::meaningful_clip_filename(clip, "srt")).into_bytes();
+                let entry_offset = cursor_offset;
+                let hdr = zip_local_header(&srt_name);
+                cursor_offset = cursor_offset.saturating_add(hdr.len() as u32);
+                yield Ok(bytes::Bytes::from(hdr));
+                let mut h = crc32fast::Hasher::new();
+                h.update(&srt_bytes);
+                let crc32 = h.finalize();
+                let size = srt_bytes.len() as u32;
+                cursor_offset = cursor_offset.saturating_add(size);
+                yield Ok(bytes::Bytes::from(srt_bytes));
+                let dd = zip_data_descriptor(crc32, size);
+                cursor_offset = cursor_offset.saturating_add(dd.len() as u32);
+                yield Ok(bytes::Bytes::from(dd));
+                entries.push(ZipEntryMeta { name: srt_name, crc32, size, offset: entry_offset });
+            }
+        }
+
+        // Manifest files: clips.json and clips.csv
+        for (mname, mbytes) in [
+            ("clips.json", serde_json::to_vec_pretty(&clips).unwrap_or_default()),
+            ("clips.csv", build_clips_csv(&clips).into_bytes()),
+        ] {
+            let name_bytes = mname.as_bytes().to_vec();
+            let entry_offset = cursor_offset;
+            let hdr = zip_local_header(&name_bytes);
+            cursor_offset = cursor_offset.saturating_add(hdr.len() as u32);
+            yield Ok(bytes::Bytes::from(hdr));
+            let mut h = crc32fast::Hasher::new();
+            h.update(&mbytes);
+            let crc32 = h.finalize();
+            let size = mbytes.len() as u32;
+            cursor_offset = cursor_offset.saturating_add(size);
+            yield Ok(bytes::Bytes::from(mbytes));
+            let dd = zip_data_descriptor(crc32, size);
+            cursor_offset = cursor_offset.saturating_add(dd.len() as u32);
+            yield Ok(bytes::Bytes::from(dd));
+            entries.push(ZipEntryMeta { name: name_bytes, crc32, size, offset: entry_offset });
+        }
+
+        let cd = zip_central_directory_and_eocd(&entries, cursor_offset);
+        yield Ok(bytes::Bytes::from(cd));
+    };
+
+    Response::builder()
         .header("Content-Type", "application/zip")
         .header(
             "Content-Disposition",
-            format!("attachment; filename=\"novaclip_{}.zip\"", &id[..8.min(id.len())]),
+            format!("attachment; filename=\"framely-{}.zip\"", &id[..8.min(id.len())]),
         )
-        .body(axum::body::Body::from(zip_buf))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
-
-    Ok(response)
+        .body(axum::body::Body::from_stream(stream))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
 }
 
 #[derive(Deserialize)]

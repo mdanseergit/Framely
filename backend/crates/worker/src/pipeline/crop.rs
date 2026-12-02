@@ -13,6 +13,8 @@ pub fn output_dimensions(aspect_ratio: &str) -> (u32, u32) {
     match aspect_ratio {
         "9:16" => (1080, 1920),
         "1:1"  => (1080, 1080),
+        "4:5"  => (1080, 1350),
+        "3:4"  => (1080, 1440),
         "16:9" => (1920, 1080),
         "4:3"  => (1440, 1080),
         _      => (1920, 1080), // original - use source dims

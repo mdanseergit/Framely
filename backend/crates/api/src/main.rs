@@ -21,6 +21,31 @@ async fn main() -> anyhow::Result<()> {
 
     let cfg = config::Config::from_env()?;
 
+    // Startup dependency report (zero-key vs degraded features)
+    let doctor_opts = novaclip_worker::pipeline::ingest::LinkAccessOptions {
+        temp_dir: cfg.temp_dir.clone(),
+        ..Default::default()
+    };
+    let doc = novaclip_worker::pipeline::ingest::run_doctor(&doctor_opts).await;
+    tracing::info!("=== Framely Startup Dependency Report ===");
+    for c in &doc.checks {
+        tracing::info!("  [{}] {}: {}", c.status, c.name, c.detail);
+    }
+    let llm_status = if !cfg.gemini_api_key.is_empty() {
+        "Gemini configured"
+    } else if !cfg.openrouter_api_key.is_empty() {
+        "OpenRouter configured"
+    } else {
+        "Zero-key mode (Ollama / local heuristic fallback)"
+    };
+    let stt_status = if !cfg.deepgram_api_key.is_empty() {
+        "Deepgram + local Whisper/Vosk"
+    } else {
+        "Zero-key local Whisper/Vosk"
+    };
+    tracing::info!("  [INFO] LLM: {} | STT: {} | Max upload: {} MB", llm_status, stt_status, cfg.max_video_upload_bytes / 1_000_000);
+    tracing::info!("=========================================");
+
     tracing::info!("Connecting to SQLite: {}", cfg.database_url);
     let db = create_pool(&cfg.database_url).await?;
 

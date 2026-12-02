@@ -258,7 +258,7 @@ pub async fn transcribe_with_whisper(
         let mut params =
             whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(4);
-        params.set_language(Some("en"));
+        params.set_language(None); // Auto-detect language instead of hardcoding "en"
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -314,14 +314,22 @@ pub async fn transcribe_with_whisper(
                     1.0
                 };
 
-                words.push(DeepgramWord {
-                    word: trimmed.to_lowercase(),
-                    start,
-                    end,
-                    confidence,
-                    punctuated_word: Some(trimmed.to_string()),
-                    speaker: None,
-                });
+                // Emit per-word entries for karaoke timing rather than a single segment entry
+                let split_words: Vec<&str> = trimmed.split_whitespace().collect();
+                let count = split_words.len().max(1);
+                let step = (end - start).max(0.1) / count as f64;
+                for (wi, token) in split_words.into_iter().enumerate() {
+                    let ws = start + wi as f64 * step;
+                    let we = start + (wi + 1) as f64 * step;
+                    words.push(DeepgramWord {
+                        word: token.to_lowercase(),
+                        start: ws,
+                        end: we,
+                        confidence,
+                        punctuated_word: Some(token.to_string()),
+                        speaker: None,
+                    });
+                }
             }
         }
 
@@ -360,7 +368,7 @@ pub async fn transcribe_with_whisper(
     anyhow::bail!("Whisper not compiled in this build (feature disabled for CI). Use Deepgram or Vosk.")
 }
 
-/// Unified transcription entry point supporting Deepgram, Vosk, and Whisper
+/// Unified transcription entry point supporting Deepgram, Vosk, and Whisper with automatic local fallback.
 pub async fn transcribe_audio(
     audio_path: &Path,
     provider: &str,
@@ -372,9 +380,120 @@ pub async fn transcribe_audio(
 ) -> Result<TimestampedTranscript> {
     match provider.to_lowercase().as_str() {
         "vosk" => transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await,
-        "whisper" => transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await,
-        _ => transcribe_with_deepgram(audio_path, deepgram_api_key).await,
+        "whisper" => {
+            if whisper_model_path.exists() {
+                transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await
+            } else if vosk_model_path.exists() {
+                info!("Whisper model missing at {} — falling back to bundled Vosk model", whisper_model_path.display());
+                transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await
+            } else {
+                transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await
+            }
+        }
+        _ => {
+            if !deepgram_api_key.trim().is_empty() {
+                transcribe_with_deepgram(audio_path, deepgram_api_key).await
+            } else if whisper_model_path.exists() {
+                transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await
+            } else {
+                transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await
+            }
+        }
     }
+}
+
+/// Overlapping chunked transcription (10-minute windows, 15s overlap) for multi-hour audio.
+pub async fn transcribe_audio_chunked(
+    audio_path: &Path,
+    total_duration: f64,
+    temp_dir: &str,
+    provider: &str,
+    deepgram_api_key: &str,
+    vosk_model_path: &Path,
+    whisper_model_path: &Path,
+    seg_model: &Path,
+    emb_model: &Path,
+) -> Result<TimestampedTranscript> {
+    const CHUNK_SECS: f64 = 600.0;
+    const OVERLAP_SECS: f64 = 15.0;
+    const STEP_SECS: f64 = CHUNK_SECS - OVERLAP_SECS;
+
+    if total_duration <= CHUNK_SECS + 30.0 {
+        return transcribe_audio(
+            audio_path,
+            provider,
+            deepgram_api_key,
+            vosk_model_path,
+            whisper_model_path,
+            seg_model,
+            emb_model,
+        )
+        .await;
+    }
+
+    info!("Chunked transcription for {:.1}s audio (600s windows, 15s overlap)", total_duration);
+    let mut merged_words: Vec<DeepgramWord> = Vec::new();
+    let mut merged_text: Vec<String> = Vec::new();
+    let mut offset = 0.0;
+    let mut idx = 0usize;
+
+    while offset < total_duration {
+        let chunk_file = Path::new(temp_dir).join(format!("stt_chunk_{}_{}.mp3", uuid::Uuid::new_v4(), idx));
+        let status = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-ss", &format!("{:.3}", offset),
+                "-t", &format!("{:.3}", CHUNK_SECS),
+                "-i", audio_path.to_str().unwrap_or_default(),
+                "-ac", "1", "-ar", "16000", "-b:a", "64k",
+                chunk_file.to_str().unwrap_or_default(),
+            ])
+            .status()
+            .await?;
+
+        if !status.success() {
+            tokio::fs::remove_file(&chunk_file).await.ok();
+            anyhow::bail!("ffmpeg chunk split failed at {:.1}s", offset);
+        }
+
+        let chunk_tr = transcribe_audio(
+            &chunk_file,
+            provider,
+            deepgram_api_key,
+            vosk_model_path,
+            whisper_model_path,
+            seg_model,
+            emb_model,
+        )
+        .await;
+        tokio::fs::remove_file(&chunk_file).await.ok();
+        let chunk_tr = chunk_tr?;
+
+        let last_end = merged_words.last().map(|w| w.end).unwrap_or(-1.0);
+        for mut w in chunk_tr.words {
+            w.start += offset;
+            w.end += offset;
+            if w.start >= last_end - 0.15 {
+                merged_words.push(w);
+            }
+        }
+        if !chunk_tr.full_text.trim().is_empty() {
+            merged_text.push(chunk_tr.full_text);
+        }
+
+        if offset + CHUNK_SECS >= total_duration {
+            break;
+        }
+        offset += STEP_SECS;
+        idx += 1;
+    }
+
+    let duration = merged_words.last().map(|w| w.end).unwrap_or(total_duration);
+    Ok(TimestampedTranscript {
+        full_text: merged_text.join(" "),
+        words: merged_words,
+        duration,
+    })
 }
 
 #[cfg(feature = "diarize")]

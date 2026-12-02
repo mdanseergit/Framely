@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Step C Complete -> Starting Step D (Core Pipeline Hardening, Streaming Downloads, Large Video & Zero-Key Mode)  
+**Current Step:** Step D Complete -> Starting Step E & Step F (Remaining Features, MCP/OAuth, `framely-agents` Installer, `/get-started`)  
 **Updated:** 2026-12-02
 
 ## Done
@@ -13,20 +13,20 @@
 
 ### Step B (Brand & Cream/Black/Pink Brutalist Design System)
 - Generated `frontend/public/brand/{logo-full.png,mark.svg,favicon.ico,apple-touch-icon.png,og-image.png}` from `logo-source.png`.
-- Replaced dark/violet tokens with single-theme cream/black/pink brutalism (`tokens.css`, `globals.css`), built `frontend/src/ui/` kit + `/design`, and passed `node scripts/check-contrast.mjs` (WCAG AA).
+- Replaced dark/violet tokens with cream/black/pink brutalism (`tokens.css`, `globals.css`), built `frontend/src/ui/` kit + `/design`, and passed `node scripts/check-contrast.mjs` (WCAG AA).
 
 ### Step C (WayinVideo-Style Clean UI/UX Redesign)
-- **Top bar (`Nav.tsx`):** Slim nav with logo, `Home`, `Projects`, `Tools v` dropdown (`Find Moments`, `Game Clips`, `Reframe`, `Captions & Translate`, `Enhance`, `Repurpose`, `Labs`), `Publish`, `Settings` + responsive mobile menu.
-- **Home (`Home.tsx`) & Setup (`SetupModal.tsx`):** Mode tabs (`AI Clipping`, `Find Moments`, `Game Clips`, `Summarize`), paste link with instant metadata probe + error-card drag-and-drop fallback, `Upload a file`, 6 recent projects, and WayinVideo-style pre-processing Setup Modal with smart defaults and `"More options"`.
-- **Processing & Results (`Task.tsx`):** Calm 4-stage progress card (`Getting your video`, `Listening`, `Finding the best moments`, `Making clips`), chunky segmented `ProgressBar`, collapsed `Details`, incremental clip streaming via SSE, 3-tab layout (`Clips | Transcript | Summary`), hover video preview, `ScoreBadge`, Select mode, Download MP4, Download all (ZIP), and Publish.
-- **Clip Editor (`ClipEditor.tsx`):** Full-page 3-zone editor (ranked clips left, player + live hook preview + trim timeline center, single open tab right: `Captions | Layout | Hook | B-roll | Audio | Translate` with visual `Full / Fit / Split / Trio / Grid / PiP` tiles, mobile Drawer).
-- **Projects, Publish, Settings, Tools, Labs:** Built `Projects.tsx`, `Publish.tsx`, 4-tab `Settings.tsx` (`Providers | Link access | Agents | Brand Kit` + System Doctor & Link Support matrix), `Tools.tsx`, and `Labs.tsx`.
-- **Verification:** `rg` confirmed 0 legacy `#080808/#0B0B12/#7C5CFF/#FFE000/--fr-primary` tokens in `frontend/src/`; `npx tsc -b && npm run build` passed; `scripts/capture-screens.mjs` verified `scrollWidth <= innerWidth` across all 14 viewports (`1440px` and `390px`) and saved screenshots into `docs/screens/`.
+- Built slim `Nav.tsx`, `Home.tsx`, `SetupModal.tsx`, 4-stage SSE `Task.tsx`, 3-zone `ClipEditor.tsx`, `Projects.tsx`, `Publish.tsx`, 4-tab `Settings.tsx`, `Tools.tsx`, and `Labs.tsx`. Verified 14 viewports (`1440px` & `390px`) with zero horizontal overflow in `docs/screens/`.
+
+### Step D (Core Pipeline Hardening, Large Videos & Zero-Key Mode)
+- **Streaming Downloads & Exports:** Added HTTP `Range` (`206 Partial Content`) to `serve_clip`, meaningful `{title}-{score}.mp4` filenames, `.srt` & cached `.jpg` thumbnail endpoints, `/tasks/{id}/manifest` (CSV/JSON), and true on-the-fly chunked `STORE` ZIP streaming (`download_all_clips` with `?clip_ids=...`, 64 KB buffer, zero temp ZIP file).
+- **Large-Video Pipeline:** Streamed multipart upload (`media.rs`) + tus-style resumable chunked uploads (`POST/HEAD/PATCH /api/v1/uploads` up to 5 GB, wired in `api.ts` for files >8 MB); 360p cached proxy (`create_proxy_video`), overlapping 600s/15s chunked STT (`transcribe_audio_chunked`), Whisper auto-language & word-level timestamps, map-reduce transcript scoring (`analyze_transcript_mapreduce`), `4:5` & `3:4` aspect ratios, and HW encoder detection (`detect_hw_encoder`) + `-c copy` fast cuts.
+- **Captions, Zero-Key Mode & AI Edit Fixes:** Expanded captions to 21 templates + 12 fonts; added Ollama (`/api/chat`) + OpenRouter free + local heuristic zero-key scoring fallback; implemented `ai_edit.rs` actions (`change_captions`, `reframe`, `boost_originality`, `add_meme`, `merge`); added startup dependency report in `main.rs`; documented limits in `docs/LIMITS.md`.
 
 ## UNVERIFIED (Environment Blockers)
-- **`cargo check` / `cargo test` (`UNVERIFIED`):** Rust compilation blocked on this host by missing MSVC `link.exe` / Windows SDK.
+- **`cargo check` / `cargo test` (`UNVERIFIED`):** Rust compilation of backend edits is blocked on this Windows host by missing MSVC `link.exe` / Windows SDK.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and `wsl --status` returns `Wsl/E_ACCESS_DENIED`.
 
 ## Next
-- **Step D:** Hardening Core Clipper pipeline (5 GB resumable chunked upload streamed to disk, 360p proxy + chunked STT + map-reduce scoring, HTTP Range on `serve_clip`, streaming ZIP without RAM buffering, `.srt`/thumbnail/manifest exports, implementing `ai_edit` stubs, and zero-paid-key Ollama/OpenRouter + local Whisper/Vosk path).
-- **Step E & F:** Tier 2/3 tools, MCP/OAuth, `framely-agents` npm installer, `/get-started` page, showcases/guides/FAQ, and E2E tests.
+- **Step E:** Remaining Tier 2 backend routes (Find Moments, Game Clips, Speech/Video Enhance, Chat-with-video, Notes, Mind map, Hooks, Brand Kit) + MCP `/open/mcp` + OAuth 2.1 + PKCE + `skills/framely/SKILL.md` + `/install-plugin` + REST `/api/v1` + SDKs.
+- **Step F:** `framely-agents` npm CLI installer package (`F1`), `/get-started` + Showcases + Guides + FAQ (`F2`), Settings -> Agents (`F3`), and full tests (`F4`).

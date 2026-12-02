@@ -54,6 +54,30 @@ pub async fn extract_audio(video_path: &Path, temp_dir: &str) -> Result<PathBuf>
     Ok(audio_path)
 }
 
+/// Create a cached 360p proxy MP4 for fast analysis and editor preview on large sources.
+pub async fn create_proxy_video(video_path: &Path, temp_dir: &str) -> Result<PathBuf> {
+    let stem = video_path.file_stem().unwrap_or_default().to_string_lossy();
+    let proxy_path = PathBuf::from(format!("{}/{}_proxy360.mp4", temp_dir, stem));
+    if proxy_path.exists() && proxy_path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+        return Ok(proxy_path);
+    }
+    info!("Creating 360p analysis proxy for {}", video_path.display());
+    let status = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-y", "-i", video_path.to_str().unwrap_or_default(),
+            "-vf", "scale=-2:360",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+            "-c:a", "aac", "-b:a", "96k",
+            proxy_path.to_str().unwrap_or_default(),
+        ])
+        .status()
+        .await?;
+    if !status.success() {
+        anyhow::bail!("ffmpeg 360p proxy generation failed");
+    }
+    Ok(proxy_path)
+}
+
 /// Get video duration in seconds via ffprobe
 pub async fn get_video_duration(video_path: &Path) -> Result<f64> {
     let output = tokio::process::Command::new("ffprobe")

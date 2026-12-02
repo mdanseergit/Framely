@@ -10,6 +10,8 @@ pub struct Config {
     pub max_video_upload_bytes: u64,
     pub gemini_api_key: String,
     pub deepgram_api_key: String,
+    pub openrouter_api_key: String,
+    pub ollama_base_url: String,
     pub gemini_model: String,
     pub pexels_api_key: Option<String>,
     pub pixabay_api_key: Option<String>,
@@ -37,9 +39,12 @@ impl Config {
             max_video_upload_bytes: env::var("MAX_VIDEO_UPLOAD_BYTES")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(1_000_000_000),
+                .unwrap_or(5_000_000_000),
             gemini_api_key: env::var("GEMINI_API_KEY").unwrap_or_default(),
             deepgram_api_key: env::var("DEEPGRAM_API_KEY").unwrap_or_default(),
+            openrouter_api_key: env::var("OPENROUTER_API_KEY").unwrap_or_default(),
+            ollama_base_url: env::var("OLLAMA_BASE_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:11434".into()),
             gemini_model: env::var("GEMINI_MODEL")
                 .unwrap_or_else(|_| "gemini-3.1-flash-lite".into()),
             pexels_api_key: env::var("PEXELS_API_KEY").ok().filter(|s| !s.is_empty()),
