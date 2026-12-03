@@ -28,28 +28,54 @@ pub fn resolve_upload_path(url: &str, temp_dir: &str) -> PathBuf {
     PathBuf::from(format!("{}/uploads/{}", temp_dir, filename))
 }
 
-/// Extract audio from video to mono MP3 for transcription
+/// Check whether a media file contains at least one audio stream via ffprobe.
+pub async fn has_audio_stream(video_path: &Path) -> bool {
+    let out = tokio::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            video_path.to_str().unwrap_or_default(),
+        ])
+        .output()
+        .await;
+    match out {
+        Ok(o) => !String::from_utf8_lossy(&o.stdout).trim().is_empty(),
+        Err(_) => true,
+    }
+}
+
+/// Extract audio from video to 16 kHz mono WAV streamed to disk for STT.
 pub async fn extract_audio(video_path: &Path, temp_dir: &str) -> Result<PathBuf> {
+    if !has_audio_stream(video_path).await {
+        anyhow::bail!("NO_AUDIO_STREAM::This video does not contain an audio stream (cannot transcribe speech).");
+    }
+
     let stem = video_path.file_stem().unwrap_or_default().to_string_lossy();
-    let audio_path = PathBuf::from(format!("{}/{}_audio.mp3", temp_dir, stem));
+    let audio_path = PathBuf::from(format!("{}/{}_audio.wav", temp_dir, stem));
 
     if audio_path.exists() && audio_path.metadata()?.len() > 0 {
-        info!("Using cached audio: {}", audio_path.display());
+        info!("Using cached 16kHz mono WAV audio: {}", audio_path.display());
         return Ok(audio_path);
     }
 
-    info!("Extracting audio for transcription...");
+    info!("Extracting 16kHz mono WAV audio for transcription...");
     let status = tokio::process::Command::new("ffmpeg")
         .args([
             "-y", "-i", video_path.to_str().unwrap(),
             "-vn", "-ac", "1", "-ar", "16000",
-            "-b:a", "64k", "-f", "mp3",
+            "-c:a", "pcm_s16le", "-f", "wav",
             audio_path.to_str().unwrap(),
         ])
         .status().await?;
 
     if !status.success() {
-        anyhow::bail!("ffmpeg audio extraction failed");
+        anyhow::bail!("AUDIO_EXTRACT_FAILED::ffmpeg failed to extract 16kHz mono audio.");
     }
     Ok(audio_path)
 }

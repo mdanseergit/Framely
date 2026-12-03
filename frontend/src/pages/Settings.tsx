@@ -48,6 +48,8 @@ export default function Settings() {
   const [pexelsKey, setPexelsKey] = useState(() => localStorage.getItem("novaclip_pexels_key") || "");
   const [uploadpostKey, setUploadpostKey] = useState(() => localStorage.getItem("novaclip_uploadpost_key") || "");
   const [defaultStt, setDefaultStt] = useState(() => localStorage.getItem("framely_stt_provider") || "whisper");
+  const [whisperModel, setWhisperModel] = useState(() => localStorage.getItem("framely_whisper_model") || "auto");
+  const [sttOrder, setSttOrder] = useState(() => localStorage.getItem("framely_stt_order") || "captions_first");
   const [defaultLlm, setDefaultLlm] = useState(() => localStorage.getItem("framely_llm_provider") || "openrouter/free");
 
   // Link Access
@@ -120,6 +122,8 @@ export default function Settings() {
     localStorage.setItem("novaclip_pexels_key", pexelsKey.trim());
     localStorage.setItem("novaclip_uploadpost_key", uploadpostKey.trim());
     localStorage.setItem("framely_stt_provider", defaultStt);
+    localStorage.setItem("framely_whisper_model", whisperModel);
+    localStorage.setItem("framely_stt_order", sttOrder);
     localStorage.setItem("framely_llm_provider", defaultLlm);
     toast.success("Provider preferences saved");
   };
@@ -196,6 +200,29 @@ export default function Settings() {
                   { value: "openrouter/free", label: "OpenRouter Free" },
                   { value: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite" },
                   { value: "gemini-3.1-pro", label: "Gemini 3.1 Pro" },
+                ]}
+              />
+              <Select
+                label="Local Whisper model (~/.framely/models)"
+                value={whisperModel}
+                onChange={(e) => setWhisperModel(e.target.value)}
+                options={[
+                  { value: "auto", label: "Auto (hardware matched)" },
+                  { value: "tiny", label: "Tiny (~75 MB, fastest)" },
+                  { value: "base", label: "Base (~150 MB, balanced)" },
+                  { value: "small", label: "Small (~500 MB, higher accuracy)" },
+                  { value: "medium", label: "Medium (~1.5 GB)" },
+                  { value: "large-v3-turbo", label: "Large-v3-Turbo (GPU)" },
+                ]}
+              />
+              <Select
+                label="Transcript source chain"
+                value={sttOrder}
+                onChange={(e) => setSttOrder(e.target.value)}
+                options={[
+                  { value: "captions_first", label: "Platform captions -> Local Whisper -> Cloud" },
+                  { value: "local_first", label: "Local faster-whisper first -> Cloud" },
+                  { value: "cloud_first", label: "Cloud STT -> Local Whisper" },
                 ]}
               />
             </div>

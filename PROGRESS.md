@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Step G1 Complete (`docs/TRANSCRIBE_DEBUG.md`) -> Starting Step G2 (Reliable Transcription Chain)  
+**Current Step:** Step G Complete (`20/20` real-video verification) -> Starting Step H (Agent-as-Brain & Local Workspace Mode)  
 **Updated:** 2026-12-03
 
 ## Done
@@ -44,9 +44,14 @@
 - **Verified Rust backend compilation & binaries:** `cargo check -p novaclip-api`, `cargo test -p novaclip-db -p novaclip-api`, `cargo build -p novaclip-api --bin novaclip-api --bin framely`, and `framely.exe doctor` (`Framely Doctor: HEALTHY`).
 - **Verified live running servers:** `novaclip-api.exe` (`http://127.0.0.1:8000`, all 15 SQLite migrations applied, in-process worker + yt-dlp `2026.11.23` active) and Vite dev server (`http://127.0.0.1:5173`). Live roundtrips verified: `/healthz`, `/readyz`, `/api/v1/doctor`, `/open/mcp` (32 tools), `/.well-known/oauth-authorization-server`, `/llms.txt`, real YouTube `/api/v1/ingest/probe`, Vite proxy `/healthz`, and `framely-agents doctor --json` (`healthy: true`).
 
-### Step G1 (Transcription Failure Reproduction)
+### Step G (Reliable Transcription Chain & 20-Video Matrix)
 - Updated `frontend/public/brand/` from the new halftone pixel-burst logo (`2600b36`).
-- Reproduced real transcription & ingest-to-STT failures across 10 diverse public videos (`tests/transcribe/repro_g1.mjs` + live `novaclip-api.exe`) and documented root causes + raw logs in `docs/TRANSCRIBE_DEBUG.md` (Docker reproduction remains `UNVERIFIED` because Docker Desktop is not installed).
+- Reproduced real transcription & ingest-to-STT failures across 10 diverse public videos (`tests/transcribe/repro_g1.mjs` -> `docs/TRANSCRIBE_DEBUG.md`; Docker reproduction remains `UNVERIFIED`).
+- Built captions-first + zero-key fallback chain (`backend/crates/worker/src/pipeline/captions.rs`, `transcribe.rs`, `download.rs`, `backend/scripts/faster_whisper_stt.py`):
+  - Single-call `yt-dlp --write-subs --write-auto-subs --skip-download` JSON3/VTT/SRT fetcher with player-client fallback (`tv_simply,mweb`, `android_vr,web_safari`), duration & interval-density validation (>=80%), music-tag filter, and pause/punctuation re-segmentation.
+  - Local `faster-whisper 1.2.1` Python sidecar (`backend/.venv-stt/`) decoding 16 kHz mono WAV via stdlib `wave`+`numpy` (bypassing `av==19.0.2` crash), Silero VAD, auto hardware compute_type/model, `condition_on_previous_text=False`, N-gram hallucination detector + strict retry, and `tiny/int8` OOM fallback.
+  - 600s/10s silence-aligned disk-cached chunked transcription, 11-code `SttFailure` taxonomy, `.srt`/`.vtt` upload fallback (`POST /tasks/{id}/transcript/upload`), and extended `framely doctor` checks (`faster_whisper`, `stt_models`, `disk_space`).
+- Verified **20/20 (100.0%)** across real public videos (EN/ES/FR/DE/PT/JA/KO; 19s up to 8h09m + forced `faster_whisper`) with zero paid API keys (`node tests/transcribe/run_step_g_matrix.mjs` -> `docs/TRANSCRIBE_RESULTS.md`).
 
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.

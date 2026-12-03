@@ -21,8 +21,9 @@ downloads/
 # Generated video outputs
 backend/outputs/
 
-# Python venv for AI vertical reframe
+# Python venv for AI vertical reframe & local STT
 backend/novaclip_reframe/venv/
+backend/.venv-stt/
 
 # Downloaded models and binaries
 backend/yolo11n-seg.pt

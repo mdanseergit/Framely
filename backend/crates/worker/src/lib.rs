@@ -336,8 +336,10 @@ async fn process_standard_task(
         translate::translate_words,
         dedup::{dedup_segments, timestamp_to_seconds},
         download::{create_proxy_video, download_with_options, extract_audio, get_video_duration, resolve_upload_path},
+        captions::fetch_and_validate_platform_captions,
         transcribe::{
-            build_transcript_for_prompt, speaker_segments_for_window, transcribe_audio_chunked,
+            build_transcript_for_prompt, classify_stt_error, speaker_segments_for_window,
+            transcribe_audio_chunked, TimestampedTranscript,
         },
     };
 
@@ -370,21 +372,54 @@ async fn process_standard_task(
         None
     };
 
-    emit_progress(db, task_id_str, 15, "Extracting audio...", "processing").await;
-    let audio_path = extract_audio(&video_path, &cfg.temp_dir).await?;
+    emit_progress(db, task_id_str, 20, "Checking captions & extracting audio...", "processing").await;
 
-    emit_progress(db, task_id_str, 25, "Transcribing audio...", "processing").await;
-    let transcript = transcribe_audio_chunked(
-        &audio_path,
-        duration,
-        &cfg.temp_dir,
-        &cfg.stt_provider,
-        &cfg.deepgram_api_key,
-        Path::new(&cfg.vosk_model_path),
-        Path::new(&cfg.whisper_model_path),
-        Path::new(&cfg.pyannote_segmentation_model_path),
-        Path::new(&cfg.pyannote_embedding_model_path),
-    ).await?;
+    let stt_order = std::env::var("FRAMELY_STT_ORDER").unwrap_or_else(|_| "captions_first".into());
+    let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
+    let mut transcript_opt: Option<TimestampedTranscript> = None;
+
+    if stt_order != "local_first" && cfg.source_type != "upload" {
+        if let Ok((cap_tr, cap_src)) = fetch_and_validate_platform_captions(
+            &cfg.url,
+            duration,
+            &cfg.translate_language,
+            &link_opts,
+        )
+        .await
+        {
+            info!("Using validated {} ({} words) — skipped local STT", cap_src, cap_tr.words.len());
+            transcript_opt = Some(cap_tr);
+        }
+    }
+
+    let audio_path = extract_audio(&video_path, &cfg.temp_dir)
+        .await
+        .map_err(|e| {
+            let f = classify_stt_error(&e.to_string());
+            anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
+        })?;
+
+    let transcript = if let Some(tr) = transcript_opt {
+        tr
+    } else {
+        emit_progress(db, task_id_str, 25, "Transcribing audio...", "processing").await;
+        transcribe_audio_chunked(
+            &audio_path,
+            duration,
+            &cfg.temp_dir,
+            &cfg.stt_provider,
+            &cfg.deepgram_api_key,
+            Path::new(&cfg.vosk_model_path),
+            Path::new(&cfg.whisper_model_path),
+            Path::new(&cfg.pyannote_segmentation_model_path),
+            Path::new(&cfg.pyannote_embedding_model_path),
+        )
+        .await
+        .map_err(|e| {
+            let f = classify_stt_error(&e.to_string());
+            anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
+        })?
+    };
     let transcript_text = build_transcript_for_prompt(&transcript);
 
     sqlx::query(

@@ -683,14 +683,14 @@ pub async fn maybe_auto_update_ytdlp(temp_dir: &str, force: bool) -> Result<Stri
     }
 }
 
-async fn write_temp_cookies(temp_dir: &str, cookies_text: &str) -> Result<PathBuf, std::io::Error> {
+pub async fn write_temp_cookies(temp_dir: &str, cookies_text: &str) -> Result<PathBuf, std::io::Error> {
     tokio::fs::create_dir_all(temp_dir).await?;
     let p = Path::new(temp_dir).join(format!("cookies_{}.txt", uuid::Uuid::new_v4()));
     tokio::fs::write(&p, cookies_text.as_bytes()).await?;
     Ok(p)
 }
 
-async fn apply_common_ytdlp_args(
+pub async fn apply_common_ytdlp_args(
     args: &mut Vec<String>,
     opts: &LinkAccessOptions,
     js_runtime: Option<&JsRuntimeInfo>,
@@ -1515,6 +1515,48 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
         });
         None
     };
+
+    let stt_doc = crate::pipeline::transcribe::stt_doctor_report().await;
+    checks.push(DoctorCheck {
+        name: "faster_whisper".into(),
+        status: if stt_doc.faster_whisper { "PASS" } else { "WARN" }.into(),
+        detail: if stt_doc.faster_whisper {
+            format!(
+                "faster-whisper {} ({}, compute={}, vad={})",
+                stt_doc.version.as_deref().unwrap_or("installed"),
+                stt_doc.device,
+                stt_doc.compute_type,
+                stt_doc.vad_available
+            )
+        } else {
+            "faster-whisper not installed in backend/.venv-stt".into()
+        },
+        fix: if stt_doc.faster_whisper {
+            None
+        } else {
+            Some("Run: python -m venv backend/.venv-stt && backend/.venv-stt/Scripts/pip install faster-whisper".into())
+        },
+    });
+    checks.push(DoctorCheck {
+        name: "stt_models".into(),
+        status: if !stt_doc.cached_models.is_empty() { "PASS" } else { "WARN" }.into(),
+        detail: if stt_doc.cached_models.is_empty() {
+            format!("No cached models in {} (auto-downloads on first run)", stt_doc.models_dir)
+        } else {
+            format!("Cached in {}: {}", stt_doc.models_dir, stt_doc.cached_models.join(", "))
+        },
+        fix: if !stt_doc.cached_models.is_empty() {
+            None
+        } else {
+            Some("Run faster_whisper_stt.py --download-model base".into())
+        },
+    });
+    checks.push(DoctorCheck {
+        name: "disk_space".into(),
+        status: if stt_doc.free_disk_gb >= 2.0 { "PASS" } else { "WARN" }.into(),
+        detail: format!("{:.2} GB free in workspace/cache disk", stt_doc.free_disk_gb),
+        fix: if stt_doc.free_disk_gb >= 2.0 { None } else { Some("Free at least 2 GB disk space for long videos".into()) },
+    });
 
     let healthy = ffmpeg_ok && ytdlp_ver.is_some() && js_runtime.is_some();
     DoctorReport {

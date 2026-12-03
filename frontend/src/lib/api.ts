@@ -392,4 +392,14 @@ export const api = {
     if (!r.ok) throw new Error("Failed to load agent logs");
     return r.json();
   },
+
+  async uploadTranscript(taskId: string, content: string, filename?: string) {
+    const r = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/transcript/upload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, filename }),
+    });
+    if (!r.ok) throw new Error((await r.json()).error || "Subtitle upload failed");
+    return r.json();
+  },
 };

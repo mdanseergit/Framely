@@ -346,37 +346,66 @@ export default function TaskPage() {
       )}
 
       {/* Friendly Error State */}
-      {task.status === "error" && (
-        <div className="fr-error-block" style={{ marginBottom: "32px" }} role="alert">
-          <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
-            <AlertCircle size={20} style={{ color: "var(--fr-pink)", flexShrink: 0, marginTop: "2px" }} />
-            <div style={{ flex: 1 }}>
-              <h2 style={{ color: "var(--fr-cream)", fontSize: "1.2rem", marginBottom: "6px" }}>
-                We could not finish processing this video
-              </h2>
-              <p style={{ marginBottom: "14px" }}>
-                {task.error_message || "Try again or paste a different link."}
-              </p>
-              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={async () => {
-                    await api.resumeTask(task.id);
-                    toast.success("Retrying task");
-                    fetchTask();
-                  }}
-                >
-                  <RefreshCw size={15} /> Try again
-                </Button>
-                <Link to="/">
-                  <Button variant="secondary" size="sm">Paste a different link</Button>
-                </Link>
+      {task.status === "error" && (() => {
+        const rawErr = task.error_message || "Try again or paste a different link.";
+        const sep = rawErr.indexOf("::");
+        let parsedErr: { code?: string; message?: string; action_label?: string; action_target?: string } | null = null;
+        if (sep > 0 && rawErr.trim().startsWith("{")) {
+          try { parsedErr = JSON.parse(rawErr.slice(0, sep)); } catch {}
+        }
+        return (
+          <div className="fr-error-block" style={{ marginBottom: "32px" }} role="alert">
+            <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
+              <AlertCircle size={20} style={{ color: "var(--fr-pink)", flexShrink: 0, marginTop: "2px" }} />
+              <div style={{ flex: 1 }}>
+                <h2 style={{ color: "var(--fr-cream)", fontSize: "1.2rem", marginBottom: "6px" }}>
+                  We could not finish processing this video{parsedErr?.code ? ` (${parsedErr.code})` : ""}
+                </h2>
+                <p style={{ marginBottom: "14px" }}>
+                  {parsedErr?.message || rawErr}
+                </p>
+                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={async () => {
+                      await api.resumeTask(task.id);
+                      toast.success("Retrying task");
+                      fetchTask();
+                    }}
+                  >
+                    <RefreshCw size={15} /> Try again
+                  </Button>
+                  <label className="fr-brutal-btn fr-btn-secondary" style={{ cursor: "pointer", padding: "6px 12px", minHeight: "36px" }}>
+                    <span>Upload .srt / .vtt</span>
+                    <input
+                      type="file"
+                      accept=".srt,.vtt"
+                      style={{ display: "none" }}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const content = await file.text();
+                          await api.uploadTranscript(task.id, content, file.name);
+                          toast.success("Subtitles uploaded — resuming with uploaded transcript");
+                          await api.resumeTask(task.id);
+                          fetchTask();
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not upload subtitles");
+                        }
+                      }}
+                    />
+                  </label>
+                  <Link to="/">
+                    <Button variant="secondary" size="sm">Paste a different link</Button>
+                  </Link>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Screen 3: 3 Tabs (Clips | Transcript | Summary) */}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "16px", marginBottom: "24px" }}>

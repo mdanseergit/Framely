@@ -36,6 +36,7 @@ pub fn tasks_router() -> Router<AppState> {
         .route("/tasks/{id}/clips/{clip_id}/captions", patch(update_captions))
         .route("/tasks/{id}/clips/merge", post(merge_clips))
         .route("/tasks/{id}/watermark", post(upload_watermark))
+        .route("/tasks/{id}/transcript/upload", post(upload_transcript_subtitles))
         .route("/tasks/ai-prompt", post(ai_prompt_handler))
         .route("/tasks/ai-prompt/chat", post(ai_chat_handler))
         .route("/tasks/{id}/approve-edit-plan", post(approve_edit_plan))
@@ -2004,4 +2005,34 @@ async fn upload_watermark(
         }
         None => Err((StatusCode::BAD_REQUEST, Json(json!({"error": "No watermark file found in upload. Use field name 'watermark'."})))),
     }
+}
+
+#[derive(Deserialize)]
+struct UploadTranscriptReq {
+    content: String,
+    #[allow(dead_code)]
+    filename: Option<String>,
+}
+
+async fn upload_transcript_subtitles(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UploadTranscriptReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let parsed = novaclip_worker::pipeline::captions::parse_vtt_or_srt(&req.content, 0.0)
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "Could not parse .srt or .vtt subtitle cues"}))))?;
+    let transcript_text = novaclip_worker::pipeline::transcribe::build_transcript_for_prompt(&parsed);
+    let id_str = id.to_string();
+    sqlx::query("UPDATE tasks SET transcript_cache = ?, error_message = NULL, updated_at = datetime('now') WHERE id = ?")
+        .bind(&transcript_text)
+        .bind(&id_str)
+        .execute(&state.db)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    Ok(Json(json!({
+        "ok": true,
+        "words_count": parsed.words.len(),
+        "duration": parsed.duration,
+        "transcript": transcript_text
+    })))
 }

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::info;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -368,7 +368,427 @@ pub async fn transcribe_with_whisper(
     anyhow::bail!("Whisper not compiled in this build (feature disabled for CI). Use Deepgram or Vosk.")
 }
 
-/// Unified transcription entry point supporting Deepgram, Vosk, and Whisper with automatic local fallback.
+/// Unified transcription entry point supporting Deepgram, Groq/OpenAI, faster-whisper, whisper.cpp, whisper-rs, and Vosk.
+pub fn is_valid_api_key(key: &str) -> bool {
+    let k = key.trim();
+    !k.is_empty()
+        && !k.starts_with("your_")
+        && !k.contains("api_key_here")
+        && k.len() >= 12
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SttFailure {
+    pub code: String,
+    pub message: String,
+    pub action_label: String,
+    pub action_target: String,
+}
+
+pub fn classify_stt_error(raw: &str) -> SttFailure {
+    let low = raw.to_lowercase();
+    let (code, msg, label, target) = if low.contains("no_audio_stream") {
+        (
+            "no_audio_stream",
+            "This video has no audio track to transcribe.",
+            "Try another video",
+            "/",
+        )
+    } else if low.contains("audio_extract_failed") {
+        (
+            "audio_extract_failed",
+            "Could not extract audio from the video file.",
+            "Upload .srt / .vtt instead",
+            "upload_subs",
+        )
+    } else if low.contains("model_download_failed") {
+        (
+            "model_download_failed",
+            "Could not download the local Whisper model.",
+            "Check network / manual cache ~/.framely/models",
+            "/settings?tab=providers",
+        )
+    } else if low.contains("model_missing") || low.contains("faster-whisper") && low.contains("not found") {
+        (
+            "model_missing",
+            "Local speech model or faster-whisper sidecar is missing.",
+            "Install model or check Doctor",
+            "/settings?tab=providers",
+        )
+    } else if low.contains("out_of_memory") || low.contains("out of memory") {
+        (
+            "out_of_memory",
+            "System ran out of memory during local transcription (auto-retry with tiny/int8 failed).",
+            "Switch model to tiny in Settings",
+            "/settings?tab=providers",
+        )
+    } else if low.contains("hallucination_detected") {
+        (
+            "hallucination_detected",
+            "Repeated-phrase hallucination detected in audio segment.",
+            "Upload .srt / .vtt captions",
+            "upload_subs",
+        )
+    } else if low.contains("empty_transcript") {
+        (
+            "empty_transcript",
+            "No spoken words were detected (instrumental or silent video).",
+            "Upload .srt / .vtt or pick a spoken video",
+            "upload_subs",
+        )
+    } else if low.contains("429") || low.contains("rate_limited") || low.contains("rate limit") {
+        (
+            "provider_rate_limited",
+            "Cloud transcription rate limit reached.",
+            "Try again (uses local Whisper)",
+            "retry",
+        )
+    } else if low.contains("provider_key_missing") {
+        (
+            "provider_key_missing",
+            "Requested cloud STT provider has no valid API key configured.",
+            "Configure Providers or use Local Whisper",
+            "/settings?tab=providers",
+        )
+    } else if low.contains("timed out") || low.contains("timeout") {
+        (
+            "timeout",
+            "Transcription timed out on a slow chunk.",
+            "Retry task (completed chunks resume automatically)",
+            "retry",
+        )
+    } else if low.contains("language") && low.contains("unclear") {
+        (
+            "language_unclear",
+            "Could not confidently detect spoken language.",
+            "Pick language manually",
+            "/settings?tab=providers",
+        )
+    } else {
+        (
+            "audio_extract_failed",
+            "Transcription failed across local and configured providers.",
+            "Upload .srt / .vtt instead",
+            "upload_subs",
+        )
+    };
+    SttFailure {
+        code: code.into(),
+        message: format!("{} ({})", msg, raw.chars().take(180).collect::<String>()),
+        action_label: label.into(),
+        action_target: target.into(),
+    }
+}
+
+fn find_faster_whisper_python_and_script() -> Option<(String, String)> {
+    let script_candidates = [
+        "scripts/faster_whisper_stt.py",
+        "backend/scripts/faster_whisper_stt.py",
+        "../scripts/faster_whisper_stt.py",
+    ];
+    let script = script_candidates.iter().find(|p| Path::new(p).exists())?;
+
+    let py_candidates = [
+        ".venv-stt/Scripts/python.exe",
+        "backend/.venv-stt/Scripts/python.exe",
+        ".venv-stt/bin/python",
+        "backend/.venv-stt/bin/python",
+        "python3",
+        "python",
+    ];
+    let py = py_candidates
+        .iter()
+        .find(|p| p.starts_with("python") || Path::new(p).exists())?;
+    Some(((*py).to_string(), (*script).to_string()))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SttDoctorReport {
+    pub faster_whisper: bool,
+    pub version: Option<String>,
+    pub device: String,
+    pub compute_type: String,
+    pub recommended_model: String,
+    pub vad_available: bool,
+    pub models_dir: String,
+    pub cached_models: Vec<String>,
+    pub free_disk_gb: f64,
+    pub whisper_cpp_available: bool,
+}
+
+pub async fn stt_doctor_report() -> SttDoctorReport {
+    let whisper_cpp_available = tokio::process::Command::new("whisper-cli")
+        .arg("--help")
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if let Some((py, script)) = find_faster_whisper_python_and_script() {
+        if let Ok(out) = tokio::time::timeout(
+            std::time::Duration::from_secs(12),
+            tokio::process::Command::new(&py)
+                .args([&script, "--check"])
+                .env("PYTHONIOENCODING", "utf-8")
+                .env("PYTHONUTF8", "1")
+                .output(),
+        )
+        .await
+        {
+            if let Ok(output) = out {
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+                    let cached = v["cached_models"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .unwrap_or_default();
+                    return SttDoctorReport {
+                        faster_whisper: v["faster_whisper"].as_bool().unwrap_or(false),
+                        version: v["version"].as_str().map(String::from),
+                        device: v["device"].as_str().unwrap_or("cpu").to_string(),
+                        compute_type: v["compute_type"].as_str().unwrap_or("int8").to_string(),
+                        recommended_model: v["recommended_model"].as_str().unwrap_or("base").to_string(),
+                        vad_available: v["vad_available"].as_bool().unwrap_or(false),
+                        models_dir: v["models_dir"].as_str().unwrap_or("~/.framely/models").to_string(),
+                        cached_models: cached,
+                        free_disk_gb: v["free_disk_gb"].as_f64().unwrap_or(0.0),
+                        whisper_cpp_available,
+                    };
+                }
+            }
+        }
+    }
+
+    SttDoctorReport {
+        faster_whisper: false,
+        version: None,
+        device: "cpu".into(),
+        compute_type: "int8".into(),
+        recommended_model: "base".into(),
+        vad_available: false,
+        models_dir: "~/.framely/models".into(),
+        cached_models: Vec::new(),
+        free_disk_gb: 0.0,
+        whisper_cpp_available,
+    }
+}
+
+pub async fn transcribe_with_faster_whisper(
+    audio_path: &Path,
+    model_size: &str,
+    language: &str,
+) -> Result<TimestampedTranscript> {
+    let (py, script) = find_faster_whisper_python_and_script()
+        .ok_or_else(|| anyhow::anyhow!("MODEL_MISSING::faster-whisper sidecar script or Python not found"))?;
+    info!(
+        "Transcribing with faster-whisper ({}, model={}): {}",
+        py,
+        model_size,
+        audio_path.display()
+    );
+
+    let out_json_path = audio_path.with_extension("fw.json");
+    let mut args = vec![
+        script,
+        "--audio".to_string(),
+        audio_path.to_str().unwrap_or_default().to_string(),
+        "--output".to_string(),
+        out_json_path.to_str().unwrap_or_default().to_string(),
+        "--model".to_string(),
+        if model_size.trim().is_empty() { "auto".into() } else { model_size.trim().to_string() },
+    ];
+    if !language.trim().is_empty() && language != "auto" {
+        args.push("--language".into());
+        args.push(language.trim().to_string());
+    }
+
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(900),
+        tokio::process::Command::new(&py)
+            .args(&args)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1")
+            .output(),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("TIMEOUT::faster-whisper timed out after 900s"))?
+    .context("Failed to spawn faster-whisper sidecar")?;
+
+    let raw_payload = if out_json_path.exists() {
+        let s = tokio::fs::read_to_string(&out_json_path).await.unwrap_or_default();
+        let _ = tokio::fs::remove_file(&out_json_path).await;
+        s
+    } else {
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+
+    let v: serde_json::Value = serde_json::from_str(raw_payload.trim()).map_err(|_| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::anyhow!(
+            "MODEL_MISSING::faster-whisper failed ({}): {}",
+            output.status,
+            stderr.chars().take(240).collect::<String>()
+        )
+    })?;
+
+    if !v["ok"].as_bool().unwrap_or(false) {
+        let code = v["error_code"].as_str().unwrap_or("model_missing").to_uppercase();
+        let err = v["error"].as_str().unwrap_or("faster-whisper error");
+        anyhow::bail!("{}::{}", code, err);
+    }
+
+    let words: Vec<DeepgramWord> = serde_json::from_value(v["words"].clone()).unwrap_or_default();
+    let full_text = v["full_text"].as_str().unwrap_or("").to_string();
+    let duration = v["duration"]
+        .as_f64()
+        .unwrap_or_else(|| words.last().map(|w| w.end).unwrap_or(0.0));
+
+    if words.is_empty() && full_text.trim().is_empty() {
+        anyhow::bail!("EMPTY_TRANSCRIPT::No speech detected in audio.");
+    }
+
+    Ok(TimestampedTranscript {
+        full_text,
+        words,
+        duration,
+    })
+}
+
+pub async fn transcribe_with_whisper_cpp(
+    audio_path: &Path,
+    model_path: &Path,
+) -> Result<TimestampedTranscript> {
+    if !model_path.exists() {
+        anyhow::bail!("MODEL_MISSING::whisper.cpp model missing at {}", model_path.display());
+    }
+    let prefix = audio_path.with_extension("wcpp");
+    let output = tokio::process::Command::new("whisper-cli")
+        .args([
+            "-m",
+            model_path.to_str().unwrap_or_default(),
+            "-f",
+            audio_path.to_str().unwrap_or_default(),
+            "-oj",
+            "-of",
+            prefix.to_str().unwrap_or_default(),
+            "-l",
+            "auto",
+        ])
+        .output()
+        .await
+        .context("whisper-cli not available")?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "whisper-cli failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let json_path = PathBuf::from(format!("{}.json", prefix.display()));
+    let raw = tokio::fs::read_to_string(&json_path).await?;
+    let _ = tokio::fs::remove_file(&json_path).await;
+    let v: serde_json::Value = serde_json::from_str(&raw)?;
+    let mut words = Vec::new();
+    let mut parts = Vec::new();
+    if let Some(arr) = v["transcription"].as_array() {
+        for seg in arr {
+            let txt = seg["text"].as_str().unwrap_or("").trim();
+            if txt.is_empty() {
+                continue;
+            }
+            parts.push(txt.to_string());
+            let s = seg["offsets"]["from"].as_f64().unwrap_or(0.0) / 1000.0;
+            let e = seg["offsets"]["to"].as_f64().unwrap_or(s * 1000.0 + 1000.0) / 1000.0;
+            let toks: Vec<&str> = txt.split_whitespace().collect();
+            let step = (e - s).max(0.1) / toks.len().max(1) as f64;
+            for (i, tok) in toks.iter().enumerate() {
+                let ws = s + i as f64 * step;
+                words.push(DeepgramWord {
+                    word: (*tok).to_string(),
+                    start: ws,
+                    end: ws + step * 0.9,
+                    confidence: 0.88,
+                    punctuated_word: Some((*tok).to_string()),
+                    speaker: None,
+                });
+            }
+        }
+    }
+    let duration = words.last().map(|w| w.end).unwrap_or(0.0);
+    Ok(TimestampedTranscript {
+        full_text: parts.join(" "),
+        words,
+        duration,
+    })
+}
+
+pub async fn transcribe_with_openai_or_groq(audio_path: &Path, use_groq: bool) -> Result<TimestampedTranscript> {
+    let (key, url, model) = if use_groq {
+        (
+            std::env::var("GROQ_API_KEY").unwrap_or_default(),
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            "whisper-large-v3-turbo",
+        )
+    } else {
+        (
+            std::env::var("OPENAI_API_KEY").unwrap_or_default(),
+            "https://api.openai.com/v1/audio/transcriptions",
+            "whisper-1",
+        )
+    };
+    if !is_valid_api_key(&key) {
+        anyhow::bail!("PROVIDER_KEY_MISSING::Cloud Whisper key missing");
+    }
+    let bytes = tokio::fs::read(audio_path).await?;
+    let file_part = reqwest::multipart::Part::bytes(bytes)
+        .file_name("audio.wav")
+        .mime_str("audio/wav")?;
+    let form = reqwest::multipart::Form::new()
+        .part("file", file_part)
+        .text("model", model)
+        .text("response_format", "verbose_json");
+    let resp = reqwest::Client::new()
+        .post(url)
+        .bearer_auth(key.trim())
+        .multipart(form)
+        .timeout(std::time::Duration::from_secs(300))
+        .send()
+        .await?;
+    if resp.status().as_u16() == 429 {
+        anyhow::bail!("PROVIDER_RATE_LIMITED::Cloud STT rate limit (429)");
+    }
+    if !resp.status().is_success() {
+        anyhow::bail!("Cloud STT HTTP {}: {}", resp.status(), resp.text().await.unwrap_or_default());
+    }
+    let v: serde_json::Value = resp.json().await?;
+    let full_text = v["text"].as_str().unwrap_or("").to_string();
+    let mut words = Vec::new();
+    if let Some(segs) = v["segments"].as_array() {
+        for s in segs {
+            let txt = s["text"].as_str().unwrap_or("").trim();
+            let start = s["start"].as_f64().unwrap_or(0.0);
+            let end = s["end"].as_f64().unwrap_or(start + 1.0);
+            let toks: Vec<&str> = txt.split_whitespace().collect();
+            let step = (end - start).max(0.1) / toks.len().max(1) as f64;
+            for (i, tok) in toks.iter().enumerate() {
+                let ws = start + i as f64 * step;
+                words.push(DeepgramWord {
+                    word: (*tok).to_string(),
+                    start: ws,
+                    end: ws + step * 0.9,
+                    confidence: 0.9,
+                    punctuated_word: Some((*tok).to_string()),
+                    speaker: None,
+                });
+            }
+        }
+    }
+    let duration = words.last().map(|w| w.end).unwrap_or(0.0);
+    Ok(TimestampedTranscript {
+        full_text,
+        words,
+        duration,
+    })
+}
+
 pub async fn transcribe_audio(
     audio_path: &Path,
     provider: &str,
@@ -378,31 +798,136 @@ pub async fn transcribe_audio(
     seg_model: &Path,
     emb_model: &Path,
 ) -> Result<TimestampedTranscript> {
-    match provider.to_lowercase().as_str() {
-        "vosk" => transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await,
-        "whisper" => {
-            if whisper_model_path.exists() {
-                transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await
-            } else if vosk_model_path.exists() {
-                info!("Whisper model missing at {} — falling back to bundled Vosk model", whisper_model_path.display());
-                transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await
-            } else {
-                transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await
-            }
+    let model_size = std::env::var("FRAMELY_WHISPER_MODEL").unwrap_or_else(|_| "auto".into());
+    let p = provider.to_lowercase();
+
+    // Explicit Vosk only when user literally requested Vosk and model exists
+    if p == "vosk" && vosk_model_path.exists() {
+        if let Ok(tr) = transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await {
+            return Ok(tr);
         }
-        _ => {
-            if !deepgram_api_key.trim().is_empty() {
-                transcribe_with_deepgram(audio_path, deepgram_api_key).await
-            } else if whisper_model_path.exists() {
-                transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await
-            } else {
-                transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await
+    }
+
+    // Explicit Deepgram / Cloud only if key is valid, else seamlessly fall back to faster-whisper
+    if p == "deepgram" && is_valid_api_key(deepgram_api_key) {
+        if let Ok(tr) = transcribe_with_deepgram(audio_path, deepgram_api_key).await {
+            return Ok(tr);
+        }
+    } else if p == "groq" {
+        if let Ok(tr) = transcribe_with_openai_or_groq(audio_path, true).await {
+            return Ok(tr);
+        }
+    } else if p == "openai" {
+        if let Ok(tr) = transcribe_with_openai_or_groq(audio_path, false).await {
+            return Ok(tr);
+        }
+    }
+
+    // Primary local STT: faster-whisper (Python CTranslate2 + Silero VAD)
+    match transcribe_with_faster_whisper(audio_path, &model_size, "").await {
+        Ok(tr) => return Ok(tr),
+        Err(fw_err) => {
+            let msg = fw_err.to_string();
+            // Do not mask true empty_transcript / hallucination errors with missing compiled Vosk stub
+            if msg.contains("EMPTY_TRANSCRIPT") || msg.contains("HALLUCINATION_DETECTED") {
+                return Err(fw_err);
             }
+            // Fallback 2: whisper.cpp binary / compiled whisper-rs / compiled vosk
+            if let Ok(tr) = transcribe_with_whisper_cpp(audio_path, whisper_model_path).await {
+                return Ok(tr);
+            }
+            if whisper_model_path.exists() {
+                if let Ok(tr) = transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await {
+                    return Ok(tr);
+                }
+            }
+            if vosk_model_path.exists() {
+                if let Ok(tr) = transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await {
+                    return Ok(tr);
+                }
+            }
+            // Fallback 3: cloud STT if valid keys exist
+            if is_valid_api_key(deepgram_api_key) {
+                return transcribe_with_deepgram(audio_path, deepgram_api_key).await;
+            }
+            if is_valid_api_key(&std::env::var("GROQ_API_KEY").unwrap_or_default()) {
+                return transcribe_with_openai_or_groq(audio_path, true).await;
+            }
+            if is_valid_api_key(&std::env::var("OPENAI_API_KEY").unwrap_or_default()) {
+                return transcribe_with_openai_or_groq(audio_path, false).await;
+            }
+            Err(fw_err)
         }
     }
 }
 
-/// Overlapping chunked transcription (10-minute windows, 15s overlap) for multi-hour audio.
+/// Find silence timestamps via ffmpeg `silencedetect` so long-audio chunks split at natural pauses.
+async fn detect_silences(audio_path: &Path) -> Vec<f64> {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(45),
+        tokio::process::Command::new("ffmpeg")
+            .args([
+                "-i",
+                audio_path.to_str().unwrap_or_default(),
+                "-af",
+                "silencedetect=noise=-35dB:d=0.4",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output(),
+    )
+    .await;
+    let mut splits = Vec::new();
+    if let Ok(Ok(o)) = out {
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        for line in stderr.lines() {
+            if let Some(pos) = line.find("silence_end:") {
+                let tail = &line[pos + "silence_end:".len()..];
+                if let Some(num_str) = tail.trim().split_whitespace().next() {
+                    if let Ok(t) = num_str.parse::<f64>() {
+                        splits.push(t);
+                    }
+                }
+            }
+        }
+    }
+    splits
+}
+
+fn plan_chunk_windows(total_duration: f64, silences: &[f64]) -> Vec<(usize, f64, f64)> {
+    const TARGET_CHUNK: f64 = 600.0;
+    const OVERLAP: f64 = 10.0;
+    if total_duration <= TARGET_CHUNK + 30.0 {
+        return vec![(0, 0.0, total_duration.max(1.0))];
+    }
+    let mut windows = Vec::new();
+    let mut start = 0.0;
+    let mut idx = 0usize;
+    while start < total_duration {
+        let nominal_end = (start + TARGET_CHUNK).min(total_duration);
+        let split_end = if nominal_end >= total_duration - 20.0 {
+            total_duration
+        } else {
+            // Snap within [nominal_end - 45s, nominal_end + 30s] to a real silence pause
+            silences
+                .iter()
+                .copied()
+                .filter(|&s| s >= (nominal_end - 45.0).max(start + 120.0) && s <= (nominal_end + 30.0).min(total_duration))
+                .min_by(|a, b| (a - nominal_end).abs().partial_cmp(&(b - nominal_end).abs()).unwrap_or(std::cmp::Ordering::Equal))
+                .unwrap_or(nominal_end)
+        };
+        windows.push((idx, start, split_end));
+        if split_end >= total_duration - 1.0 {
+            break;
+        }
+        start = (split_end - OVERLAP).max(start + 10.0);
+        idx += 1;
+    }
+    windows
+}
+
+/// Resumable, silence-aligned, disk-cached chunked transcription for long audio.
 pub async fn transcribe_audio_chunked(
     audio_path: &Path,
     total_duration: f64,
@@ -414,11 +939,7 @@ pub async fn transcribe_audio_chunked(
     seg_model: &Path,
     emb_model: &Path,
 ) -> Result<TimestampedTranscript> {
-    const CHUNK_SECS: f64 = 600.0;
-    const OVERLAP_SECS: f64 = 15.0;
-    const STEP_SECS: f64 = CHUNK_SECS - OVERLAP_SECS;
-
-    if total_duration <= CHUNK_SECS + 30.0 {
+    if total_duration <= 630.0 {
         return transcribe_audio(
             audio_path,
             provider,
@@ -431,44 +952,110 @@ pub async fn transcribe_audio_chunked(
         .await;
     }
 
-    info!("Chunked transcription for {:.1}s audio (600s windows, 15s overlap)", total_duration);
+    let silences = detect_silences(audio_path).await;
+    let windows = plan_chunk_windows(total_duration, &silences);
+
+    // Cache directory keyed by audio stem so restarts/resumes reuse completed chunks
+    let stem = audio_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("audio");
+    let cache_dir = Path::new(temp_dir).join("stt_cache").join(stem);
+    tokio::fs::create_dir_all(&cache_dir).await.ok();
+
+    info!(
+        "Resumable silence-aligned chunked STT: {:.1}s across {} chunks (cache={})",
+        total_duration,
+        windows.len(),
+        cache_dir.display()
+    );
+
+    let concurrency = std::env::var("FRAMELY_STT_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(2)
+        .clamp(1, 4);
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(concurrency));
+    let mut handles = Vec::with_capacity(windows.len());
+
+    for (idx, start, end) in windows {
+        let sem = sem.clone();
+        let cache_dir = cache_dir.clone();
+        let audio_path = audio_path.to_path_buf();
+        let provider = provider.to_string();
+        let dg_key = deepgram_api_key.to_string();
+        let vosk_p = vosk_model_path.to_path_buf();
+        let whisp_p = whisper_model_path.to_path_buf();
+        let seg_p = seg_model.to_path_buf();
+        let emb_p = emb_model.to_path_buf();
+
+        handles.push(tokio::spawn(async move {
+            let chunk_json = cache_dir.join(format!("chunk_{:04}.json", idx));
+            if chunk_json.exists() {
+                if let Ok(raw) = tokio::fs::read_to_string(&chunk_json).await {
+                    if let Ok(cached) = serde_json::from_str::<TimestampedTranscript>(&raw) {
+                        info!("Reusing persisted STT chunk {} ({} words)", idx, cached.words.len());
+                        return Ok::<(usize, f64, TimestampedTranscript), anyhow::Error>((idx, start, cached));
+                    }
+                }
+            }
+
+            let _permit = sem.acquire().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let chunk_wav = cache_dir.join(format!("chunk_{:04}.wav", idx));
+            let len = (end - start).max(1.0);
+            let status = tokio::process::Command::new("ffmpeg")
+                .args([
+                    "-y",
+                    "-ss",
+                    &format!("{:.3}", start),
+                    "-t",
+                    &format!("{:.3}", len),
+                    "-i",
+                    audio_path.to_str().unwrap_or_default(),
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
+                    chunk_wav.to_str().unwrap_or_default(),
+                ])
+                .status()
+                .await?;
+
+            if !status.success() {
+                tokio::fs::remove_file(&chunk_wav).await.ok();
+                anyhow::bail!("AUDIO_EXTRACT_FAILED::ffmpeg chunk split failed at {:.1}s", start);
+            }
+
+            let res = transcribe_audio(
+                &chunk_wav,
+                &provider,
+                &dg_key,
+                &vosk_p,
+                &whisp_p,
+                &seg_p,
+                &emb_p,
+            )
+            .await;
+            tokio::fs::remove_file(&chunk_wav).await.ok();
+            let tr = res?;
+            if let Ok(ser) = serde_json::to_string(&tr) {
+                tokio::fs::write(&chunk_json, ser).await.ok();
+            }
+            Ok((idx, start, tr))
+        }));
+    }
+
+    let mut completed: Vec<(usize, f64, TimestampedTranscript)> = Vec::new();
+    for h in handles {
+        completed.push(h.await.context("STT chunk task panicked")??);
+    }
+    completed.sort_by_key(|(idx, _, _)| *idx);
+
     let mut merged_words: Vec<DeepgramWord> = Vec::new();
     let mut merged_text: Vec<String> = Vec::new();
-    let mut offset = 0.0;
-    let mut idx = 0usize;
-
-    while offset < total_duration {
-        let chunk_file = Path::new(temp_dir).join(format!("stt_chunk_{}_{}.mp3", uuid::Uuid::new_v4(), idx));
-        let status = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-ss", &format!("{:.3}", offset),
-                "-t", &format!("{:.3}", CHUNK_SECS),
-                "-i", audio_path.to_str().unwrap_or_default(),
-                "-ac", "1", "-ar", "16000", "-b:a", "64k",
-                chunk_file.to_str().unwrap_or_default(),
-            ])
-            .status()
-            .await?;
-
-        if !status.success() {
-            tokio::fs::remove_file(&chunk_file).await.ok();
-            anyhow::bail!("ffmpeg chunk split failed at {:.1}s", offset);
-        }
-
-        let chunk_tr = transcribe_audio(
-            &chunk_file,
-            provider,
-            deepgram_api_key,
-            vosk_model_path,
-            whisper_model_path,
-            seg_model,
-            emb_model,
-        )
-        .await;
-        tokio::fs::remove_file(&chunk_file).await.ok();
-        let chunk_tr = chunk_tr?;
-
+    for (_idx, offset, chunk_tr) in completed {
         let last_end = merged_words.last().map(|w| w.end).unwrap_or(-1.0);
         for mut w in chunk_tr.words {
             w.start += offset;
@@ -480,12 +1067,6 @@ pub async fn transcribe_audio_chunked(
         if !chunk_tr.full_text.trim().is_empty() {
             merged_text.push(chunk_tr.full_text);
         }
-
-        if offset + CHUNK_SECS >= total_duration {
-            break;
-        }
-        offset += STEP_SECS;
-        idx += 1;
     }
 
     let duration = merged_words.last().map(|w| w.end).unwrap_or(total_duration);
@@ -606,7 +1187,7 @@ pub async fn transcribe_with_deepgram(
 
     let client = reqwest::Client::new();
     let response = client
-        .post("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&punctuate=true&utterances=false&words=true&diarize_model=latest&language=en")
+        .post("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&punctuate=true&utterances=false&words=true&diarize_model=latest&detect_language=true")
         .header("Authorization", format!("Token {}", api_key))
         .header("Content-Type", "audio/mpeg")
         .body(audio_bytes)

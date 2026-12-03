@@ -1,5 +1,6 @@
 pub mod download;
 pub mod ingest;
+pub mod captions;
 pub mod transcribe;
 pub mod analyze;
 pub mod dedup;
