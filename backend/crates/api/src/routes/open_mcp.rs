@@ -16,6 +16,7 @@ use crate::routes::api_v1::{
     chat_with_video_service, find_moments_service, sign_export_url, summarize_service,
     wait_for_job_service,
 };
+use crate::routes::brain_mcp::{brain_tool_defs, dispatch_brain_tool, McpContext};
 use crate::routes::oauth::resolve_bearer_auth;
 use crate::state::AppState;
 use novaclip_db::{GeneratedClip, Task};
@@ -52,7 +53,8 @@ fn framely_tool_defs() -> Vec<Value> {
     let ro = json!({"readOnlyHint": true, "destructiveHint": false});
     let wr = json!({"readOnlyHint": false, "destructiveHint": false});
     let del = json!({"readOnlyHint": false, "destructiveHint": true});
-    vec![
+    let mut defs = brain_tool_defs();
+    defs.extend(vec![
         json!({"name":"framely_add_video","description":"Add a public video URL for processing and return job_id immediately.","annotations":wr,"inputSchema":{"type":"object","properties":{"url":{"type":"string"},"num_clips":{"type":"integer","default":8},"aspect_ratio":{"type":"string","default":"9:16"}},"required":["url"]}}),
         json!({"name":"framely_create_upload","description":"Create a resumable upload session (up to 5 GB) and return upload_id.","annotations":wr,"inputSchema":{"type":"object","properties":{"filename":{"type":"string"},"total_bytes":{"type":"integer"}},"required":["filename","total_bytes"]}}),
         json!({"name":"framely_list_videos","description":"List recent Framely videos/jobs (paginated).","annotations":ro,"inputSchema":{"type":"object","properties":{"limit":{"type":"integer","default":20}}}}),
@@ -85,7 +87,8 @@ fn framely_tool_defs() -> Vec<Value> {
         json!({"name":"framely_wait_for_job","description":"Long-poll a job up to 45 seconds until completion or progress.","annotations":ro,"inputSchema":{"type":"object","properties":{"job_id":{"type":"string"},"timeout_seconds":{"type":"integer","default":45}},"required":["job_id"]}}),
         json!({"name":"framely_cancel_job","description":"Cancel a queued or running job.","annotations":del,"inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"]}}),
         json!({"name":"framely_resume_job","description":"Resume a cancelled or failed job.","annotations":wr,"inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"]}})
-    ]
+    ]);
+    defs
 }
 
 async fn open_mcp_sse() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -100,59 +103,99 @@ async fn open_mcp_sse() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
-async fn open_mcp_post(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<RpcReq>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+pub async fn execute_mcp_jsonrpc(
+    state: &AppState,
+    ctx: &McpContext,
+    agent_id: Option<&str>,
+    scope: &str,
+    req_val: Value,
+) -> Option<Value> {
+    let req: RpcReq = match serde_json::from_value(req_val) {
+        Ok(r) => r,
+        Err(e) => return Some(err_rpc(Value::Null, -32700, &format!("Parse error: {}", e))),
+    };
+    let is_notification = req.id.is_none() || req.method.starts_with("notifications/");
     let id = req.id.unwrap_or(Value::Null);
-    let auth = resolve_bearer_auth(&state, &headers).await;
-    let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("localhost:8000");
-    let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
-    let base_url = format!("{}://{}", proto, host);
 
     match req.method.as_str() {
-        "initialize" => Ok(Json(ok_rpc(id, json!({
-            "protocolVersion": "2025-03-26",
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "framely-mcp", "version": "1.0.0" }
-        })))),
-        "notifications/initialized" => Ok(Json(json!({}))),
-        "tools/list" => Ok(Json(ok_rpc(id, json!({ "tools": framely_tool_defs() })))),
+        "initialize" => Some(ok_rpc(
+            id,
+            json!({
+                "protocolVersion": "2025-03-26",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "framely-mcp", "version": "1.0.0" }
+            }),
+        )),
+        "notifications/initialized" => {
+            if is_notification {
+                None
+            } else {
+                Some(json!({}))
+            }
+        }
+        "tools/list" => Some(ok_rpc(id, json!({ "tools": framely_tool_defs() }))),
         "tools/call" => {
             let params = req.params.unwrap_or(json!({}));
             let tool = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let result = dispatch_tool(&state, &base_url, auth.as_ref().map(|a| a.client_name.as_str()), tool, &args).await;
+            let result = dispatch_tool(state, ctx, tool, &args).await;
 
-            // Log agent call
             sqlx::query("INSERT INTO agent_activity_logs (agent_id, agent_name, tool_name, job_id, scope, status) VALUES (?,?,?,?,?,?)")
-                .bind(auth.as_ref().map(|a| a.agent_id.clone()))
-                .bind(auth.as_ref().map(|a| a.client_name.clone()).unwrap_or_else(|| "local-anonymous".into()))
+                .bind(agent_id)
+                .bind(ctx.client_name.as_deref().unwrap_or("local-anonymous"))
                 .bind(tool)
                 .bind(args["job_id"].as_str().or_else(|| args["video_id"].as_str()))
-                .bind(auth.as_ref().map(|a| a.scope.clone()).unwrap_or_else(|| "local".into()))
+                .bind(scope)
                 .bind(if result.is_ok() { "ok" } else { "error" })
                 .execute(&state.db)
                 .await
                 .ok();
 
-            match result {
-                Ok(val) => Ok(Json(ok_rpc(id, tool_result(val)))),
-                Err(msg) => Ok(Json(err_rpc(id, -32000, &msg))),
-            }
+            Some(match result {
+                Ok(val) => ok_rpc(id, tool_result(val)),
+                Err(msg) => err_rpc(id, -32000, &msg),
+            })
         }
-        _ => Ok(Json(err_rpc(id, -32601, "Method not found"))),
+        _ => Some(err_rpc(id, -32601, "Method not found")),
     }
+}
+
+async fn open_mcp_post(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req_val): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let auth = resolve_bearer_auth(&state, &headers).await;
+    let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("localhost:8000");
+    let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
+    let ctx = McpContext {
+        base_url: format!("{}://{}", proto, host),
+        client_name: auth.as_ref().map(|a| a.client_name.clone()),
+        workspace_dir: None,
+    };
+    let resp = execute_mcp_jsonrpc(
+        &state,
+        &ctx,
+        auth.as_ref().map(|a| a.agent_id.as_str()),
+        auth.as_ref().map(|a| a.scope.as_str()).unwrap_or("local"),
+        req_val,
+    )
+    .await
+    .unwrap_or_else(|| json!({}));
+    Ok(Json(resp))
 }
 
 async fn dispatch_tool(
     state: &AppState,
-    base_url: &str,
-    client_name: Option<&str>,
+    ctx: &McpContext,
     tool: &str,
     args: &Value,
 ) -> Result<Value, String> {
+    if let Some(res) = dispatch_brain_tool(state, ctx, tool, args).await {
+        return res;
+    }
+    let base_url = ctx.base_url.as_str();
+    let client_name = ctx.client_name.as_deref();
     match tool {
         "framely_get_account" => Ok(json!({
             "authenticated": client_name.is_some(),
@@ -171,9 +214,9 @@ async fn dispatch_tool(
             let lang = args["language"].as_str().unwrap_or("");
             let source_type = if url.starts_with("upload://") { "upload" } else { "video_url" };
             sqlx::query(
-                "INSERT INTO tasks (id, source_url, source_title, source_type, aspect_ratio, num_clips, font_family, font_size, font_color, caption_template, add_subtitles, include_broll, processing_mode, cut_long_pauses, pause_threshold_ms, remove_filler_words, filtered_words, stt_provider, auto_vertical_reframe, reframe_preset, reframe_frame_skip, reframe_layout, speaker_active_switch, split_divider, originality_boost, translate_language) VALUES (?,?,?,?,?,?,'THEBOLDFONT',32,'#FFFFFF',?,1,0,'fast',0,900,0,'[]','whisper',1,'talking_head',1,'auto',0,0,'none',?)",
+                "INSERT INTO tasks (id, source_url, source_title, source_type, aspect_ratio, num_clips, font_family, font_size, font_color, caption_template, add_subtitles, include_broll, processing_mode, cut_long_pauses, pause_threshold_ms, remove_filler_words, filtered_words, stt_provider, auto_vertical_reframe, reframe_preset, reframe_frame_skip, reframe_layout, speaker_active_switch, split_divider, originality_boost, translate_language, made_by_agent, agent_client_name) VALUES (?,?,?,?,?,?,'THEBOLDFONT',32,'#FFFFFF',?,1,0,'fast',0,900,0,'[]','whisper',1,'talking_head',1,'auto',0,0,'none',?,1,?)",
             )
-            .bind(task_id.to_string()).bind(url).bind(url).bind(source_type).bind(ar).bind(num_clips).bind(tpl).bind(lang)
+            .bind(task_id.to_string()).bind(url).bind(url).bind(source_type).bind(ar).bind(num_clips).bind(tpl).bind(lang).bind(client_name.unwrap_or("coding-agent"))
             .execute(&state.db).await.map_err(|e| e.to_string())?;
             state.job_tx.send(task_id).await.ok();
             Ok(json!({ "job_id": task_id.to_string(), "video_id": task_id.to_string(), "status": "queued" }))
@@ -321,6 +364,37 @@ async fn dispatch_tool(
             sqlx::query("UPDATE tasks SET status = 'queued', cancel_requested = 0, progress = 0 WHERE id = ?").bind(jid).execute(&state.db).await.ok();
             state.job_tx.send(uuid).await.ok();
             Ok(json!({ "resumed": true, "job_id": jid }))
+        }
+        "framely_edit_clip" => {
+            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
+            let instruction = args["instruction"].as_str().unwrap_or("").trim();
+            let clip_ids: Vec<String> = args["clip_ids"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            if instruction.is_empty() && args.get("start").is_none() && args.get("end").is_none() {
+                return Err("instruction or start/end bounds required".into());
+            }
+            if let Some(cid) = clip_ids.first() {
+                if let (Some(s), Some(e)) = (args["start"].as_f64(), args["end"].as_f64()) {
+                    sqlx::query("UPDATE generated_clips SET start_time = ?, end_time = ?, duration = ? WHERE id = ? AND task_id = ?")
+                        .bind(format!("{:.2}", s))
+                        .bind(format!("{:.2}", e))
+                        .bind((e - s).max(1.0))
+                        .bind(cid)
+                        .bind(jid)
+                        .execute(&state.db)
+                        .await
+                        .ok();
+                }
+            }
+            Ok(json!({
+                "job_id": jid,
+                "clip_ids": clip_ids,
+                "instruction": instruction,
+                "status": "updated",
+                "next_step": "Call framely_render_clips if re-exporting edited MP4"
+            }))
         }
         _ => Err(format!("Unknown or unimplemented tool: {}", tool)),
     }

@@ -6,6 +6,7 @@ export type TransportKind =
   | "windsurf-serverUrl"
   | "gemini-httpUrl"
   | "opencode-remote"
+  | "opencode-local"
   | "cline-streamableHttp"
   | "openclaw-http"
   | "stdio-bridge";

@@ -47,6 +47,8 @@ interface TaskDetail {
   aspect_ratio: string;
   transcript_cache?: string;
   error_message?: string;
+  made_by_agent?: boolean;
+  agent_client_name?: string | null;
   clips: ClipItem[];
 }
 
@@ -254,6 +256,11 @@ export default function TaskPage() {
           <Badge variant={task.status === "completed" ? "pink" : task.status === "error" ? "black" : "neutral"}>
             {task.status}
           </Badge>
+          {task.made_by_agent && (
+            <Badge variant="black">
+              Made by agent{task.agent_client_name ? ` · ${task.agent_client_name}` : ""}
+            </Badge>
+          )}
           <Badge variant="outline">{task.aspect_ratio}</Badge>
         </div>
       </div>

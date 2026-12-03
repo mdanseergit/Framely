@@ -81,6 +81,10 @@ pub async fn analyze_transcript_mapreduce(
     api_key: &str,
     openrouter_api_key: &str,
 ) -> Result<TranscriptAnalysis> {
+    if std::env::var("BRAIN").ok().as_deref() == Some("agent") {
+        info!("BRAIN=agent: skipping provider LLM calls and using local deterministic signals");
+        return Ok(heuristic_fallback_segments(transcript_text, num_clips));
+    }
     let lines: Vec<&str> = transcript_text.lines().collect();
     if transcript_text.len() <= 9000 || lines.len() <= 120 {
         return analyze_single_window(transcript_text, num_clips, model, api_key, openrouter_api_key).await;

@@ -156,13 +156,13 @@
     "id": "opencode",
     "name": "OpenCode",
     "category": "CLI",
-    "shortNote": "opencode.json mcp.servers.framely (remote)",
+    "shortNote": "opencode.json mcp.framely (local stdio / remote)",
     "verified": false,
     "schemaVerified": true,
-    "lastChecked": "2026-12-02",
+    "lastChecked": "2026-12-03",
     "docUrl": "https://opencode.ai/docs/mcp-servers/",
     "format": "json",
-    "rootPath": ["mcp", "servers"],
+    "rootPath": ["mcp"],
     "supportsProject": true,
     "configPaths": {
       "user": { "default": "~/.config/opencode/opencode.json" },
@@ -172,10 +172,10 @@
       "user": "~/.config/opencode/skills/framely/SKILL.md",
       "project": ".opencode/skills/framely/SKILL.md"
     },
-    "detectPaths": ["~/.config/opencode"],
+    "detectPaths": ["~/.config/opencode", "opencode.json", ".opencode"],
     "detectCommands": ["opencode"],
-    "transport": "opencode-remote",
-    "cliQuickCommand": "opencode mcp add framely --url <SERVER>/open/mcp"
+    "transport": "opencode-local",
+    "cliQuickCommand": "opencode mcp add framely -- framely mcp --stdio --workspace ."
   },
   {
     "id": "gemini-cli",

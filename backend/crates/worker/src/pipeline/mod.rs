@@ -17,6 +17,9 @@ pub mod wavespeed;
 pub mod uploadpost;
 pub mod nova_edit;
 pub mod repurpose;
+pub mod brain;
+pub mod qa;
+pub mod shorts_render;
 
 use serde::{Deserialize, Serialize};
 

@@ -8,6 +8,7 @@ pub mod youtube_studio;
 pub mod mcp;
 pub mod oauth;
 pub mod api_v1;
+pub mod brain_mcp;
 pub mod open_mcp;
 
 pub use health::health_router;

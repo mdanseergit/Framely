@@ -47,6 +47,13 @@ function buildManualSnippet(client: ClientItem, serverUrl: string): string {
     case "opencode-remote":
       entry = { type: "remote", url: mcpUrl };
       break;
+    case "opencode-local":
+      entry = {
+        type: "local",
+        command: ["framely", "mcp", "--stdio", "--workspace", ".", "--client", "opencode"],
+        enabled: true,
+      };
+      break;
     case "cline-streamableHttp":
       entry = { type: "streamableHttp", url: mcpUrl, disabled: false };
       break;
@@ -272,6 +279,7 @@ export default function GetStarted() {
                   onChange={setConnectTab}
                   items={[
                     { id: "one-cmd", label: "One command" },
+                    { id: "workspace", label: "Use inside your coding workspace" },
                     { id: "manual", label: "Manual config" },
                     { id: "sdk", label: "SDK / HTTP" },
                   ]}
@@ -287,6 +295,22 @@ export default function GetStarted() {
                       text={selected.cliQuickCommand.replace("<SERVER>", serverUrl)}
                     />
                   )}
+                </div>
+              )}
+
+              {connectTab === "workspace" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                  <p style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)" }}>
+                    Zero LLM API keys required: your coding agent acts as the brain via stdio MCP and writes vertical 1080x1920 Shorts + SRT + thumbnails directly into <code>framely-exports/</code>.
+                  </p>
+                  <CopyPrompt
+                    label="1. Initialize project workspace & install skill/commands"
+                    text={`framely init --yes\nnpx framely-agents setup --client ${selected.id} --scope project --yes`}
+                  />
+                  <CopyPrompt
+                    label="2. Ask your coding agent (e.g. OpenCode /clips command)"
+                    text={`Turn https://www.youtube.com/watch?v=... into 5 viral Shorts in framely-exports/`}
+                  />
                 </div>
               )}
 

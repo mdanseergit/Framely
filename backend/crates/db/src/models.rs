@@ -64,6 +64,10 @@ pub struct Task {
     pub repurpose_payload: Option<String>,
     /// JSON-encoded generated Nova Repurpose campaign
     pub repurpose_result: Option<String>,
+    pub made_by_agent: bool,
+    pub agent_client_name: Option<String>,
+    pub brain_mode: String,
+    pub workspace_dir: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,

@@ -44,6 +44,7 @@ Usage:
 Options:
   --client <id>       Target specific client (repeatable or comma-separated)
   --all               Select all 13 supported clients
+  --all-detected      Select all auto-detected installed clients
   --server <url>      Framely server base URL (default: http://localhost:8000)
   --scope <scope>     user (default) or project
   --local             Alias for --scope project
@@ -63,6 +64,7 @@ interface ParsedCli {
   command: string;
   clients: string[];
   all: boolean;
+  allDetected: boolean;
   serverUrl: string;
   scope: Scope;
   dryRun: boolean;
@@ -89,6 +91,7 @@ function parseCli(argv: string[]): ParsedCli {
     command,
     clients: [],
     all: false,
+    allDetected: false,
     serverUrl: process.env.FRAMELY_URL || "http://localhost:8000",
     scope: "user",
     dryRun: false,
@@ -107,6 +110,7 @@ function parseCli(argv: string[]): ParsedCli {
     } else if (a.startsWith("--client=")) {
       out.clients.push(...a.slice("--client=".length).split(",").map((s) => s.trim()).filter(Boolean));
     } else if (a === "--all") out.all = true;
+    else if (a === "--all-detected") out.allDetected = true;
     else if (a === "--server" && args[i + 1]) out.serverUrl = args[++i];
     else if (a.startsWith("--server=")) out.serverUrl = a.slice("--server=".length);
     else if (a === "--scope" && args[i + 1]) out.scope = args[++i] === "project" ? "project" : "user";
@@ -138,6 +142,7 @@ function selectClients(allSpecs: ClientSpec[], parsed: ParsedCli, homeDir: strin
     return matched;
   }
   const detected = detectInstalledClients(allSpecs, homeDir, parsed.projectDir);
+  if (parsed.allDetected) return detected;
   return detected.length > 0 ? detected : allSpecs.slice(0, 3);
 }
 

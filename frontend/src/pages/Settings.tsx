@@ -50,6 +50,7 @@ export default function Settings() {
   const [defaultStt, setDefaultStt] = useState(() => localStorage.getItem("framely_stt_provider") || "whisper");
   const [whisperModel, setWhisperModel] = useState(() => localStorage.getItem("framely_whisper_model") || "auto");
   const [sttOrder, setSttOrder] = useState(() => localStorage.getItem("framely_stt_order") || "captions_first");
+  const [brainMode, setBrainMode] = useState(() => localStorage.getItem("framely_brain_mode") || "hybrid");
   const [defaultLlm, setDefaultLlm] = useState(() => localStorage.getItem("framely_llm_provider") || "openrouter/free");
 
   // Link Access
@@ -124,6 +125,7 @@ export default function Settings() {
     localStorage.setItem("framely_stt_provider", defaultStt);
     localStorage.setItem("framely_whisper_model", whisperModel);
     localStorage.setItem("framely_stt_order", sttOrder);
+    localStorage.setItem("framely_brain_mode", brainMode);
     localStorage.setItem("framely_llm_provider", defaultLlm);
     toast.success("Provider preferences saved");
   };
@@ -223,6 +225,16 @@ export default function Settings() {
                   { value: "captions_first", label: "Platform captions -> Local Whisper -> Cloud" },
                   { value: "local_first", label: "Local faster-whisper first -> Cloud" },
                   { value: "cloud_first", label: "Cloud STT -> Local Whisper" },
+                ]}
+              />
+              <Select
+                label="Brain mode (judgement & scoring)"
+                value={brainMode}
+                onChange={(e) => setBrainMode(e.target.value)}
+                options={[
+                  { value: "hybrid", label: "Hybrid (Agent via MCP or local/cloud UI)" },
+                  { value: "agent", label: "Agent-only (Zero external LLM API calls)" },
+                  { value: "provider", label: "Provider-only (Gemini / OpenRouter / Ollama)" },
                 ]}
               />
             </div>

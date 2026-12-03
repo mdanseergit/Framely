@@ -103,7 +103,8 @@ function testFakeHomeAdapters() {
     assert.equal(windsurfData.mcpServers.framely.serverUrl, "http://localhost:8000/open/mcp");
 
     const openCodeData = JSON.parse(fs.readFileSync(path.join(fakeHome, ".config", "opencode", "opencode.json"), "utf8"));
-    assert.equal(openCodeData.mcp.servers.framely.type, "remote");
+    assert.equal(openCodeData.mcp.framely.type, "local");
+    assert.deepEqual(openCodeData.mcp.framely.command, ["framely", "mcp", "--stdio", "--workspace", ".", "--client", "opencode"]);
 
     const zedPath =
       process.platform === "win32"

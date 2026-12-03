@@ -12,6 +12,8 @@ interface ProjectItem {
   source_title?: string;
   source_type: string;
   clips_count: number;
+  made_by_agent?: boolean;
+  agent_client_name?: string | null;
   created_at: string;
 }
 
@@ -77,10 +79,17 @@ export default function Projects() {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: "24px" }}>
           {filtered.map((p) => (
             <Card key={p.id} variant="interactive" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                <Badge variant={p.status === "completed" ? "pink" : p.status === "error" ? "black" : "neutral"}>
-                  {p.status}
-                </Badge>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                  <Badge variant={p.status === "completed" ? "pink" : p.status === "error" ? "black" : "neutral"}>
+                    {p.status}
+                  </Badge>
+                  {p.made_by_agent && (
+                    <Badge variant="black">
+                      Made by agent{p.agent_client_name ? ` · ${p.agent_client_name}` : ""}
+                    </Badge>
+                  )}
+                </div>
                 <span style={{ fontSize: "0.8rem", color: "var(--fr-ink-muted)" }}>
                   {new Date(p.created_at).toLocaleDateString()}
                 </span>
