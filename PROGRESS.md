@@ -1,7 +1,7 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Live Stack Running & Verified (Backend `:8000` + Frontend `:5173` + MinGW GNU Build)  
-**Updated:** 2026-12-02
+**Current Step:** Step G1 Complete (`docs/TRANSCRIBE_DEBUG.md`) -> Starting Step G2 (Reliable Transcription Chain)  
+**Updated:** 2026-12-03
 
 ## Done
 ### Phase 0 & Step 0
@@ -43,6 +43,10 @@
 - Installed user-space `BrechtSanders.WinLibs.POSIX.MSVCRT` (GCC 16.2.0) and `rustup` `stable-x86_64-pc-windows-gnu` (`rustc 1.100.1`), using ASCII `CARGO_TARGET_DIR=%USERPROFILE%\.framely-target` so `dlltool`/MinGW avoids the non-ASCII workspace directory name.
 - **Verified Rust backend compilation & binaries:** `cargo check -p novaclip-api`, `cargo test -p novaclip-db -p novaclip-api`, `cargo build -p novaclip-api --bin novaclip-api --bin framely`, and `framely.exe doctor` (`Framely Doctor: HEALTHY`).
 - **Verified live running servers:** `novaclip-api.exe` (`http://127.0.0.1:8000`, all 15 SQLite migrations applied, in-process worker + yt-dlp `2026.11.23` active) and Vite dev server (`http://127.0.0.1:5173`). Live roundtrips verified: `/healthz`, `/readyz`, `/api/v1/doctor`, `/open/mcp` (32 tools), `/.well-known/oauth-authorization-server`, `/llms.txt`, real YouTube `/api/v1/ingest/probe`, Vite proxy `/healthz`, and `framely-agents doctor --json` (`healthy: true`).
+
+### Step G1 (Transcription Failure Reproduction)
+- Updated `frontend/public/brand/` from the new halftone pixel-burst logo (`2600b36`).
+- Reproduced real transcription & ingest-to-STT failures across 10 diverse public videos (`tests/transcribe/repro_g1.mjs` + live `novaclip-api.exe`) and documented root causes + raw logs in `docs/TRANSCRIBE_DEBUG.md` (Docker reproduction remains `UNVERIFIED` because Docker Desktop is not installed).
 
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
