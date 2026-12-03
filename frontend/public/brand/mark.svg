@@ -1,8 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Framely mark">
-  <!-- Upper sweeping black F crossbar -->
-  <path d="M12 62 C14 34 32 16 62 16 H108 L96 36 C91 44 82 48 70 48 H44 C28 48 19 54 12 62 Z" fill="#0B0D0B"/>
+  <!-- Upper pixel-stepped black F crossbar -->
+  <path d="M12 62 C16 32 34 16 64 16 H104 L94 38 C89 46 80 50 68 50 H42 C28 50 20 56 12 62 Z" fill="#0B0D0B" stroke="#0B0D0B" stroke-width="2" stroke-linejoin="miter"/>
   <!-- Lower left black F stem -->
-  <path d="M13 78 C15 62 27 54 46 54 H54 V102 H13 V78 Z" fill="#0B0D0B"/>
-  <!-- Pink rounded play triangle -->
-  <path d="M62 60 C62 56 66.5 53.8 70 55.8 L100 73.2 C103.5 75.2 103.5 80.3 100 82.3 L70 99.7 C66.5 101.7 62 99.5 62 95.5 Z" fill="#EB64B6"/>
+  <path d="M14 82 C16 64 28 56 48 56 H54 V102 H14 V82 Z" fill="#0B0D0B"/>
+  <!-- Pink play triangle with bold black frame -->
+  <path d="M60 56 L102 78 L60 100 Z" fill="#EB64B6" stroke="#0B0D0B" stroke-width="4" stroke-linejoin="miter"/>
+  <!-- Pink comic burst rays -->
+  <path d="M88 46 L104 34 L108 42 Z" fill="#EB64B6" stroke="#0B0D0B" stroke-width="3" stroke-linejoin="miter"/>
+  <path d="M94 56 L112 52 L113 60 Z" fill="#EB64B6" stroke="#0B0D0B" stroke-width="3" stroke-linejoin="miter"/>
 </svg>
