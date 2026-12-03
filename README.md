@@ -24,15 +24,17 @@ docker compose --profile pot up -d
 Open `http://localhost:3000` (Docker) or `http://localhost:5173` (`vite` dev) and API on `http://localhost:8000`.  
 Detailed setup, Windows/macOS/Linux toolchain steps, and zero-key Whisper/Ollama setup live in [`docs/RUNNING.md`](docs/RUNNING.md).
 
-### 2. Connect an AI Agent (13 clients supported)
-Open `/get-started` in the Framely web app, or run:
+### 2. Connect an AI Agent / Workspace Mode (13 clients supported, zero LLM keys required)
+Open `/get-started` in the Framely web app, or run inside your workspace:
 ```bash
-npx framely-agents setup
+framely init --yes
+npx framely-agents setup --client opencode --scope project --yes
 npx framely-agents doctor --json
 ```
-- Streamable HTTP MCP endpoint: `http://localhost:8000/open/mcp` (32 `framely_*` tools + OAuth 2.1/PKCE)
-- Stdio bridge for desktop/stdio hosts: `npx -y @framely/mcp --server http://localhost:8000`
-- Agent skill template: [`skills/framely/SKILL.md`](skills/framely/SKILL.md)
+- **Local Workspace Stdio MCP (`framely mcp --stdio`):** Zero API keys; your coding agent (OpenCode, Claude Code, Codex, Cursor, Antigravity, Gemini CLI) drives chapter overviews, candidate triage, bounded transcript windows, `submit_clip_plan`, and QA review, writing `1080x1920` Shorts + `.srt` + `.jpg` into `framely-exports/<project>/`.
+- Streamable HTTP MCP endpoint: `http://localhost:8000/open/mcp` (46 `framely_*` tools + OAuth 2.1/PKCE)
+- Stdio bridge: `npx -y @framely/mcp --stdio --workspace .` (or `--server http://localhost:8000`)
+- Agent skill template & walkthrough: [`skills/framely/SKILL.md`](skills/framely/SKILL.md), [`docs/OPENCODE_WALKTHROUGH.md`](docs/OPENCODE_WALKTHROUGH.md)
 - Discovery files: `/llms.txt`, `/agent-manifest.json`, `/install-plugin`, `/api/v1/openapi.json`
 
 ### 3. Documentation & Matrices

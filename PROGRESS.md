@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Step G Complete (`20/20` real-video verification) -> Starting Step H (Agent-as-Brain & Local Workspace Mode)  
+**Current Step:** Steps G, H & I Complete (`20/20` Transcription, Agent-as-Brain Workspace Mode, Edited Shorts + QA Gate)  
 **Updated:** 2026-12-03
 
 ## Done
@@ -52,6 +52,17 @@
   - Local `faster-whisper 1.2.1` Python sidecar (`backend/.venv-stt/`) decoding 16 kHz mono WAV via stdlib `wave`+`numpy` (bypassing `av==19.0.2` crash), Silero VAD, auto hardware compute_type/model, `condition_on_previous_text=False`, N-gram hallucination detector + strict retry, and `tiny/int8` OOM fallback.
   - 600s/10s silence-aligned disk-cached chunked transcription, 11-code `SttFailure` taxonomy, `.srt`/`.vtt` upload fallback (`POST /tasks/{id}/transcript/upload`), and extended `framely doctor` checks (`faster_whisper`, `stt_models`, `disk_space`).
 - Verified **20/20 (100.0%)** across real public videos (EN/ES/FR/DE/PT/JA/KO; 19s up to 8h09m + forced `faster_whisper`) with zero paid API keys (`node tests/transcribe/run_step_g_matrix.mjs` -> `docs/TRANSCRIBE_RESULTS.md`).
+
+### Step H & Step I (Agent-as-Brain Workspace Mode, CLI, Edited Shorts & QA Gate)
+- **Migration 016 & Shared Brain Engine (`016_brain_protocol_and_qa.sql`, `brain.rs`, `brain_mcp.rs`, `open_mcp.rs`, `lib.rs`):**
+  - Added `video_transcripts`, `brain_plans` (idempotent + versioned + undoable), `clip_qa_reports`, and `made_by_agent`/`agent_client_name`/`brain_mode`/`workspace_dir` columns on `tasks`.
+  - Exposed **46 MCP tools** over both Streamable HTTP (`/open/mcp`) and stdio (`framely mcp --stdio`), implementing deterministic TextTiling chapters (`framely_get_overview`), bounded windows (`framely_get_transcript_window`), audio/speech shortlist triage (`framely_get_candidates`), boundary snapping + dual-score disagreement flagging (`framely_submit_clip_plan`), universal `framely_task_prepare` / `framely_task_commit`, `framely_undo_plan`, `framely_export_zip`, and `BRAIN=agent|provider|hybrid`.
+- **Workspace CLI & OpenCode Integration (`framely.rs`, `@framely/mcp`, `framely-agents`, `GetStarted.tsx`, `Projects.tsx`, `Task.tsx`, `Settings.tsx`):**
+  - Added `framely daemon`, `framely mcp --stdio`, `framely init` (idempotent `<!-- framely:start -->` block in `AGENTS.md`, `.gitignore`, `framely-exports/`), and `framely bootstrap`.
+  - Verified OpenCode current docs (`opencode.ai/docs`) and updated `clients.json`, `docs/CLIENT_MATRIX.md`, `framely-agents` (`opencode.json` local stdio `mcp.framely`, `.opencode/commands/{clips.md,framely-doctor.md,framely-find.md}`, `--all-detected --scope project`), and `GetStarted.tsx` workspace tab + `"Made by agent"` badges.
+- **Edited Shorts Renderer & QA Gate (`shorts_render.rs`, `qa.rs`):**
+  - Renders `1080x1920` H.264 + AAC `+faststart` 30fps CFR Shorts from original source with `Fit` / `Full` reframe, hook text overlay, kinetic ASS karaoke burn-in, `-14 LUFS` loudness normalization + denoise, `.srt`, `.jpg` thumbnail, `manifest.json`/`csv`, ZIP archive, and automatic `ffprobe`/`loudnorm`/`blackdetect`/`freezedetect`/`remux` QA gate + 4 inspection thumbnails (`framely_review_clip`).
+- **Verification:** Passed `cargo test -p novaclip-worker --no-default-features`, `cargo test -p novaclip-db -p novaclip-api`, `tests/agents/run_step_f_tests.mjs`, `tests/mcp/run_step_e_tests.mjs`, `scripts/check-contrast.mjs`, `frontend` `tsc -b && vite build`, and `tests/brain/run_step_h_i_tests.mjs` (1h+ video `~10,151` tokens & 3h31m video `~10,362` tokens `< 25k`, zero LLM keys; outputs & preview frames saved in `docs/examples/STEP_I_SHOWCASE.md` and `docs/OPENCODE_WALKTHROUGH.md`).
 
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.

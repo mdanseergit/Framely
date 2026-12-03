@@ -256,10 +256,8 @@ pub fn escape_ass(text: &str) -> String {
     text.replace('\\', "\\\\").replace('{', "\\{").replace('}', "\\}")
 }
 
-/// Burn ASS karaoke subtitles into a clip using FFmpeg
-pub async fn burn_captions(
-    input: &Path,
-    output_dir: &Path,
+/// Build ASS karaoke subtitle script content without spawning FFmpeg.
+pub fn build_ass_content(
     clip_words: &[&DeepgramWord],
     clip_start_secs: f64,
     style: &CaptionStyle,
@@ -267,10 +265,7 @@ pub async fn burn_captions(
     clip_duration: f64,
     width: u32,
     height: u32,
-) -> Result<PathBuf> {
-    tokio::fs::create_dir_all(output_dir).await?;
-    let ass_path = output_dir.join(format!("captions_{}.ass", uuid::Uuid::new_v4()));
-    let output_path = output_dir.join(format!("captioned_{}.mp4", uuid::Uuid::new_v4()));
+) -> String {
     let y_pos = (height as f64 * style.position_y_frac) as u32;
 
     // Build ASS header
@@ -299,18 +294,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     // Hook title banner (only shown if show_hook_title is explicitly enabled)
     if style.show_hook_title {
         if let Some(title) = hook_title {
-        let title_text = if style.uppercase { title.to_uppercase() } else { title.to_string() };
-        let title_end = clip_duration.min(4.0);
-        let title_y = (height as f64 * 0.07) as u32;
-        ass.push_str(&format!(
-            "Dialogue: 0,{},{},Default,,0,0,0,,{{\\pos({},{})\\c{}\\fs{}\\bord3\\shad2}}{}\n",
-            ass_timestamp(0.0), ass_timestamp(title_end),
-            width / 2, title_y,
-            hex_to_ass("#FFE000"),
-            (style.font_size as f64 * 0.85) as i32,
-            escape_ass(&title_text)
-        ));
-    }
+            let title_text = if style.uppercase { title.to_uppercase() } else { title.to_string() };
+            let title_end = clip_duration.min(4.0);
+            let title_y = (height as f64 * 0.07) as u32;
+            ass.push_str(&format!(
+                "Dialogue: 0,{},{},Default,,0,0,0,,{{\\pos({},{})\\c{}\\fs{}\\bord3\\shad2}}{}\n",
+                ass_timestamp(0.0), ass_timestamp(title_end),
+                width / 2, title_y,
+                hex_to_ass("#FFE000"),
+                (style.font_size as f64 * 0.85) as i32,
+                escape_ass(&title_text)
+            ));
+        }
     }
 
     // Word-by-word karaoke captions
@@ -322,14 +317,41 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         line_words.push(word);
 
         if line_words.len() >= style.max_words_per_line {
-            flush_caption_line(&mut ass, &line_words, clip_start_secs, &style, y_pos, width);
+            flush_caption_line(&mut ass, &line_words, clip_start_secs, style, y_pos, width);
             line_words.clear();
         }
     }
     if !line_words.is_empty() {
-        flush_caption_line(&mut ass, &line_words, clip_start_secs, &style, y_pos, width);
+        flush_caption_line(&mut ass, &line_words, clip_start_secs, style, y_pos, width);
     }
 
+    ass
+}
+
+/// Burn ASS karaoke subtitles into a clip using FFmpeg
+pub async fn burn_captions(
+    input: &Path,
+    output_dir: &Path,
+    clip_words: &[&DeepgramWord],
+    clip_start_secs: f64,
+    style: &CaptionStyle,
+    hook_title: Option<&str>,
+    clip_duration: f64,
+    width: u32,
+    height: u32,
+) -> Result<PathBuf> {
+    tokio::fs::create_dir_all(output_dir).await?;
+    let ass_path = output_dir.join(format!("captions_{}.ass", uuid::Uuid::new_v4()));
+    let output_path = output_dir.join(format!("captioned_{}.mp4", uuid::Uuid::new_v4()));
+    let ass = build_ass_content(
+        clip_words,
+        clip_start_secs,
+        style,
+        hook_title,
+        clip_duration,
+        width,
+        height,
+    );
     tokio::fs::write(&ass_path, &ass).await?;
 
     // Escape path for FFmpeg subtitles filter
