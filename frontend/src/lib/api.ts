@@ -477,4 +477,65 @@ export const api = {
     if (!r.ok) throw new Error(data.error || "Preview frame failed");
     return data as { data_url: string; template_id: string; intensity: string };
   },
+
+  async listAiProviders() {
+    const r = await fetch(`${API_BASE}/api/v1/ai/providers`);
+    if (!r.ok) throw new Error("Failed to load AI providers");
+    return r.json();
+  },
+
+  async saveAiProvider(payload: {
+    id?: string;
+    kind: string;
+    label: string;
+    base_url: string;
+    api_key?: string;
+    default_model: string;
+    vision_model?: string;
+    custom_headers?: Record<string, string>;
+  }) {
+    const r = await fetch(`${API_BASE}/api/v1/ai/providers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Failed to save provider");
+    return data;
+  },
+
+  async deleteAiProvider(id: string) {
+    const r = await fetch(`${API_BASE}/api/v1/ai/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
+    return r.json();
+  },
+
+  async fetchAiModels(payload: { provider_id?: string; kind?: string; base_url?: string; api_key?: string }) {
+    const r = await fetch(`${API_BASE}/api/v1/ai/providers/fetch-models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Failed to fetch models");
+    return data;
+  },
+
+  async testAiProvider(payload: { provider_id?: string; kind?: string; base_url?: string; api_key?: string; model?: string }) {
+    const r = await fetch(`${API_BASE}/api/v1/ai/providers/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return r.json();
+  },
+
+  async saveAiSettings(payload: Record<string, unknown>) {
+    const r = await fetch(`${API_BASE}/api/v1/ai/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) throw new Error("Failed to save AI settings");
+    return r.json();
+  },
 };

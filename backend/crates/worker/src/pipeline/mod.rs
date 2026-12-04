@@ -22,6 +22,7 @@ pub mod qa;
 pub mod shorts_render;
 pub mod perf;
 pub mod templates;
+pub mod llm_gateway;
 
 use serde::{Deserialize, Serialize};
 

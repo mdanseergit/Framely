@@ -1,0 +1,14 @@
+[
+  {
+    "id": "tech_podcast_hook",
+    "transcript": "[00:00 - 00:32] Most engineers spend six months optimizing queries before profiling once. Here are the three numbers that actually moved p99 latency from 400ms to 12ms.",
+    "expected_keys": ["most_relevant_segments", "summary", "key_topics"],
+    "min_segments": 1
+  },
+  {
+    "id": "founder_story_question",
+    "transcript": "[12:10 - 12:45] Why did we delete half our microservices two weeks before launch? Because operational drag killed iteration speed.",
+    "expected_keys": ["most_relevant_segments", "summary", "key_topics"],
+    "min_segments": 1
+  }
+]

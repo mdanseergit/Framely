@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ArrowRight, CheckCircle2, KeyRound, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, KeyRound, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type DoctorReport, type LinkAccessSettings } from "@/lib/api";
-import { Badge, Button, Card, CopyPrompt, Input, Select, Tabs } from "@/ui";
+import { Badge, Button, Card, CopyPrompt, Input, Modal, Select, Tabs } from "@/ui";
 
-type SettingsTab = "providers" | "link-access" | "agents" | "brand-kit";
+type SettingsTab = "providers" | "ai" | "link-access" | "agents" | "brand-kit";
 
 interface AgentSessionRow {
   id: string;
@@ -52,6 +52,24 @@ export default function Settings() {
   const [sttOrder, setSttOrder] = useState(() => localStorage.getItem("framely_stt_order") || "captions_first");
   const [brainMode, setBrainMode] = useState(() => localStorage.getItem("framely_brain_mode") || "hybrid");
   const [defaultLlm, setDefaultLlm] = useState(() => localStorage.getItem("framely_llm_provider") || "openrouter/free");
+
+  // Step M AI Gateway & 3-Picker State
+  const [presets, setPresets] = useState<Array<{ id: string; label: string; kind: string; default_base_url: string; default_model: string; requires_key: boolean }>>([]);
+  const [savedProviders, setSavedProviders] = useState<Array<{ id: string; kind: string; label: string; base_url: string; default_model: string; vision_model?: string; has_key: boolean; key_hint: string }>>([]);
+  const [brainProviderId, setBrainProviderId] = useState("auto");
+  const [visionProviderId, setVisionProviderId] = useState("auto");
+  const [showAdvancedAi, setShowAdvancedAi] = useState(false);
+  const [addProvOpen, setAddProvOpen] = useState(false);
+  const [provPreset, setProvPreset] = useState("openai");
+  const [provLabel, setProvLabel] = useState("OpenAI");
+  const [provKind, setProvKind] = useState("openai_compatible");
+  const [provUrl, setProvUrl] = useState("https://api.openai.com/v1");
+  const [provKey, setProvKey] = useState("");
+  const [provModel, setProvModel] = useState("gpt-4o-mini");
+  const [fetchedModels, setFetchedModels] = useState<Array<{ id: string; supports_vision: boolean; tier: string }>>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [testResultMsg, setTestResultMsg] = useState<string | null>(null);
 
   // Link Access
   const [linkAccess, setLinkAccess] = useState<LinkAccessSettings>({
@@ -106,15 +124,28 @@ export default function Settings() {
     } catch {}
   };
 
+  const refreshAiProviders = async () => {
+    try {
+      const res = await api.listAiProviders();
+      setPresets(res.presets || []);
+      setSavedProviders(res.providers || []);
+      if (res.settings?.brain_provider_id) setBrainProviderId(res.settings.brain_provider_id);
+      if (res.settings?.vision_provider_id) setVisionProviderId(res.settings.vision_provider_id);
+      if (res.settings?.speech_provider) setDefaultStt(res.settings.speech_provider);
+    } catch {}
+  };
+
   useEffect(() => {
-    if (tab === "link-access") {
+    if (tab === "providers" || tab === "ai") {
+      refreshAiProviders();
+    } else if (tab === "link-access") {
       refreshDiagnostics();
     } else if (tab === "agents") {
       refreshAgents();
     }
   }, [tab]);
 
-  const saveProviders = (e: React.FormEvent) => {
+  const saveProviders = async (e: React.FormEvent) => {
     e.preventDefault();
     localStorage.setItem("novaclip_gemini_key", geminiKey.trim());
     localStorage.setItem("novaclip_openrouter_key", openrouterKey.trim());
@@ -127,7 +158,17 @@ export default function Settings() {
     localStorage.setItem("framely_stt_order", sttOrder);
     localStorage.setItem("framely_brain_mode", brainMode);
     localStorage.setItem("framely_llm_provider", defaultLlm);
-    toast.success("Provider preferences saved");
+    await api
+      .saveAiSettings({
+        brain_provider_id: brainProviderId,
+        vision_provider_id: visionProviderId,
+        speech_provider: defaultStt,
+        whisper_model: whisperModel,
+        stt_order: sttOrder,
+        brain_mode: brainMode,
+      })
+      .catch(() => {});
+    toast.success("AI settings saved");
   };
 
   const saveLinkAccess = async (e: React.FormEvent) => {
@@ -164,10 +205,10 @@ export default function Settings() {
       <div style={{ marginBottom: "28px" }}>
         <Tabs
           ariaLabel="Settings tabs"
-          activeId={tab}
+          activeId={tab === "ai" ? "providers" : tab}
           onChange={(t) => setTab(t as SettingsTab)}
           items={[
-            { id: "providers", label: "Providers" },
+            { id: "providers", label: "AI" },
             { id: "link-access", label: "Link access" },
             { id: "agents", label: "Agents" },
             { id: "brand-kit", label: "Brand Kit" },
@@ -175,81 +216,262 @@ export default function Settings() {
         />
       </div>
 
-      {/* Tab 1: Providers */}
-      {tab === "providers" && (
+      {/* Tab 1: AI (3 Clean Pickers + Add Any Provider + Collapsed Advanced) */}
+      {(tab === "providers" || tab === "ai") && (
         <Card style={{ maxWidth: "780px" }}>
-          <h2 style={{ fontSize: "1.35rem", marginBottom: "8px" }}>AI Providers (BYOK, Free-First)</h2>
-          <p style={{ color: "var(--fr-ink-muted)", marginBottom: "24px" }}>
-            The core flow works with zero paid keys using local Whisper/Vosk and Ollama or OpenRouter free models. Keys stay in your browser unless explicitly passed to a job.
-          </p>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", marginBottom: "16px", flexWrap: "wrap" }}>
+            <div>
+              <h2 style={{ fontSize: "1.35rem", marginBottom: "6px" }}>AI Models</h2>
+              <p style={{ color: "var(--fr-ink-muted)", fontSize: "0.95rem" }}>
+                Auto uses your workspace agent, local Ollama, or free models. Add any key below — keys are encrypted at rest and never leave this machine except directly to the provider you choose.
+              </p>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => { setTestResultMsg(null); setFetchedModels([]); setAddProvOpen(true); }}>
+              <Plus size={15} /> Add provider
+            </Button>
+          </div>
+
+          {savedProviders.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "20px" }}>
+              {savedProviders.map((sp) => (
+                <div
+                  key={sp.id}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "6px 10px",
+                    border: "var(--fr-border-thin)",
+                    backgroundColor: "var(--fr-cream-2)",
+                    fontSize: "0.85rem",
+                  }}
+                >
+                  <strong>{sp.label}</strong>
+                  <Badge variant="outline">{sp.default_model}</Badge>
+                  {sp.has_key && <span style={{ fontFamily: "var(--fr-font-mono)", fontSize: "0.75rem" }}>{sp.key_hint}</span>}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${sp.label}`}
+                    onClick={async () => {
+                      await api.deleteAiProvider(sp.id);
+                      refreshAiProviders();
+                    }}
+                    style={{ background: "none", border: "none", cursor: "pointer", padding: "2px" }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <form onSubmit={saveProviders} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "16px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px" }}>
               <Select
-                label="Default Speech-to-Text"
+                label="Brain (clips & edits)"
+                value={brainProviderId}
+                onChange={(e) => setBrainProviderId(e.target.value)}
+                options={[
+                  { value: "auto", label: "Auto (Agent / Local / Free)" },
+                  ...savedProviders.map((p) => ({ value: p.id, label: `${p.label} — ${p.default_model}` })),
+                ]}
+              />
+              <Select
+                label="Vision (frame & style checks)"
+                value={visionProviderId}
+                onChange={(e) => setVisionProviderId(e.target.value)}
+                options={[
+                  { value: "auto", label: "Auto (Match Brain)" },
+                  ...savedProviders.map((p) => ({ value: p.id, label: `${p.label} — ${p.vision_model || p.default_model}` })),
+                ]}
+              />
+              <Select
+                label="Speech-to-text"
                 value={defaultStt}
                 onChange={(e) => setDefaultStt(e.target.value)}
                 options={[
-                  { value: "whisper", label: "Whisper Local (Zero-key)" },
+                  { value: "whisper", label: "Auto (Captions -> Local Whisper)" },
                   { value: "vosk", label: "Vosk Local (Zero-key)" },
                   { value: "deepgram", label: "Deepgram Nova-3" },
                 ]}
               />
-              <Select
-                label="Default LLM"
-                value={defaultLlm}
-                onChange={(e) => setDefaultLlm(e.target.value)}
-                options={[
-                  { value: "openrouter/free", label: "OpenRouter Free" },
-                  { value: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite" },
-                  { value: "gemini-3.1-pro", label: "Gemini 3.1 Pro" },
-                ]}
-              />
-              <Select
-                label="Local Whisper model (~/.framely/models)"
-                value={whisperModel}
-                onChange={(e) => setWhisperModel(e.target.value)}
-                options={[
-                  { value: "auto", label: "Auto (hardware matched)" },
-                  { value: "tiny", label: "Tiny (~75 MB, fastest)" },
-                  { value: "base", label: "Base (~150 MB, balanced)" },
-                  { value: "small", label: "Small (~500 MB, higher accuracy)" },
-                  { value: "medium", label: "Medium (~1.5 GB)" },
-                  { value: "large-v3-turbo", label: "Large-v3-Turbo (GPU)" },
-                ]}
-              />
-              <Select
-                label="Transcript source chain"
-                value={sttOrder}
-                onChange={(e) => setSttOrder(e.target.value)}
-                options={[
-                  { value: "captions_first", label: "Platform captions -> Local Whisper -> Cloud" },
-                  { value: "local_first", label: "Local faster-whisper first -> Cloud" },
-                  { value: "cloud_first", label: "Cloud STT -> Local Whisper" },
-                ]}
-              />
-              <Select
-                label="Brain mode (judgement & scoring)"
-                value={brainMode}
-                onChange={(e) => setBrainMode(e.target.value)}
-                options={[
-                  { value: "hybrid", label: "Hybrid (Agent via MCP or local/cloud UI)" },
-                  { value: "agent", label: "Agent-only (Zero external LLM API calls)" },
-                  { value: "provider", label: "Provider-only (Gemini / OpenRouter / Ollama)" },
-                ]}
-              />
             </div>
-
-            <Input label="Gemini API Key" type="password" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} placeholder="AIzaSy..." />
-            <Input label="OpenRouter API Key" type="password" value={openrouterKey} onChange={(e) => setOpenrouterKey(e.target.value)} placeholder="sk-or-v1-..." />
-            <Input label="Deepgram API Key" type="password" value={deepgramKey} onChange={(e) => setDeepgramKey(e.target.value)} placeholder="Optional cloud STT/TTS" />
-            <Input label="ElevenLabs API Key" type="password" value={elevenlabsKey} onChange={(e) => setElevenlabsKey(e.target.value)} placeholder="Optional voiceover" />
-            <Input label="Pexels API Key" type="password" value={pexelsKey} onChange={(e) => setPexelsKey(e.target.value)} placeholder="Optional stock B-roll" />
-            <Input label="Upload-Post API Key" type="password" value={uploadpostKey} onChange={(e) => setUploadpostKey(e.target.value)} placeholder="Optional social publishing" />
 
             <div>
-              <Button type="submit" variant="primary" size="lg">Save providers</Button>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedAi((s) => !s)}
+                className="fr-brutal-btn fr-btn-ghost"
+                style={{ padding: "6px 10px", minHeight: "34px", fontSize: "0.85rem" }}
+              >
+                {showAdvancedAi ? "Hide Advanced" : "Advanced (routing, Whisper size & other keys)"}
+              </button>
+            </div>
+
+            {showAdvancedAi && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px", padding: "16px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream-2)" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "14px" }}>
+                  <Select
+                    label="Local Whisper model (~/.framely/models)"
+                    value={whisperModel}
+                    onChange={(e) => setWhisperModel(e.target.value)}
+                    options={[
+                      { value: "auto", label: "Auto (hardware matched)" },
+                      { value: "tiny", label: "Tiny (~75 MB)" },
+                      { value: "base", label: "Base (~150 MB)" },
+                      { value: "small", label: "Small (~500 MB)" },
+                      { value: "medium", label: "Medium (~1.5 GB)" },
+                      { value: "large-v3-turbo", label: "Large-v3-Turbo (GPU)" },
+                    ]}
+                  />
+                  <Select
+                    label="Transcript order"
+                    value={sttOrder}
+                    onChange={(e) => setSttOrder(e.target.value)}
+                    options={[
+                      { value: "captions_first", label: "Captions -> Whisper -> Cloud" },
+                      { value: "local_first", label: "Local Whisper -> Cloud" },
+                      { value: "cloud_first", label: "Cloud -> Local Whisper" },
+                    ]}
+                  />
+                  <Select
+                    label="Brain mode"
+                    value={brainMode}
+                    onChange={(e) => setBrainMode(e.target.value)}
+                    options={[
+                      { value: "hybrid", label: "Hybrid (Agent or Provider)" },
+                      { value: "agent", label: "Agent-only (Zero external LLM)" },
+                      { value: "provider", label: "Provider-only" },
+                    ]}
+                  />
+                </div>
+                <Input label="Gemini Legacy Key (Optional)" type="password" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} placeholder="AIzaSy..." />
+                <Input label="OpenRouter Legacy Key (Optional)" type="password" value={openrouterKey} onChange={(e) => setOpenrouterKey(e.target.value)} placeholder="sk-or-v1-..." />
+                <Input label="Deepgram Key (Optional)" type="password" value={deepgramKey} onChange={(e) => setDeepgramKey(e.target.value)} placeholder="Optional cloud STT" />
+                <Input label="ElevenLabs Key (Optional)" type="password" value={elevenlabsKey} onChange={(e) => setElevenlabsKey(e.target.value)} placeholder="Optional TTS" />
+                <Input label="Pexels Key (Optional)" type="password" value={pexelsKey} onChange={(e) => setPexelsKey(e.target.value)} placeholder="Optional stock B-roll" />
+                <Input label="Upload-Post Key (Optional)" type="password" value={uploadpostKey} onChange={(e) => setUploadpostKey(e.target.value)} placeholder="Optional social publishing" />
+              </div>
+            )}
+
+            <div>
+              <Button type="submit" variant="primary" size="lg">Save AI settings</Button>
             </div>
           </form>
+
+          <Modal open={addProvOpen} onClose={() => setAddProvOpen(false)} title="Add AI Provider" maxWidth="520px">
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <Select
+                label="Provider"
+                value={provPreset}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setProvPreset(id);
+                  const found = presets.find((p) => p.id === id);
+                  if (found) {
+                    setProvLabel(found.label);
+                    setProvKind(found.kind);
+                    setProvUrl(found.default_base_url);
+                    setProvModel(found.default_model);
+                  }
+                }}
+                options={(presets.length > 0 ? presets : [{ id: "openai", label: "OpenAI" }, { id: "anthropic", label: "Anthropic" }, { id: "gemini", label: "Google Gemini" }, { id: "openrouter", label: "OpenRouter" }, { id: "ollama", label: "Ollama Local" }]).map((p) => ({
+                  value: p.id,
+                  label: p.label,
+                }))}
+              />
+              <Input label="Display name" value={provLabel} onChange={(e) => setProvLabel(e.target.value)} />
+              <Input label="Endpoint Base URL" value={provUrl} onChange={(e) => setProvUrl(e.target.value)} placeholder="https://api.openai.com/v1" />
+              <Input label="API Key (stored encrypted at rest)" type="password" value={provKey} onChange={(e) => setProvKey(e.target.value)} placeholder="sk-... (optional for Ollama/LM Studio)" />
+              <div style={{ display: "flex", gap: "8px", alignItems: "flex-end" }}>
+                <div style={{ flex: 1 }}>
+                  <Input label="Model ID" value={provModel} onChange={(e) => setProvModel(e.target.value)} placeholder="gpt-4o-mini / claude-3-5-sonnet" />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={fetchingModels}
+                  onClick={async () => {
+                    setFetchingModels(true);
+                    try {
+                      const res = await api.fetchAiModels({ kind: provKind, base_url: provUrl, api_key: provKey });
+                      setFetchedModels(res.models || []);
+                      if (res.models?.[0]?.id) setProvModel(res.models[0].id);
+                      toast.success(`Fetched ${res.count || 0} model(s)`);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Could not fetch models");
+                    } finally {
+                      setFetchingModels(false);
+                    }
+                  }}
+                >
+                  {fetchingModels ? "Loading..." : "Fetch models"}
+                </Button>
+              </div>
+              {fetchedModels.length > 0 && (
+                <Select
+                  label="Select fetched model"
+                  value={provModel}
+                  onChange={(e) => setProvModel(e.target.value)}
+                  options={fetchedModels.map((m) => ({
+                    value: m.id,
+                    label: `${m.id}${m.supports_vision ? " [Vision]" : ""}`,
+                  }))}
+                />
+              )}
+              <div style={{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", paddingTop: "6px" }}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={testingConn}
+                  onClick={async () => {
+                    setTestingConn(true);
+                    setTestResultMsg(null);
+                    try {
+                      const res = await api.testAiProvider({ kind: provKind, base_url: provUrl, api_key: provKey, model: provModel });
+                      setTestResultMsg(res.ok ? `Connected (${res.latency_ms}ms) — ${res.model}` : `Failed: ${res.error || "Unknown error"}`);
+                    } catch (err) {
+                      setTestResultMsg(err instanceof Error ? err.message : "Test error");
+                    } finally {
+                      setTestingConn(false);
+                    }
+                  }}
+                >
+                  {testingConn ? "Testing..." : "Test connection"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={async () => {
+                    try {
+                      await api.saveAiProvider({
+                        kind: provKind,
+                        label: provLabel,
+                        base_url: provUrl,
+                        api_key: provKey,
+                        default_model: provModel,
+                      });
+                      toast.success("Provider saved encrypted");
+                      setProvKey("");
+                      setAddProvOpen(false);
+                      refreshAiProviders();
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Save failed");
+                    }
+                  }}
+                >
+                  Save provider
+                </Button>
+              </div>
+              {testResultMsg && (
+                <p style={{ fontSize: "0.85rem", fontWeight: 700, padding: "8px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream-2)" }}>
+                  {testResultMsg}
+                </p>
+              )}
+            </div>
+          </Modal>
         </Card>
       )}
 

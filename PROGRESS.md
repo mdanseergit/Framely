@@ -87,6 +87,20 @@
   - Added `GET/POST /api/v1/templates`, `/api/v1/templates/{id}/preview`, `POST /api/v1/templates/extract-lab` (style-only extraction, 64 MB limit), `POST /api/v1/tasks/{id}/bulk-edit` (re-renders from cached source + `AI chooses` option), `undo-edit`, `preview-frame`, and `framely_edit_direction_prepare` / `framely_edit_direction_commit` MCP tools.
 - Verified `cargo test -p novaclip-worker --no-default-features` (`7/7`), `frontend` `tsc -b && vite build` (`7.73s`), and `tests/edit/run_step_k_tests.mjs` (**30+ templates across 10 categories**, 6 distinct golden renders in `docs/examples/template-*.{mp4,jpg}`, Template Lab extraction, MCP Edit Director, Bulk Edit from cache, pixel-exact preview frame, and Undo).
 
+### Step M (Multi-Provider AI Gateway, 3-Picker UI, Repair Loop & Eval Harness)
+- **Unified AI Gateway (`llm_gateway.rs`, `analyze.rs`, `api_v1.rs`):**
+  - Added provider adapters for **OpenAI-compatible**, **Anthropic Claude**, and **Google Gemini** plus **12 presets** (`OpenRouter`, `OpenAI`, `Anthropic`, `Gemini`, `Groq`, `DeepSeek`, `Mistral`, `Together`, `xAI Grok`, `Ollama`, `LM Studio / vLLM`, `Custom`), model fetching + capability inference (`supports_vision`, `context_window`, `tier`), encrypted keys at rest (`encrypt_secret`), strict secret scrubbing (`redact_secrets`), SQLite response caching (`llm_response_cache`), and JSON Schema repair loop (up to 2 retries).
+  - Exposed `/api/v1/ai/providers`, `/api/v1/ai/providers/{id}`, `/api/v1/ai/providers/fetch-models`, `/api/v1/ai/providers/test`, `/api/v1/ai/settings`, and `/api/v1/ai/complete`.
+- **Simple 3-Picker Settings UI (`Settings.tsx` `AI` tab):**
+  - Simplified to 3 pickers (**Brain**, **Vision**, **Speech-to-text**), `+ Add provider` modal (`Fetch models` + `Test connection`), local encryption privacy notice, and collapsed `Advanced` disclosure.
+- **Verification (End-to-End):**
+  - `cargo test -p novaclip-worker --no-default-features`: **9/9 passed**.
+  - `cargo test -p novaclip-db -p novaclip-api`: **passed (0 failed)**.
+  - `frontend` `npm run build` (`tsc -b && vite build`): **passed (5.71s)**.
+  - `node tests/llm/run_step_m_tests.mjs`: **passed** (zero-leak secret test, OpenAI-compatible + Anthropic + Gemini mock contracts, 4-call JSON repair retry, `2/2` `prompts/eval_fixtures.json` pass, SQLite cache hit).
+  - `node scripts/check-contrast.mjs` & `node tests/e2e/capture_j_k_l_m.mjs`: **passed** (1440px & 390px viewports captured in `docs/screens/{settings-ai,results-bulk-bar,template-gallery}-*.png`, zero overflow, zero console/runtime errors).
+  - **Live third-party paid provider keys:** Not exercised against paid remote APIs (verified via local HTTP contract servers + local Ollama/free-first zero-key defaults).
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.

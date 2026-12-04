@@ -249,7 +249,8 @@ async fn analyze_single_window(
             if !response.status().is_success() {
                 let status = response.status();
                 let text = response.text().await.unwrap_or_default();
-                anyhow::bail!("OpenRouter error {}: {}", status, text);
+                let scrubbed = crate::pipeline::llm_gateway::redact_secrets(&text, &[api_key, key]);
+                anyhow::bail!("OpenRouter error {}: {}", status, scrubbed);
             }
             let resp: Value = response.json().await.context("Failed to parse OpenRouter response")?;
             resp.pointer("/choices/0/message/content")
@@ -282,7 +283,8 @@ async fn analyze_single_window(
             if !response.status().is_success() {
                 let status = response.status();
                 let text = response.text().await.unwrap_or_default();
-                anyhow::bail!("Gemini error {}: {}", status, text);
+                let scrubbed = crate::pipeline::llm_gateway::redact_secrets(&text, &[api_key]);
+                anyhow::bail!("Gemini error {}: {}", status, scrubbed);
             }
             let resp: Value = response.json().await.context("Failed to parse Gemini response")?;
             resp.pointer("/candidates/0/content/parts/0/text")
@@ -298,6 +300,26 @@ async fn analyze_single_window(
 
     tracing::warn!("LLM JSON validation failed after retry — falling back to heuristic scoring");
     Ok(heuristic_fallback_segments(transcript_text, num_clips))
+}
+
+/// Execute transcript analysis through any configured Step M `ProviderConfig` using structured JSON + 2-retry repair.
+pub async fn analyze_with_gateway_provider(
+    cfg: &crate::pipeline::llm_gateway::ProviderConfig,
+    transcript_text: &str,
+    num_clips: i32,
+) -> Result<TranscriptAnalysis> {
+    let user_prompt = format!(
+        "Analyze this transcript and find the {} most viral clip candidates.\n\nTranscript:\n{}",
+        num_clips, transcript_text
+    );
+    let val = crate::pipeline::llm_gateway::complete_structured_json(
+        cfg,
+        VIRALITY_SYSTEM_PROMPT,
+        &user_prompt,
+        &["most_relevant_segments", "summary"],
+    )
+    .await?;
+    serde_json::from_value(val).context("Failed to deserialize gateway TranscriptAnalysis")
 }
 
 async fn call_ollama_json(

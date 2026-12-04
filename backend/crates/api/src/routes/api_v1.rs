@@ -53,6 +53,12 @@ pub fn api_v1_router() -> Router<AppState> {
         .route("/api/v1/tasks/{id}/bulk-edit", post(bulk_edit_route))
         .route("/api/v1/tasks/{id}/clips/{clip_id}/undo-edit", post(undo_clip_edit_route))
         .route("/api/v1/tasks/{id}/clips/{clip_id}/preview-frame", post(preview_clip_frame_route))
+        .route("/api/v1/ai/providers", get(list_ai_providers_route).post(save_ai_provider_route))
+        .route("/api/v1/ai/providers/{id}", delete(delete_ai_provider_route))
+        .route("/api/v1/ai/providers/fetch-models", post(fetch_ai_models_route))
+        .route("/api/v1/ai/providers/test", post(test_ai_provider_route))
+        .route("/api/v1/ai/settings", get(get_ai_settings_route).put(save_ai_settings_route))
+        .route("/api/v1/ai/complete", post(ai_complete_route))
 }
 
 fn signing_key() -> Vec<u8> {
@@ -1155,4 +1161,358 @@ async fn preview_clip_frame_route(
         "template_id": tpl_def.id,
         "intensity": intensity
     })))
+}
+
+fn mask_key_hint(raw: &str) -> String {
+    let t = raw.trim();
+    if t.len() <= 8 {
+        if t.is_empty() { return String::new(); }
+        return "***".into();
+    }
+    format!("{}...{}", &t[..4], &t[t.len() - 4..])
+}
+
+async fn load_provider_config_by_id(state: &AppState, provider_id: &str) -> Option<novaclip_worker::pipeline::llm_gateway::ProviderConfig> {
+    let row: Option<(String, String, String, String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT id, kind, label, base_url, encrypted_api_key, default_model, custom_headers_json FROM llm_providers WHERE id = ?",
+    )
+    .bind(provider_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+
+    row.map(|(id, kind, label, base_url, enc_key, model, headers_json)| {
+        let api_key = enc_key
+            .as_deref()
+            .and_then(novaclip_db::decrypt_secret)
+            .unwrap_or_default();
+        let custom_headers: HashMap<String, String> = serde_json::from_str(&headers_json).unwrap_or_default();
+        novaclip_worker::pipeline::llm_gateway::ProviderConfig {
+            id,
+            kind,
+            label,
+            base_url,
+            api_key,
+            model,
+            custom_headers,
+        }
+    })
+}
+
+async fn list_ai_providers_route(State(state): State<AppState>) -> Json<Value> {
+    let rows: Vec<(String, String, String, String, Option<String>, String, Option<String>, String, String, i32)> =
+        sqlx::query_as(
+            "SELECT id, kind, label, base_url, encrypted_api_key, default_model, vision_model, capabilities_json, custom_headers_json, enabled FROM llm_providers ORDER BY created_at DESC",
+        )
+        .fetch_all(&state.db)
+        .await
+        .unwrap_or_default();
+
+    let saved: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, kind, label, base_url, enc_key, default_model, vision_model, caps_j, headers_j, enabled)| {
+            let dec = enc_key.as_deref().and_then(novaclip_db::decrypt_secret).unwrap_or_default();
+            let has_key = !dec.trim().is_empty();
+            json!({
+                "id": id,
+                "kind": kind,
+                "label": label,
+                "base_url": base_url,
+                "has_key": has_key,
+                "key_hint": if has_key { mask_key_hint(&dec) } else { "".into() },
+                "default_model": default_model,
+                "vision_model": vision_model,
+                "capabilities": serde_json::from_str::<Value>(&caps_j).unwrap_or_else(|_| json!({})),
+                "custom_headers": serde_json::from_str::<Value>(&headers_j).unwrap_or_else(|_| json!({})),
+                "enabled": enabled != 0,
+            })
+        })
+        .collect();
+
+    let settings = load_ai_settings_map(&state).await;
+    Json(json!({
+        "presets": novaclip_worker::pipeline::llm_gateway::builtin_provider_presets(),
+        "providers": saved,
+        "settings": settings,
+        "storage_note": "API keys are encrypted at rest locally and never leave your machine except directly to the provider endpoint you select."
+    }))
+}
+
+#[derive(Deserialize)]
+struct SaveProviderReq {
+    id: Option<String>,
+    kind: String,
+    label: String,
+    base_url: String,
+    api_key: Option<String>,
+    default_model: String,
+    vision_model: Option<String>,
+    custom_headers: Option<HashMap<String, String>>,
+    enabled: Option<bool>,
+}
+
+async fn save_ai_provider_route(
+    State(state): State<AppState>,
+    Json(req): Json<SaveProviderReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let pid = req
+        .id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("prov-{}", &Uuid::new_v4().to_string()[..8]));
+    let existing_enc: Option<String> = sqlx::query_scalar("SELECT encrypted_api_key FROM llm_providers WHERE id = ?")
+        .bind(&pid)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+
+    let new_enc = match req.api_key.as_deref().map(str::trim) {
+        Some(k) if !k.is_empty() => Some(novaclip_db::encrypt_secret(k)),
+        _ => existing_enc,
+    };
+
+    let caps = novaclip_worker::pipeline::llm_gateway::infer_model_capabilities(&req.default_model);
+    let caps_json = serde_json::to_string(&caps).unwrap_or_else(|_| "{}".into());
+    let headers_json = serde_json::to_string(&req.custom_headers.unwrap_or_default()).unwrap_or_else(|_| "{}".into());
+    let enabled = if req.enabled.unwrap_or(true) { 1i32 } else { 0i32 };
+
+    sqlx::query(
+        "INSERT INTO llm_providers (id, kind, label, base_url, encrypted_api_key, default_model, vision_model, capabilities_json, custom_headers_json, enabled, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,datetime('now'))
+         ON CONFLICT(id) DO UPDATE SET
+            kind=excluded.kind, label=excluded.label, base_url=excluded.base_url,
+            encrypted_api_key=COALESCE(excluded.encrypted_api_key, llm_providers.encrypted_api_key),
+            default_model=excluded.default_model, vision_model=excluded.vision_model,
+            capabilities_json=excluded.capabilities_json, custom_headers_json=excluded.custom_headers_json,
+            enabled=excluded.enabled, updated_at=datetime('now')",
+    )
+    .bind(&pid)
+    .bind(&req.kind)
+    .bind(&req.label)
+    .bind(&req.base_url)
+    .bind(&new_enc)
+    .bind(&req.default_model)
+    .bind(&req.vision_model)
+    .bind(&caps_json)
+    .bind(&headers_json)
+    .bind(enabled)
+    .execute(&state.db)
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+
+    let has_key = new_enc.as_deref().and_then(novaclip_db::decrypt_secret).map(|s| !s.is_empty()).unwrap_or(false);
+    Ok(Json(json!({
+        "saved": true,
+        "provider": {
+            "id": pid,
+            "kind": req.kind,
+            "label": req.label,
+            "base_url": req.base_url,
+            "default_model": req.default_model,
+            "vision_model": req.vision_model,
+            "has_key": has_key,
+            "capabilities": caps
+        }
+    })))
+}
+
+async fn delete_ai_provider_route(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
+    sqlx::query("DELETE FROM llm_providers WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await
+        .ok();
+    Json(json!({ "deleted": true, "id": id }))
+}
+
+#[derive(Deserialize)]
+struct ProviderProbeReq {
+    provider_id: Option<String>,
+    kind: Option<String>,
+    base_url: Option<String>,
+    api_key: Option<String>,
+    model: Option<String>,
+    custom_headers: Option<HashMap<String, String>>,
+}
+
+async fn resolve_probe_config(state: &AppState, req: ProviderProbeReq) -> Result<novaclip_worker::pipeline::llm_gateway::ProviderConfig, String> {
+    if let Some(ref pid) = req.provider_id {
+        if let Some(mut cfg) = load_provider_config_by_id(state, pid).await {
+            if let Some(m) = req.model.filter(|s| !s.is_empty()) { cfg.model = m; }
+            if let Some(k) = req.api_key.filter(|s| !s.is_empty()) { cfg.api_key = k; }
+            if let Some(u) = req.base_url.filter(|s| !s.is_empty()) { cfg.base_url = u; }
+            return Ok(cfg);
+        }
+    }
+    Ok(novaclip_worker::pipeline::llm_gateway::ProviderConfig {
+        id: "ad-hoc".into(),
+        kind: req.kind.unwrap_or_else(|| "openai_compatible".into()),
+        label: "Custom".into(),
+        base_url: req.base_url.ok_or_else(|| "base_url required".to_string())?,
+        api_key: req.api_key.unwrap_or_default(),
+        model: req.model.unwrap_or_else(|| "gpt-4o-mini".into()),
+        custom_headers: req.custom_headers.unwrap_or_default(),
+    })
+}
+
+async fn fetch_ai_models_route(
+    State(state): State<AppState>,
+    Json(req): Json<ProviderProbeReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let cfg = resolve_probe_config(&state, req)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e}))))?;
+    let models = novaclip_worker::pipeline::llm_gateway::fetch_provider_models(&cfg)
+        .await
+        .map_err(|e| {
+            let safe = novaclip_worker::pipeline::llm_gateway::redact_secrets(&e.to_string(), &[&cfg.api_key]);
+            (StatusCode::BAD_GATEWAY, Json(json!({"error": safe})))
+        })?;
+    Ok(Json(json!({ "models": models, "count": models.len() })))
+}
+
+async fn test_ai_provider_route(
+    State(state): State<AppState>,
+    Json(req): Json<ProviderProbeReq>,
+) -> Json<Value> {
+    let Ok(cfg) = resolve_probe_config(&state, req).await else {
+        return Json(json!({"ok": false, "error": "Missing provider configuration"}));
+    };
+    let res = novaclip_worker::pipeline::llm_gateway::test_provider_connection(&cfg).await;
+    Json(serde_json::to_value(res).unwrap_or_else(|_| json!({"ok": false})))
+}
+
+async fn load_ai_settings_map(state: &AppState) -> Value {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value_json FROM ai_settings")
+        .fetch_all(&state.db)
+        .await
+        .unwrap_or_default();
+    let mut map = serde_json::Map::new();
+    for (k, vj) in rows {
+        if k.ends_with("_secret") {
+            let decrypted_nonempty = serde_json::from_str::<String>(&vj)
+                .ok()
+                .and_then(|s| novaclip_db::decrypt_secret(&s))
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            map.insert(format!("has_{}", k.trim_end_matches("_secret")), json!(decrypted_nonempty));
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(&vj) {
+            map.insert(k, v);
+        }
+    }
+    Value::Object(map)
+}
+
+async fn get_ai_settings_route(State(state): State<AppState>) -> Json<Value> {
+    Json(load_ai_settings_map(&state).await)
+}
+
+async fn save_ai_settings_route(
+    State(state): State<AppState>,
+    Json(payload): Json<serde_json::Map<String, Value>>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    for (k, v) in payload {
+        let store_val = if k.ends_with("_secret") {
+            let raw = v.as_str().unwrap_or("");
+            if raw.trim().is_empty() { continue; }
+            json!(novaclip_db::encrypt_secret(raw.trim())).to_string()
+        } else {
+            v.to_string()
+        };
+        sqlx::query(
+            "INSERT INTO ai_settings (key, value_json, updated_at) VALUES (?,?,datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=datetime('now')",
+        )
+        .bind(&k)
+        .bind(&store_val)
+        .execute(&state.db)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    }
+    Ok(Json(json!({ "saved": true, "settings": load_ai_settings_map(&state).await })))
+}
+
+#[derive(Deserialize)]
+struct AiCompleteReq {
+    provider_id: Option<String>,
+    model: Option<String>,
+    system_prompt: String,
+    user_prompt: String,
+    required_keys: Option<Vec<String>>,
+    use_cache: Option<bool>,
+}
+
+async fn ai_complete_route(
+    State(state): State<AppState>,
+    Json(req): Json<AiCompleteReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let settings = load_ai_settings_map(&state).await;
+    let resolved_pid = req
+        .provider_id
+        .clone()
+        .or_else(|| settings["brain_provider_id"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "auto".into());
+    let mut cfg = if resolved_pid != "auto" {
+        load_provider_config_by_id(&state, &resolved_pid)
+            .await
+            .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Configured AI provider not found"}))))?
+    } else {
+        // Auto resolves first enabled saved provider cleanly
+        let first_id: Option<String> = sqlx::query_scalar("SELECT id FROM llm_providers WHERE enabled = 1 ORDER BY updated_at DESC LIMIT 1")
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+        let pid = first_id.ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "No AI provider configured"}))))?;
+        load_provider_config_by_id(&state, &pid)
+            .await
+            .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Provider load error"}))))?
+    };
+    if let Some(m) = req.model.filter(|s| !s.is_empty()) {
+        cfg.model = m;
+    }
+
+    let hash = novaclip_worker::pipeline::llm_gateway::prompt_cache_key(&cfg.id, &cfg.model, &req.system_prompt, &req.user_prompt);
+    if req.use_cache.unwrap_or(true) {
+        let cached: Option<String> = sqlx::query_scalar("SELECT response_json FROM llm_response_cache WHERE prompt_hash = ?")
+            .bind(&hash)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+        if let Some(cj) = cached {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&cj) {
+                return Ok(Json(json!({ "ok": true, "cached": true, "provider_id": cfg.id, "model": cfg.model, "result": parsed })));
+            }
+        }
+    }
+
+    let req_keys: Vec<String> = req.required_keys.unwrap_or_default();
+    let req_refs: Vec<&str> = req_keys.iter().map(|s| s.as_str()).collect();
+    let val = novaclip_worker::pipeline::llm_gateway::complete_structured_json(
+        &cfg,
+        &req.system_prompt,
+        &req.user_prompt,
+        &req_refs,
+    )
+    .await
+    .map_err(|e| {
+        let safe = novaclip_worker::pipeline::llm_gateway::redact_secrets(&e.to_string(), &[&cfg.api_key]);
+        (StatusCode::BAD_GATEWAY, Json(json!({"error": safe})))
+    })?;
+
+    sqlx::query("INSERT OR REPLACE INTO llm_response_cache (prompt_hash, provider_id, model, response_json) VALUES (?,?,?,?)")
+        .bind(&hash)
+        .bind(&cfg.id)
+        .bind(&cfg.model)
+        .bind(val.to_string())
+        .execute(&state.db)
+        .await
+        .ok();
+
+    Ok(Json(json!({ "ok": true, "cached": false, "provider_id": cfg.id, "model": cfg.model, "result": val })))
 }
