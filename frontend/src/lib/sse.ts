@@ -6,6 +6,9 @@ export interface ProgressEvent {
   message: string;
   status: string;
   event_type: string;
+  eta_low_seconds?: number | null;
+  eta_high_seconds?: number | null;
+  first_clip_eta_seconds?: number | null;
   clip_index?: number;
   total_clips?: number;
   hook_title?: string;

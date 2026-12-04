@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Clock, Film, Sparkles } from "lucide-react";
 import { Badge, Button, Card, Input, Modal, Select } from "@/ui";
-import type { ProbeResult } from "@/lib/api";
+import { API_BASE, type ProbeResult } from "@/lib/api";
 
 export interface SetupConfig {
   language: string;
@@ -17,6 +17,7 @@ export interface SetupConfig {
   llmProvider: string;
   sttProvider: string;
   playlistMode: "first" | "all";
+  qualityMode?: "fast" | "accurate";
 }
 
 interface SetupModalProps {
@@ -74,9 +75,30 @@ export function SetupModal({
     () => localStorage.getItem("framely_llm_provider") || "openrouter/free"
   );
   const [playlistMode, setPlaylistMode] = useState<"first" | "all">("first");
+  const [qualityMode, setQualityMode] = useState<"fast" | "accurate">("fast");
+  const [etaEst, setEtaEst] = useState<{
+    resolved_num_clips: number;
+    low_seconds: number;
+    high_seconds: number;
+    first_clip_seconds: number;
+    label: string;
+  } | null>(null);
 
   const resolvedNumClips =
-    clipCountChoice === "auto" ? 8 : parseInt(clipCountChoice, 10) || 8;
+    clipCountChoice === "auto" ? 0 : parseInt(clipCountChoice, 10) || 0;
+
+  useEffect(() => {
+    if (!open) return;
+    const dur = probe?.duration_seconds || 600;
+    fetch(
+      `${API_BASE}/api/v1/estimate?duration_seconds=${Math.round(dur)}&num_clips=${resolvedNumClips}&quality_mode=${qualityMode}`
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && d.label) setEtaEst(d);
+      })
+      .catch(() => {});
+  }, [open, probe?.duration_seconds, resolvedNumClips, qualityMode]);
 
   const estMinutes = probe?.estimated_seconds
     ? Math.max(1, Math.round(probe.estimated_seconds / 60))
@@ -98,6 +120,7 @@ export function SetupModal({
       llmProvider,
       sttProvider,
       playlistMode,
+      qualityMode,
     });
   };
 
@@ -237,11 +260,12 @@ export function SetupModal({
                 value={clipCountChoice}
                 onChange={(e) => setClipCountChoice(e.target.value)}
                 options={[
-                  { value: "auto", label: "Auto (8 clips)" },
+                  { value: "auto", label: etaEst ? `Auto (~${etaEst.resolved_num_clips} clips)` : "Auto (scaled to length)" },
                   { value: "5", label: "5 clips" },
                   { value: "10", label: "10 clips" },
                   { value: "15", label: "15 clips" },
                   { value: "20", label: "20 clips" },
+                  { value: "30", label: "30 clips (max)" },
                 ]}
               />
             </div>
@@ -337,6 +361,15 @@ export function SetupModal({
                     ]}
                   />
                   <Select
+                    label="Transcription & render speed"
+                    value={qualityMode}
+                    onChange={(e) => setQualityMode(e.target.value as "fast" | "accurate")}
+                    options={[
+                      { value: "fast", label: "Fast (default — int8/HW)" },
+                      { value: "accurate", label: "Accurate (higher detail)" },
+                    ]}
+                  />
+                  <Select
                     label="AI Model"
                     value={llmProvider}
                     onChange={(e) => setLlmProvider(e.target.value)}
@@ -380,7 +413,10 @@ export function SetupModal({
               }}
             >
               <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.9rem", color: "var(--fr-ink-muted)" }}>
-                <Clock size={16} /> Est. ~{estMinutes} min
+                <Clock size={16} />{" "}
+                {etaEst
+                  ? `Est. ${etaEst.low_seconds < 60 ? `${etaEst.low_seconds}-${etaEst.high_seconds}s` : `${Math.max(1, Math.round(etaEst.low_seconds / 60))}-${Math.max(1, Math.round(etaEst.high_seconds / 60))} min`} (first draft ~${etaEst.first_clip_seconds}s)`
+                  : `Est. ~${estMinutes} min`}
               </span>
               <Button type="submit" variant="primary" size="lg" disabled={submitting}>
                 <Sparkles size={18} />

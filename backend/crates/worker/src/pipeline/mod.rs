@@ -20,6 +20,7 @@ pub mod repurpose;
 pub mod brain;
 pub mod qa;
 pub mod shorts_render;
+pub mod perf;
 
 use serde::{Deserialize, Serialize};
 

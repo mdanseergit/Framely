@@ -386,103 +386,118 @@ async fn process_standard_task(
     output_dir: &Path,
     task_id_str: &str,
 ) -> anyhow::Result<()> {
+    use futures::stream::{self, StreamExt};
     use pipeline::{
-        analyze::analyze_transcript_mapreduce,
-        caption::{burn_captions, get_caption_style, get_clip_words},
-        clip::{build_crop_filter, extract_clip},
-        crop::output_dimensions,
-        reframe::{apply_vertical_reframe, ReframeOptions},
-        originality::apply_originality_boost,
-        translate::translate_words,
-        dedup::{dedup_segments, timestamp_to_seconds},
-        download::{create_proxy_video, download_with_options, extract_audio, get_video_duration, resolve_upload_path},
+        analyze::{analyze_transcript_mapreduce, resolve_auto_clip_count},
         captions::fetch_and_validate_platform_captions,
+        dedup::{select_diverse_segments, timestamp_to_seconds},
+        download::{
+            acquire_clip_sources, download_audio_only_cached, extract_audio, get_video_duration,
+            probe_url_fast, resolve_upload_path, SectionSource,
+        },
+        perf::{format_eta_text, get_scheduler, merge_section_ranges, LiveEtaTracker},
+        shorts_render::{render_single_pass_clip, FastPassConfig, ShortsRenderOptions},
         transcribe::{
-            build_transcript_for_prompt, classify_stt_error, speaker_segments_for_window,
-            transcribe_audio_chunked, TimestampedTranscript,
+            build_transcript_for_prompt, classify_stt_error, transcribe_audio_chunked,
+            TimestampedTranscript,
         },
     };
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
 
     let task_id = cfg.task_id;
+    let scheduler = get_scheduler().await;
     let mut rec = StageRecorder::new();
 
-    emit_progress(db, task_id_str, 5, "Downloading video...", "processing").await;
-    let sp_dl = rec.begin("download");
+    emit_progress(db, task_id_str, 5, "Probing link & captions in parallel...", "processing").await;
+    let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
+    let stt_order = std::env::var("FRAMELY_STT_ORDER").unwrap_or_else(|_| "captions_first".into());
 
-    let video_path = if cfg.source_type == "upload" {
-        let p = resolve_upload_path(&cfg.url, &cfg.temp_dir);
+    let mut local_source_path: Option<PathBuf> = None;
+    let mut probed_duration: f64 = 0.0;
+    let mut transcript_opt: Option<TimestampedTranscript> = None;
+    let mut cleanup_audio: Option<PathBuf> = None;
+
+    // STAGE 1: Parallel metadata probe + captions check (NO upfront 1080p download, NO 360p full proxy)
+    let sp_acq1 = rec.begin("probe_and_captions");
+    if cfg.source_type == "upload" || cfg.source_type == "local_file" || Path::new(&cfg.url).exists() {
+        let p = if cfg.source_type == "upload" {
+            resolve_upload_path(&cfg.url, &cfg.temp_dir)
+        } else {
+            PathBuf::from(&cfg.url)
+        };
         if !p.exists() {
             anyhow::bail!("Uploaded file not found: {}", p.display());
         }
-        p
+        probed_duration = get_video_duration(&p).await.unwrap_or(0.0);
+        local_source_path = Some(p);
+    } else if stt_order != "local_first" {
+        let (probe_res, cap_res) = tokio::join!(
+            probe_url_fast(&cfg.url, &link_opts),
+            fetch_and_validate_platform_captions(&cfg.url, 0.0, &cfg.translate_language, &link_opts)
+        );
+        if let Some(pr) = probe_res {
+            probed_duration = pr.duration_seconds.unwrap_or(0.0);
+            if !pr.title.trim().is_empty() {
+                sqlx::query("UPDATE tasks SET source_title = COALESCE(NULLIF(source_title, source_url), ?) WHERE id = ?")
+                    .bind(&pr.title)
+                    .bind(task_id_str)
+                    .execute(db)
+                    .await
+                    .ok();
+            }
+        }
+        if let Ok((cap_tr, cap_src)) = cap_res {
+            info!("DAG fast path: validated {} ({} words) — skipped full pre-download & audio STT", cap_src, cap_tr.words.len());
+            if probed_duration <= 0.0 {
+                probed_duration = cap_tr.duration;
+            }
+            transcript_opt = Some(cap_tr);
+        }
     } else {
-        let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
-        download_with_options(&cfg.url, &link_opts).await?
-    };
-    let video_bytes = tokio::fs::metadata(&video_path).await.map(|m| m.len()).unwrap_or(0);
-    rec.end(sp_dl, video_bytes, 0, &video_path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string());
-    rec.flush(db, task_id_str, serde_json::json!({ "requested_clips": cfg.num_clips })).await;
+        if let Some(pr) = probe_url_fast(&cfg.url, &link_opts).await {
+            probed_duration = pr.duration_seconds.unwrap_or(0.0);
+        }
+    }
+    rec.end(sp_acq1, 0, 0, if transcript_opt.is_some() { "captions_hit" } else { "captions_miss" });
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
 
-    let sp_probe = rec.begin("probe");
-    let duration = get_video_duration(&video_path).await?;
-    rec.end(sp_probe, video_bytes, (duration * 30.0) as u64, &format!("{:.1}s", duration));
-    info!("Video duration: {:.1}s", duration);
-
-    // Build 360p proxy for large sources (>10 min) so analysis/preview stays lightweight
-    let sp_proxy = rec.begin("proxy_360p");
-    let _proxy_path = if duration > 600.0 {
-        create_proxy_video(&video_path, &cfg.temp_dir).await.ok()
-    } else {
-        None
-    };
-    let proxy_bytes = _proxy_path.as_ref().and_then(|p| std::fs::metadata(p).ok().map(|m| m.len())).unwrap_or(0);
-    rec.end(sp_proxy, proxy_bytes, 0, if _proxy_path.is_some() { "created" } else { "skipped" });
-
-    emit_progress(db, task_id_str, 20, "Checking captions & extracting audio...", "processing").await;
-
-    let stt_order = std::env::var("FRAMELY_STT_ORDER").unwrap_or_else(|_| "captions_first".into());
-    let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
-    let mut transcript_opt: Option<TimestampedTranscript> = None;
-
-    let sp_cap = rec.begin("captions");
-    if stt_order != "local_first" && cfg.source_type != "upload" {
-        if let Ok((cap_tr, cap_src)) = fetch_and_validate_platform_captions(
-            &cfg.url,
-            duration,
-            &cfg.translate_language,
-            &link_opts,
-        )
-        .await
-        {
-            info!("Using validated {} ({} words) — skipped local STT", cap_src, cap_tr.words.len());
-            transcript_opt = Some(cap_tr);
-        }
-    }
-    rec.end(sp_cap, 0, 0, if transcript_opt.is_some() { "hit" } else { "miss" });
-
-    let sp_aud = rec.begin("audio_extract");
-    let audio_path = extract_audio(&video_path, &cfg.temp_dir)
-        .await
-        .map_err(|e| {
-            let f = classify_stt_error(&e.to_string());
-            anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
-        })?;
-    let aud_bytes = tokio::fs::metadata(&audio_path).await.map(|m| m.len()).unwrap_or(0);
-    rec.end(sp_aud, aud_bytes, 0, "16khz_wav");
-
-    let sp_stt = rec.begin("transcribe");
+    // STAGE 1B: Audio-only fallback when captions missed (10-20x smaller than full 1080p video)
     let transcript = if let Some(tr) = transcript_opt {
-        rec.end(sp_stt, 0, 0, "skipped_captions_hit");
+        let sp_stt = rec.begin("transcribe");
+        rec.end(sp_stt, 0, tr.words.len() as u64, "skipped_captions_hit");
         tr
     } else {
-        emit_progress(db, task_id_str, 25, "Transcribing audio...", "processing").await;
+        let sp_aud_dl = rec.begin("audio_download");
+        let wav_path = if let Some(ref p) = local_source_path {
+            extract_audio(p, &cfg.temp_dir).await.map_err(|e| {
+                let f = classify_stt_error(&e.to_string());
+                anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
+            })?
+        } else {
+            emit_progress(db, task_id_str, 15, "Downloading audio track...", "processing").await;
+            let raw_audio = download_audio_only_cached(&cfg.url, &link_opts).await?;
+            if probed_duration <= 0.0 {
+                probed_duration = get_video_duration(&raw_audio).await.unwrap_or(0.0);
+            }
+            let wav = extract_audio(&raw_audio, &cfg.temp_dir).await.map_err(|e| {
+                let f = classify_stt_error(&e.to_string());
+                anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
+            })?;
+            cleanup_audio = Some(wav.clone());
+            wav
+        };
+        let aud_bytes = tokio::fs::metadata(&wav_path).await.map(|m| m.len()).unwrap_or(0);
+        rec.end(sp_aud_dl, aud_bytes, 0, "audio_only_16k");
+
+        let sp_stt = rec.begin("transcribe");
+        emit_progress(db, task_id_str, 25, "Transcribing speech...", "processing").await;
         let tr = transcribe_audio_chunked(
-            &audio_path,
-            duration,
+            &wav_path,
+            probed_duration,
             &cfg.temp_dir,
             &cfg.stt_provider,
             &cfg.deepgram_api_key,
@@ -499,286 +514,417 @@ async fn process_standard_task(
         rec.end(sp_stt, aud_bytes, tr.words.len() as u64, "chunked_stt");
         tr
     };
-    let transcript_text = build_transcript_for_prompt(&transcript);
 
-    sqlx::query(
-        "UPDATE tasks SET transcript_cache = ?, updated_at = datetime('now') WHERE id = ?"
-    )
-    .bind(&transcript_text)
-    .bind(task_id_str)
-    .execute(db)
-    .await
-    .ok();
-    rec.flush(db, task_id_str, serde_json::json!({ "requested_clips": cfg.num_clips, "words": transcript.words.len() })).await;
+    let duration = probed_duration.max(transcript.duration).max(1.0);
+    let transcript_text = build_transcript_for_prompt(&transcript);
+    sqlx::query("UPDATE tasks SET transcript_cache = ?, updated_at = datetime('now') WHERE id = ?")
+        .bind(&transcript_text)
+        .bind(task_id_str)
+        .execute(db)
+        .await
+        .ok();
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
 
-    emit_progress(db, task_id_str, 40, "Analyzing virality with AI...", "processing").await;
+    // Resolve Auto clip count (Step L2: ~1 clip / 3.5 min, min 3, max 30)
+    let resolved_num_clips = if cfg.num_clips <= 0 {
+        let auto_n = resolve_auto_clip_count(duration);
+        sqlx::query("UPDATE tasks SET num_clips = ? WHERE id = ?")
+            .bind(auto_n)
+            .bind(task_id_str)
+            .execute(db)
+            .await
+            .ok();
+        auto_n
+    } else {
+        cfg.num_clips.clamp(1, 30)
+    };
+
+    let mut eta_tracker = LiveEtaTracker::new(duration, resolved_num_clips, "fast", &scheduler.profile);
+    let snap0 = eta_tracker.update(35, resolved_num_clips as usize);
+    sqlx::query("UPDATE tasks SET eta_low_seconds = ?, eta_high_seconds = ?, first_clip_eta_seconds = ? WHERE id = ?")
+        .bind(snap0.low_seconds)
+        .bind(snap0.high_seconds)
+        .bind(snap0.first_clip_seconds)
+        .bind(task_id_str)
+        .execute(db)
+        .await
+        .ok();
+
+    emit_progress(
+        db,
+        task_id_str,
+        38,
+        &format!("Finding up to {} best moments ({})...", resolved_num_clips, format_eta_text(&snap0)),
+        "processing",
+    )
+    .await;
+
+    // STAGE 2: Parallel map-reduce analysis + diversity & quality bar reranking
     let sp_ana = rec.begin("analyze");
     let analysis = analyze_transcript_mapreduce(
         &transcript_text,
-        cfg.num_clips,
+        resolved_num_clips,
         &cfg.llm_provider,
         &cfg.gemini_api_key,
         &cfg.openrouter_api_key,
     )
     .await?;
     let raw_candidates_count = analysis.most_relevant_segments.len();
-    rec.end(sp_ana, transcript_text.len() as u64, raw_candidates_count as u64, "mapreduce");
+    rec.end(sp_ana, transcript_text.len() as u64, raw_candidates_count as u64, "parallel_mapreduce");
 
     let sp_dedup = rec.begin("dedup");
-    let deduped = dedup_segments(analysis.most_relevant_segments, cfg.num_clips as usize);
+    let selection = select_diverse_segments(
+        analysis.most_relevant_segments,
+        resolved_num_clips as usize,
+        duration,
+        58,
+    );
+    let deduped = selection.clips;
+    if let Some(ref note) = selection.quality_bar_note {
+        sqlx::query("UPDATE tasks SET quality_bar_note = ? WHERE id = ?")
+            .bind(note)
+            .bind(task_id_str)
+            .execute(db)
+            .await
+            .ok();
+    }
     rec.end(sp_dedup, 0, deduped.len() as u64, &format!("{}->{}", raw_candidates_count, deduped.len()));
-    info!("Selected {} clips after dedup (from {} raw candidates, requested {})", deduped.len(), raw_candidates_count, cfg.num_clips);
-    rec.flush(db, task_id_str, serde_json::json!({
-        "requested_clips": cfg.num_clips,
-        "raw_candidates": raw_candidates_count,
-        "deduped_clips": deduped.len(),
-        "duration_s": duration
-    })).await;
+    info!("DAG selected {} diverse clips (from {} pool, requested {})", deduped.len(), raw_candidates_count, resolved_num_clips);
+
+    if deduped.is_empty() {
+        anyhow::bail!("No clips met the duration/quality threshold for this transcript.");
+    }
+    if check_cancelled(db, task_id_str).await {
+        return Ok(());
+    }
+
+    // STAGE 3: Targeted Parallel Section Download (`--download-sections` +-2s or full cached if >60%)
+    let clip_windows: Vec<(f64, f64)> = deduped
+        .iter()
+        .map(|s| (timestamp_to_seconds(&s.start_time), timestamp_to_seconds(&s.end_time)))
+        .collect();
+    let adaptive_gap = (duration / 100.0).clamp(12.0, 90.0);
+    let (merged_ranges, covered_ratio) = merge_section_ranges(&clip_windows, duration, 2.5, adaptive_gap);
+
+    emit_progress(
+        db,
+        task_id_str,
+        48,
+        &format!("Fetching video sections ({:.0}% of duration)...", covered_ratio * 100.0),
+        "processing",
+    )
+    .await;
+
+    let sp_sec = rec.begin("section_download");
+    let sources: Vec<SectionSource> = if let Some(ref local_p) = local_source_path {
+        vec![SectionSource {
+            range_start: 0.0,
+            range_end: duration,
+            path: local_p.clone(),
+            local_offset: 0.0,
+        }]
+    } else {
+        acquire_clip_sources(
+            &cfg.url,
+            &merged_ranges,
+            covered_ratio,
+            duration,
+            &link_opts,
+            scheduler.profile.download_concurrency,
+        )
+        .await?
+    };
+    let sec_bytes: u64 = sources
+        .iter()
+        .filter_map(|s| std::fs::metadata(&s.path).ok().map(|m| m.len()))
+        .sum();
+    rec.end(sp_sec, sec_bytes, 0, &format!("{}_sources_{:.0}pct", sources.len(), covered_ratio * 100.0));
+
+    let resolve_source = |s: f64, e: f64| -> SectionSource {
+        sources
+            .iter()
+            .find(|src| s >= src.range_start - 0.5 && e <= src.range_end + 0.5)
+            .cloned()
+            .unwrap_or_else(|| sources[0].clone())
+    };
+
+    // STAGE 4A: Fast Parallel Draft Pass (`540x960` ultrafast) -> clips appear in UI immediately as each finishes!
+    let total_clips = deduped.len();
+    let draft_jobs: Vec<(usize, String, pipeline::TranscriptSegment, SectionSource)> = deduped
+        .iter()
+        .enumerate()
+        .map(|(i, seg)| {
+            let cid = Uuid::new_v4().to_string();
+            let s = timestamp_to_seconds(&seg.start_time);
+            let e = timestamp_to_seconds(&seg.end_time);
+            (i, cid, seg.clone(), resolve_source(s, e))
+        })
+        .collect();
+
+    let words_arc = Arc::new(transcript.words.clone());
+    let temp_render_dir = PathBuf::from(&cfg.temp_dir).join("dag_render");
+    tokio::fs::create_dir_all(&temp_render_dir).await.ok();
+
+    let sp_draft = rec.begin("draft_render");
+    let draft_done = Arc::new(Mutex::new(0usize));
+    let mut draft_records = Vec::with_capacity(total_clips);
+
+    let draft_stream = stream::iter(draft_jobs.clone())
+        .map(|(idx, clip_id, seg, src)| {
+            let words = Arc::clone(&words_arc);
+            let db = db.clone();
+            let out_dir = output_dir.to_path_buf();
+            let tmp_dir = temp_render_dir.clone();
+            let task_str = task_id_str.to_string();
+            let ratio = cfg.aspect_ratio.clone();
+            let layout = cfg.reframe_layout.clone();
+            let tpl = cfg.caption_template.clone();
+            let font_fam = cfg.font_family.clone();
+            let font_sz = cfg.font_size;
+            let done_ctr = Arc::clone(&draft_done);
+            let sem = Arc::clone(&scheduler.render_sem);
+            let threads = scheduler.profile.ffmpeg_threads_per_job;
+
+            async move {
+                let _permit = sem.acquire_owned().await.ok();
+                let s = timestamp_to_seconds(&seg.start_time);
+                let e = timestamp_to_seconds(&seg.end_time);
+                let title = seg.hook_title.clone().unwrap_or_else(|| format!("Clip {}", idx + 1));
+                let opts = ShortsRenderOptions {
+                    clip_id: clip_id.clone(),
+                    task_id: task_str.clone(),
+                    start: s,
+                    end: e,
+                    title: title.clone(),
+                    score: seg.virality.total_score,
+                    clip_order: idx + 1,
+                    ratio,
+                    layout: if layout == "auto" { "full".into() } else { layout },
+                    caption_style: tpl.clone(),
+                    font_family: font_fam,
+                    font_size: font_sz,
+                    hook_text: seg.hook_title.clone(),
+                    trim_silences: false,
+                    denoise_audio: false,
+                    watermark_path: cfg.watermark_path.as_ref().map(PathBuf::from),
+                    segments: None,
+                };
+                let pass = FastPassConfig {
+                    draft: true,
+                    local_offset: src.local_offset,
+                    encoder: "libx264".into(),
+                    threads,
+                    run_qa: false,
+                    zoom_punch: false,
+                    fade_transitions: false,
+                    progress_bar: false,
+                    color_grade: "clean".into(),
+                };
+                let (draft_mp4, _) = render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &words, &opts, &pass).await?;
+                let fname = draft_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let dur = (e - s).max(1.0);
+                sqlx::query(
+                    r#"INSERT INTO generated_clips
+                        (id, task_id, clip_order, filename, file_path, start_time, end_time, duration,
+                         transcript_text, relevance_score, virality_score, hook_score, engagement_score,
+                         value_score, shareability_score, hook_type, hook_title, reasoning,
+                         render_status, draft_file_path, template_id, qa_passed)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
+                )
+                .bind(&clip_id)
+                .bind(&task_str)
+                .bind(idx as i32)
+                .bind(&fname)
+                .bind(draft_mp4.to_str().unwrap_or_default())
+                .bind(&seg.start_time)
+                .bind(&seg.end_time)
+                .bind(dur)
+                .bind(&seg.text)
+                .bind(seg.relevance_score)
+                .bind(seg.virality.total_score)
+                .bind(seg.virality.hook_score)
+                .bind(seg.virality.engagement_score)
+                .bind(seg.virality.value_score)
+                .bind(seg.virality.shareability_score)
+                .bind(&seg.virality.hook_type)
+                .bind(seg.hook_title.as_deref())
+                .bind(&seg.reasoning)
+                .bind("draft")
+                .bind(draft_mp4.to_str().unwrap_or_default())
+                .bind(&tpl)
+                .bind(0i64)
+                .execute(&db)
+                .await?;
+
+                let mut guard = done_ctr.lock().await;
+                *guard += 1;
+                let done_n = *guard;
+                let pct = 52 + ((done_n * 20) / total_clips.max(1)) as i32;
+                emit_progress(&db, &task_str, pct, &format!("Preview draft {}/{} ready", done_n, total_clips), "processing").await;
+                Ok::<(usize, String, PathBuf), anyhow::Error>((idx, clip_id, draft_mp4))
+            }
+        })
+        .buffer_unordered(scheduler.profile.optimal_render_concurrency.clamp(1, 4))
+        .collect::<Vec<_>>()
+        .await;
+
+    let mut draft_bytes = 0u64;
+    for res in draft_stream {
+        if let Ok((idx, cid, dp)) = res {
+            draft_bytes += std::fs::metadata(&dp).map(|m| m.len()).unwrap_or(0);
+            draft_records.push((idx, cid, dp));
+        }
+    }
+    rec.end(sp_draft, draft_bytes, (total_clips * 900) as u64, &format!("{}_drafts", draft_records.len()));
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
 
-    let (out_width, out_height) = output_dimensions(&cfg.aspect_ratio);
-    let mut caption_style = get_caption_style(
-        &cfg.caption_template,
-        &cfg.font_family,
-        cfg.font_size,
-        &cfg.font_color,
-    );
-    {
-        let h = cfg.highlight_color.trim_start_matches('#');
-        if h.len() == 6 {
-            caption_style.highlight_color = format!("&H00{}{}{}&", &h[4..6], &h[2..4], &h[0..2]);
+    // STAGE 4B: Parallel Full-Quality 1080x1920 Single-Pass Finals + QA Gate
+    let sp_final = rec.begin("final_render");
+    let eta_shared = Arc::new(Mutex::new(eta_tracker));
+    let final_done = Arc::new(Mutex::new(0usize));
+
+    let final_stream = stream::iter(draft_jobs)
+        .map(|(idx, clip_id, seg, src)| {
+            let words = Arc::clone(&words_arc);
+            let db = db.clone();
+            let out_dir = output_dir.to_path_buf();
+            let tmp_dir = temp_render_dir.clone();
+            let task_str = task_id_str.to_string();
+            let ratio = cfg.aspect_ratio.clone();
+            let layout = cfg.reframe_layout.clone();
+            let tpl = cfg.caption_template.clone();
+            let font_fam = cfg.font_family.clone();
+            let font_sz = cfg.font_size;
+            let done_ctr = Arc::clone(&final_done);
+            let eta_mtx = Arc::clone(&eta_shared);
+            let sem = Arc::clone(&scheduler.render_sem);
+            let encoder = scheduler.profile.selected_encoder.clone();
+            let threads = scheduler.profile.ffmpeg_threads_per_job;
+
+            async move {
+                let _permit = sem.acquire_owned().await.ok();
+                let c_t0 = std::time::Instant::now();
+                let s = timestamp_to_seconds(&seg.start_time);
+                let e = timestamp_to_seconds(&seg.end_time);
+                let title = seg.hook_title.clone().unwrap_or_else(|| format!("Clip {}", idx + 1));
+                let opts = ShortsRenderOptions {
+                    clip_id: clip_id.clone(),
+                    task_id: task_str.clone(),
+                    start: s,
+                    end: e,
+                    title,
+                    score: seg.virality.total_score,
+                    clip_order: idx + 1,
+                    ratio,
+                    layout: if layout == "auto" { "full".into() } else { layout },
+                    caption_style: tpl,
+                    font_family: font_fam,
+                    font_size: font_sz,
+                    hook_text: seg.hook_title.clone(),
+                    trim_silences: false,
+                    denoise_audio: true,
+                    watermark_path: cfg.watermark_path.as_ref().map(PathBuf::from),
+                    segments: None,
+                };
+                let pass = FastPassConfig {
+                    draft: false,
+                    local_offset: src.local_offset,
+                    encoder,
+                    threads,
+                    run_qa: true,
+                    zoom_punch: true,
+                    fade_transitions: true,
+                    progress_bar: false,
+                    color_grade: "clean".into(),
+                };
+                let (final_mp4, qa_opt) = render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &words, &opts, &pass).await?;
+                let qa_ok = qa_opt.as_ref().map(|q| q.passed).unwrap_or(true);
+                let fname = final_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
+
+                sqlx::query(
+                    "UPDATE generated_clips SET file_path = ?, filename = ?, render_status = 'final', qa_passed = ?, updated_at = datetime('now') WHERE id = ?",
+                )
+                .bind(final_mp4.to_str().unwrap_or_default())
+                .bind(&fname)
+                .bind(if qa_ok { 1i64 } else { 0i64 })
+                .bind(&clip_id)
+                .execute(&db)
+                .await?;
+
+                let mut guard = done_ctr.lock().await;
+                *guard += 1;
+                let done_n = *guard;
+                let pct = 72 + ((done_n * 27) / total_clips.max(1)) as i32;
+                let mut eta_g = eta_mtx.lock().await;
+                eta_g.observe_clip_done(c_t0.elapsed().as_secs_f64());
+                let snap = eta_g.update(pct, total_clips.saturating_sub(done_n));
+                sqlx::query("UPDATE tasks SET eta_low_seconds = ?, eta_high_seconds = ? WHERE id = ?")
+                    .bind(snap.low_seconds)
+                    .bind(snap.high_seconds)
+                    .bind(&task_str)
+                    .execute(&db)
+                    .await
+                    .ok();
+
+                emit_progress(&db, &task_str, pct, &format!("Final HD clip {}/{} ready ({})", done_n, total_clips, format_eta_text(&snap)), "processing").await;
+                Ok::<PathBuf, anyhow::Error>(final_mp4)
+            }
+        })
+        .buffer_unordered(scheduler.profile.optimal_render_concurrency.clamp(1, 4))
+        .collect::<Vec<_>>()
+        .await;
+
+    let mut final_bytes = 0u64;
+    let mut final_ok_count = 0usize;
+    for res in final_stream {
+        if let Ok(fp) = res {
+            final_bytes += std::fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
+            final_ok_count += 1;
         }
     }
-    caption_style.word_pop = cfg.caption_animation == "word_pop";
-    let total_clips = deduped.len();
+    rec.end(sp_final, final_bytes, (final_ok_count * 900) as u64, &format!("{}_finals_{}", final_ok_count, scheduler.profile.selected_encoder));
 
-    let use_reframe = cfg.auto_vertical_reframe && cfg.aspect_ratio == "9:16";
+    let total_wall_s = rec.pipeline_start.elapsed().as_secs_f64().max(0.1);
+    let init_mid_s = eta_shared.lock().await.initial_est.initial_mid_seconds as f64;
+    let eta_err_pct = ((init_mid_s - total_wall_s).abs() / total_wall_s * 100.0).round();
 
-    for (i, seg) in deduped.iter().enumerate() {
-        if check_cancelled(db, task_id_str).await {
-            return Ok(());
-        }
-
-        let pct = 50 + (i * 45 / total_clips.max(1)) as i32;
-        let msg = format!("Rendering clip {} of {}...", i + 1, total_clips);
-        emit_progress(db, task_id_str, pct, &msg, "processing").await;
-
-        let start_secs = timestamp_to_seconds(&seg.start_time);
-        let end_secs = timestamp_to_seconds(&seg.end_time);
-        let est_frames = ((end_secs - start_secs).max(1.0) * 30.0) as u64;
-
-        let sp_cut = rec.begin("clip_cut");
-        let raw_clip_path = extract_clip(
-            &video_path,
-            output_dir,
-            i as i32,
-            &seg.start_time,
-            &seg.end_time,
-            &cfg.aspect_ratio,
-            &task_id.to_string(),
-            use_reframe,
-        )
-        .await?;
-        let raw_bytes = tokio::fs::metadata(&raw_clip_path).await.map(|m| m.len()).unwrap_or(0);
-        rec.end(sp_cut, raw_bytes, est_frames, &format!("clip_{}", i + 1));
-
-        let sp_ref = rec.begin("reframe");
-        let reframed_path = if use_reframe {
-            let reframe_output = output_dir.join(format!("reframe_{}_{}.mp4", i + 1, &task_id_str[..8]));
-            let speaker_json_path = if cfg.reframe_layout != "single" && cfg.speaker_active_switch {
-                let segments = speaker_segments_for_window(&transcript.words, start_secs, end_secs);
-                if segments.is_empty() {
-                    None
-                } else {
-                    let p = output_dir.join(format!("speaker_{}_{}.json", i + 1, &task_id_str[..8]));
-                    tokio::fs::write(&p, serde_json::to_vec(&segments).unwrap_or_default()).await.ok();
-                    Some(p)
-                }
-            } else {
-                None
-            };
-            let reframe_opts = ReframeOptions {
-                layout: &cfg.reframe_layout,
-                speaker_aware: cfg.speaker_active_switch,
-                split_divider: cfg.split_divider,
-                speaker_json: speaker_json_path.as_deref(),
-            };
-            let reframe_result = apply_vertical_reframe(
-                &raw_clip_path,
-                &reframe_output,
-                &cfg.reframe_preset,
-                cfg.reframe_frame_skip,
-                &reframe_opts,
-            )
-            .await;
-            if let Some(p) = &speaker_json_path {
-                tokio::fs::remove_file(p).await.ok();
-            }
-            match reframe_result {
-                Ok(()) => {
-                    tokio::fs::remove_file(&raw_clip_path).await.ok();
-                    reframe_output
-                }
-                Err(e) => {
-                    warn!("Vertical reframe failed: {} — falling back to center crop", e);
-                    let fallback = output_dir.join(format!("fallback_{}_{}.mp4", i + 1, &task_id_str[..8]));
-                    let crop_filter = build_crop_filter(&cfg.aspect_ratio);
-                    if crop_filter.is_empty() {
-                        raw_clip_path
-                    } else {
-                        let status = tokio::process::Command::new("ffmpeg")
-                            .args([
-                                "-y", "-i",
-                                raw_clip_path.to_str().unwrap(),
-                                "-vf", &crop_filter,
-                                "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                                "-pix_fmt", "yuv420p",
-                                "-c:a", "copy",
-                                fallback.to_str().unwrap(),
-                            ])
-                            .status().await;
-                        match status {
-                            Ok(s) if s.success() => {
-                                tokio::fs::remove_file(&raw_clip_path).await.ok();
-                                fallback
-                            }
-                            _ => {
-                                warn!("Fallback crop also failed — using raw clip");
-                                raw_clip_path
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            raw_clip_path
-        };
-        let ref_bytes = tokio::fs::metadata(&reframed_path).await.map(|m| m.len()).unwrap_or(0);
-        rec.end(sp_ref, ref_bytes, est_frames, &format!("clip_{}", i + 1));
-
-        let clip_for_captions = reframed_path;
-        let clip_word_refs = get_clip_words(&transcript.words, start_secs, end_secs);
-        let mut caption_owned: Vec<crate::pipeline::transcribe::DeepgramWord> = clip_word_refs.iter().map(|w| (*w).clone()).collect();
-
-        if !cfg.translate_language.is_empty() && cfg.add_subtitles {
-            match translate_words(&clip_word_refs, &cfg.translate_language, &cfg.gemini_model, &cfg.gemini_api_key).await {
-                Ok(translated) => caption_owned = translated,
-                Err(e) => warn!("Translation failed: {} — using original", e),
-            }
-        }
-        if cfg.auto_emojis {
-            let txt = &seg.text;
-            if let Some(emoji) = get_sentence_emoji(txt) {
-                if let Some(last) = caption_owned.last_mut() {
-                    last.word.push(' ');
-                    last.word.push_str(emoji);
-                    last.punctuated_word = Some(last.word.clone());
-                }
-            }
-        }
-        let caption_words: Vec<&crate::pipeline::transcribe::DeepgramWord> = caption_owned.iter().collect();
-
-        let sp_cap_burn = rec.begin("burn_captions");
-        let final_path = if cfg.add_subtitles {
-            match burn_captions(
-                &clip_for_captions,
-                output_dir,
-                &caption_words,
-                start_secs,
-                &caption_style,
-                seg.hook_title.as_deref(),
-                end_secs - start_secs,
-                out_width,
-                out_height,
-            )
-            .await
-            {
-                Ok(p) => {
-                    tokio::fs::remove_file(&clip_for_captions).await.ok();
-                    p
-                }
-                Err(e) => {
-                    warn!("Caption burn failed: {} — using raw clip", e);
-                    clip_for_captions
-                }
-            }
-        } else {
-            clip_for_captions
-        };
-        let cap_bytes = tokio::fs::metadata(&final_path).await.map(|m| m.len()).unwrap_or(0);
-        rec.end(sp_cap_burn, cap_bytes, est_frames, &format!("clip_{}", i + 1));
-
-        let boosted_path = if cfg.originality_boost != "none" {
-            let boost_output = output_dir.join(format!("boost_{}_{}.mp4", i + 1, &task_id_str[..8]));
-            match apply_originality_boost(&final_path, &boost_output, &cfg.originality_boost).await {
-                Ok(()) => {
-                    tokio::fs::remove_file(&final_path).await.ok();
-                    boost_output
-                }
-                Err(e) => {
-                    warn!("Originality boost failed: {} — skipping", e);
-                    final_path
-                }
-            }
-        } else {
-            final_path
-        };
-
-        let filename = boosted_path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let duration_secs =
-            timestamp_to_seconds(&seg.end_time) - timestamp_to_seconds(&seg.start_time);
-        let clip_id = Uuid::new_v4().to_string();
-
-        sqlx::query(
-            r#"INSERT INTO generated_clips
-                (id, task_id, clip_order, filename, file_path, start_time, end_time, duration,
-                 transcript_text, relevance_score, virality_score, hook_score, engagement_score,
-                 value_score, shareability_score, hook_type, hook_title, reasoning)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
-        )
-        .bind(&clip_id)
+    sqlx::query("UPDATE tasks SET eta_low_seconds = 0, eta_high_seconds = 0 WHERE id = ?")
         .bind(task_id_str)
-        .bind(i as i32)
-        .bind(&filename)
-        .bind(boosted_path.to_str().unwrap())
-        .bind(&seg.start_time)
-        .bind(&seg.end_time)
-        .bind(duration_secs)
-        .bind(&seg.text)
-        .bind(seg.relevance_score)
-        .bind(seg.virality.total_score)
-        .bind(seg.virality.hook_score)
-        .bind(seg.virality.engagement_score)
-        .bind(seg.virality.value_score)
-        .bind(seg.virality.shareability_score)
-        .bind(&seg.virality.hook_type)
-        .bind(seg.hook_title.as_deref())
-        .bind(&seg.reasoning)
         .execute(db)
-        .await?;
+        .await
+        .ok();
+
+    rec.flush(
+        db,
+        task_id_str,
+        serde_json::json!({
+            "requested_clips": resolved_num_clips,
+            "raw_candidates": raw_candidates_count,
+            "deduped_clips": total_clips,
+            "rendered_clips": final_ok_count,
+            "duration_s": duration,
+            "encoder": scheduler.profile.selected_encoder,
+            "render_concurrency": scheduler.profile.optimal_render_concurrency,
+            "initial_est_mid_s": init_mid_s,
+            "actual_wall_s": total_wall_s,
+            "eta_error_pct": eta_err_pct,
+        }),
+    )
+    .await;
+
+    if let Some(a) = cleanup_audio {
+        tokio::fs::remove_file(&a).await.ok();
     }
-
-    rec.flush(db, task_id_str, serde_json::json!({
-        "requested_clips": cfg.num_clips,
-        "raw_candidates": raw_candidates_count,
-        "deduped_clips": deduped.len(),
-        "rendered_clips": total_clips,
-        "duration_s": duration
-    })).await;
-
-    tokio::fs::remove_file(&audio_path).await.ok();
-    info!("Standard task {} completed — {} clips generated", task_id, total_clips);
+    info!(
+        "DAG task {} completed in {:.1}s ({} clips, encoder={}, eta_err={}%)",
+        task_id, total_wall_s, final_ok_count, scheduler.profile.selected_encoder, eta_err_pct
+    );
     Ok(())
 }
 

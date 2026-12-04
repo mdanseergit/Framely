@@ -69,6 +69,16 @@
 - Ran live 3-video native baseline (`tests/perf/run_j1_baseline.mjs` -> `docs/PERF_BASELINE.md`): 10-min `PrqIwe3IR90` completed in `293.3s` (`download 42.1s`, wasted `proxy_360p 37.9s`, sequential render `197.5s`); 60-min+ `FLadXppbuE0` wasted `113.8s download + 277.5s proxy_360p` and timed out at `601.7s` (3/15 clips); 2-hour `kCc8FmEb1nY` wasted `146.0s download + 403.9s proxy_360p` and timed out at `902.7s` (9/30 clips).
 - Documented 6 stacked causes for the ~2–8 clip cap in `docs/CLIP_COUNT_DEBUG.md` (hardcoded Auto=8 / max 20 in UI, `clamp(1, 20)` fallback, un-JSON-bounded sequential LLM calls, `MM:SS` >=60m ambiguity, strict `<15s` & zero-overlap `dedup.rs`).
 
+### Step J2–J8 & Step L2–L4 (Fast Overlapping DAG, Section Downloads, Hardware Profile & 30-Clip Diversity)
+- **Hardware Micro-Benchmark & Cache (`017_fast_dag_eta_editplan.sql`, `perf.rs`, `framely benchmark`):**
+  - Probed host CPU (`12` cores, `libx264` at `152.2 fps`, `HW OK: h264_qsv, h264_vaapi`), persisted `~/.framely/profile.json`, added `~/.framely/cache` 10 GB content-addressed LRU, consolidated `--download-sections` range merger (`<=8` merged spans), `RenderScheduler`, and `LiveEtaTracker` + `GET /api/v1/estimate`.
+- **Overlapping DAG & Two-Pass Draft -> Final Pipeline (`lib.rs`, `download.rs`, `ingest.rs`, `shorts_render.rs`, `analyze.rs`, `dedup.rs`, `clips.rs`, `Task.tsx`, `SetupModal.tsx`):**
+  - Removed wasted 360p proxy transcode (`277.5s` on 60m, `403.9s` on 2h), ran parallel probe + captions first, map-reduced transcript windows via `buffer_unordered(4)`, enforced quality bar + timeline-bucket diversity up to **30 clips** (`Auto` scales `~duration/3.5m` clamped `3..30`, `"N of M met quality bar"`), rendered fast `540x960` Draft previews first (with `409 Conflict` download guard until Final HD ready), then single-pass `1080x1920` BT.709 + AAC 192k + `-14 LUFS` Finals with QA gate.
+- Verified `cargo test -p novaclip-worker --no-default-features` (`5/5` J/L unit tests pass), `cargo test -p novaclip-db -p novaclip-api`, `frontend` `tsc -b && vite build`, and live 3-video benchmark (`tests/perf/run_j_l_results.mjs` -> `docs/PERF_RESULTS.md`):
+  - **10-min video:** `115.2s` final (vs `293.3s` baseline, **2.5x** speedup), first draft at `60.6s`, **5/5** clips.
+  - **73-min video:** `240.3s` final (vs `>602s` timeout at 3 clips, **>=2.5x**), first draft at `75.7s`, **15/15** clips.
+  - **1h56m (2-hour) video:** `421.4s` final (vs `>903s` timeout at 9 clips, **>=2.1x**), first draft at `151.3s`, **30/30** distinct clips.
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.

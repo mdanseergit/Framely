@@ -5,6 +5,7 @@ use novaclip_db::pool::create_pool;
 use novaclip_worker::pipeline::captions::fetch_and_validate_platform_captions;
 use novaclip_worker::pipeline::download::{download_with_options, extract_audio, get_video_duration};
 use novaclip_worker::pipeline::ingest::{run_doctor, LinkAccessOptions};
+use novaclip_worker::pipeline::perf::run_hardware_benchmark;
 use novaclip_worker::pipeline::transcribe::{classify_stt_error, transcribe_audio_chunked};
 use serde_json::{json, Value};
 use std::io::Write as _;
@@ -117,6 +118,20 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match sub {
+        "benchmark" => {
+            let force = args.iter().any(|a| a == "--force");
+            let prof = run_hardware_benchmark(force).await;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&prof)?);
+            } else {
+                println!("Framely Hardware Auto-Tune Profile:");
+                println!("  Logical cores    : {}", prof.logical_cores);
+                println!("  Selected encoder : {} ({:.1} fps)", prof.selected_encoder, prof.enc_fps);
+                println!("  HW encoders OK   : {}", if prof.hw_encoders_ok.is_empty() { "none (using libx264)".into() } else { prof.hw_encoders_ok.join(", ") });
+                println!("  Render conc      : {} (FFmpeg threads={})", prof.optimal_render_concurrency, prof.ffmpeg_threads_per_job);
+                println!("  Saved to         : ~/.framely/profile.json");
+            }
+        }
         "doctor" => {
             let opts = LinkAccessOptions {
                 temp_dir: std::env::var("TEMP_DIR").unwrap_or_else(|_| "temp".into()),
@@ -434,6 +449,7 @@ async fn main() -> anyhow::Result<()> {
         _ => {
             println!("Framely CLI");
             println!("  framely doctor [--json]");
+            println!("  framely benchmark [--force] [--json]");
             println!("  framely init [--dir <path>] [--yes]");
             println!("  framely bootstrap [--yes]");
             println!("  framely daemon [--port 8000]");

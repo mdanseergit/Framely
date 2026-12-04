@@ -1,7 +1,24 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use tracing::info;
-use crate::pipeline::ingest::{download_link, LinkAccessOptions};
+use crate::pipeline::ingest::{
+    apply_common_ytdlp_args, detect_js_runtime, download_link, find_ytdlp_cmd, probe_link,
+    write_temp_cookies, LinkAccessOptions,
+};
+use crate::pipeline::perf::{cache_lookup, cache_store};
+use futures::stream::{self, StreamExt};
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+use tracing::warn;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SectionSource {
+    pub range_start: f64,
+    pub range_end: f64,
+    pub path: PathBuf,
+    /// Subtract `local_offset` from global clip timestamps when reading this file.
+    pub local_offset: f64,
+}
 
 /// Download any supported video URL using the Framely resolver chain (yt-dlp + fallbacks).
 pub async fn download_youtube(url: &str, temp_dir: &str) -> Result<PathBuf> {
@@ -116,4 +133,214 @@ pub async fn get_video_duration(video_path: &Path) -> Result<f64> {
         .output().await?;
     let s = String::from_utf8_lossy(&output.stdout);
     Ok(s.trim().parse::<f64>().unwrap_or(0.0))
+}
+
+/// Fast URL metadata probe (~2-4s, zero media bytes downloaded).
+pub async fn probe_url_fast(url: &str, opts: &LinkAccessOptions) -> Option<crate::pipeline::ingest::ProbeResult> {
+    probe_link(url, opts).await.ok()
+}
+
+/// Download & cache full video in `~/.framely/cache` so repeat jobs or >60% coverage skip network.
+pub async fn download_full_cached(url: &str, opts: &LinkAccessOptions) -> Result<PathBuf> {
+    if let Some(hit) = cache_lookup(url, "full1080", None, "mp4") {
+        info!("Cache HIT full1080 for {}", url);
+        return Ok(hit);
+    }
+    let dl = download_with_options(url, opts).await?;
+    Ok(cache_store(url, "full1080", None, &dl).unwrap_or(dl))
+}
+
+async fn run_ytdlp_targeted(
+    url: &str,
+    opts: &LinkAccessOptions,
+    format_spec: &str,
+    section: Option<(f64, f64)>,
+    merge_mp4: bool,
+) -> Result<PathBuf> {
+    let ytdlp = find_ytdlp_cmd();
+    let js_runtime = detect_js_runtime().await;
+    tokio::fs::create_dir_all(&opts.temp_dir).await.ok();
+
+    let cookies_path = if let Some(ct) = opts.cookies_text.as_deref().filter(|s| !s.trim().is_empty()) {
+        write_temp_cookies(&opts.temp_dir, ct).await.ok()
+    } else {
+        None
+    };
+
+    let clients: [Option<&str>; 3] = [
+        Some("youtube:player-client=tv_simply,mweb;player_skip=webpage,configs"),
+        None,
+        Some("youtube:player-client=android_vr,web_safari;player_skip=webpage,configs"),
+    ];
+
+    let mut last_err = anyhow::anyhow!("yt-dlp targeted fetch failed");
+    for client_ea in clients {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut args = vec![
+            "--format".into(),
+            format_spec.to_string(),
+            "--output".into(),
+            format!("{}.%(ext)s", id),
+            "--concurrent-fragments".into(),
+            "4".into(),
+            "--retries".into(),
+            "2".into(),
+            "--fragment-retries".into(),
+            "2".into(),
+            "--socket-timeout".into(),
+            "15".into(),
+            "--no-playlist".into(),
+            "--no-warnings".into(),
+        ];
+        if merge_mp4 {
+            args.extend(["--merge-output-format".into(), "mp4".into()]);
+        }
+        if let Some((s, e)) = section {
+            args.extend(["--download-sections".into(), format!("*{:.2}-{:.2}", s, e)]);
+        }
+        apply_common_ytdlp_args(&mut args, opts, js_runtime.as_ref(), client_ea, cookies_path.as_deref()).await;
+        args.push(url.to_string());
+
+        let abs_ytdlp = if Path::new(&ytdlp).is_relative() && (ytdlp.contains('/') || ytdlp.contains('\\')) {
+            std::env::current_dir().unwrap_or_default().join(&ytdlp).to_string_lossy().to_string()
+        } else {
+            ytdlp.clone()
+        };
+        let mut cmd = Command::new(&abs_ytdlp);
+        cmd.current_dir(&opts.temp_dir)
+            .args(&args)
+            .kill_on_drop(true)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1");
+
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            cmd.output(),
+        )
+        .await;
+
+        match out {
+            Ok(Ok(o)) if o.status.success() => {
+                if let Ok(mut entries) = tokio::fs::read_dir(&opts.temp_dir).await {
+                    while let Ok(Some(entry)) = entries.next_entry().await {
+                        let p = entry.path();
+                        if p.file_stem().and_then(|s| s.to_str()) == Some(id.as_str())
+                            && !p.to_string_lossy().ends_with(".part")
+                            && std::fs::metadata(&p).map(|m| m.len() > 2048).unwrap_or(false)
+                        {
+                            if let Some(cp) = &cookies_path {
+                                tokio::fs::remove_file(cp).await.ok();
+                            }
+                            return Ok(p);
+                        }
+                    }
+                }
+            }
+            Ok(Ok(o)) => {
+                last_err = anyhow::anyhow!(
+                    "{}",
+                    String::from_utf8_lossy(&o.stderr).chars().take(240).collect::<String>()
+                );
+            }
+            Ok(Err(e)) => last_err = e.into(),
+            Err(_) => {
+                last_err = anyhow::anyhow!("yt-dlp targeted attempt timed out (45s)");
+            }
+        }
+    }
+
+    if let Some(cp) = &cookies_path {
+        tokio::fs::remove_file(cp).await.ok();
+    }
+    Err(last_err)
+}
+
+/// Download ONLY audio (`bestaudio/best`) when captions are unavailable — ~10-20x smaller than 1080p MP4.
+pub async fn download_audio_only_cached(url: &str, opts: &LinkAccessOptions) -> Result<PathBuf> {
+    for ext in ["m4a", "webm", "opus", "mp4"] {
+        if let Some(hit) = cache_lookup(url, "audio", None, ext) {
+            info!("Cache HIT audio ({}) for {}", ext, url);
+            return Ok(hit);
+        }
+    }
+    info!("Downloading audio-only stream (-N 4) for {}", url);
+    let path = run_ytdlp_targeted(url, opts, "bestaudio[ext=m4a]/bestaudio/best", None, false).await?;
+    Ok(cache_store(url, "audio", None, &path).unwrap_or(path))
+}
+
+/// Download ONLY the merged chosen clip time ranges in parallel via `--download-sections`.
+/// Falls back cleanly to single full cached download if full coverage >60% or section extraction fails.
+pub async fn acquire_clip_sources(
+    url: &str,
+    ranges: &[(f64, f64)],
+    covered_ratio: f64,
+    duration: f64,
+    opts: &LinkAccessOptions,
+    concurrency: usize,
+) -> Result<Vec<SectionSource>> {
+    if ranges.is_empty() || covered_ratio > 0.60 || duration < 900.0 || ranges.len() > 8 {
+        let full = download_full_cached(url, opts).await?;
+        return Ok(vec![SectionSource {
+            range_start: 0.0,
+            range_end: duration.max(1.0),
+            path: full,
+            local_offset: 0.0,
+        }]);
+    }
+
+    let h = if opts.source_height > 0 { opts.source_height } else { 1080 };
+    let fmt = format!("bestvideo[height<={}]+bestaudio/best[height<={}]/best", h, h);
+
+    info!(
+        "Parallel section download: {} ranges ({:.0}% of {:.0}s video), conc={}",
+        ranges.len(),
+        covered_ratio * 100.0,
+        duration,
+        concurrency
+    );
+
+    let results: Vec<Result<SectionSource>> = stream::iter(ranges.iter().copied())
+        .map(|(s, e)| {
+            let fmt = fmt.clone();
+            async move {
+                if let Some(hit) = cache_lookup(url, "sec1080", Some((s, e)), "mp4") {
+                    return Ok(SectionSource {
+                        range_start: s,
+                        range_end: e,
+                        path: hit,
+                        local_offset: s,
+                    });
+                }
+                let path = run_ytdlp_targeted(url, opts, &fmt, Some((s, e)), true).await?;
+                let cached = cache_store(url, "sec1080", Some((s, e)), &path).unwrap_or(path);
+                Ok(SectionSource {
+                    range_start: s,
+                    range_end: e,
+                    path: cached,
+                    local_offset: s,
+                })
+            }
+        })
+        .buffer_unordered(concurrency.clamp(1, 2))
+        .collect()
+        .await;
+
+    let mut ok_sources = Vec::new();
+    for res in results {
+        match res {
+            Ok(sec) => ok_sources.push(sec),
+            Err(err) => {
+                warn!("Section download failed ({}); falling back to single cached full source", err);
+                let full = download_full_cached(url, opts).await?;
+                return Ok(vec![SectionSource {
+                    range_start: 0.0,
+                    range_end: duration.max(1.0),
+                    path: full,
+                    local_offset: 0.0,
+                }]);
+            }
+        }
+    }
+
+    Ok(ok_sources)
 }

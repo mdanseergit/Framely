@@ -84,6 +84,16 @@ async fn serve_clip(
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<Value>)> {
     let clip = load_clip(&state, task_id, clip_id).await?;
+    let is_download = q.get("download").map(|v| v == "1").unwrap_or(false);
+    if is_download && clip.render_status != "final" {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "Final HD clip is still rendering; preview is draft only.",
+                "render_status": clip.render_status
+            })),
+        ));
+    }
     let path = std::path::Path::new(&clip.file_path);
     if !path.exists() {
         return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Clip file not found on disk"}))));

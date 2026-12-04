@@ -920,6 +920,8 @@ impl YtDlpResolver {
             "5".into(),
             "--fragment-retries".into(),
             "5".into(),
+            "--concurrent-fragments".into(),
+            "4".into(),
             "--retry-sleep".into(),
             "http:exp=1:30".into(),
             "--http-chunk-size".into(),

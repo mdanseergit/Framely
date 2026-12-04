@@ -34,6 +34,8 @@ export interface ClipItem {
   hook_type: string;
   hook_title: string;
   reasoning: string;
+  render_status?: string;
+  qa_passed?: number;
 }
 
 interface TaskDetail {
@@ -49,6 +51,10 @@ interface TaskDetail {
   error_message?: string;
   made_by_agent?: boolean;
   agent_client_name?: string | null;
+  eta_low_seconds?: number | null;
+  eta_high_seconds?: number | null;
+  first_clip_eta_seconds?: number | null;
+  quality_bar_note?: string | null;
   clips: ClipItem[];
 }
 
@@ -115,7 +121,17 @@ export default function TaskPage() {
       id,
       (ev) => {
         setTask((prev) =>
-          prev ? { ...prev, progress: ev.percent, progress_message: ev.message, status: ev.status } : prev
+          prev
+            ? {
+                ...prev,
+                progress: ev.percent,
+                progress_message: ev.message,
+                status: ev.status,
+                eta_low_seconds: ev.eta_low_seconds ?? prev.eta_low_seconds,
+                eta_high_seconds: ev.eta_high_seconds ?? prev.eta_high_seconds,
+                first_clip_eta_seconds: ev.first_clip_eta_seconds ?? prev.first_clip_eta_seconds,
+              }
+            : prev
         );
         if (ev.message) {
           setLogs((prev) => (prev[prev.length - 1] === ev.message ? prev : [...prev.slice(-30), ev.message]));
@@ -273,12 +289,21 @@ export default function TaskPage() {
               <span className="fr-eyebrow">Processing</span>
               <h2 style={{ fontSize: "1.5rem", marginTop: "4px" }}>{STAGES[stageIdx].label}</h2>
             </div>
-            <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-              {remainingSec !== null && (
+            <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
+              {task.eta_high_seconds && task.eta_high_seconds > 0 ? (
+                <span style={{ fontWeight: 600, color: "var(--fr-ink-muted)" }}>
+                  {task.eta_high_seconds < 60
+                    ? `~${task.eta_low_seconds || 1}–${task.eta_high_seconds}s left`
+                    : `~${Math.max(1, Math.round((task.eta_low_seconds || 1) / 60))}–${Math.max(1, Math.round(task.eta_high_seconds / 60))} min left`}
+                  {task.clips.length === 0 && task.first_clip_eta_seconds
+                    ? ` · first draft ~${task.first_clip_eta_seconds}s`
+                    : ""}
+                </span>
+              ) : remainingSec !== null ? (
                 <span style={{ fontWeight: 600, color: "var(--fr-ink-muted)" }}>
                   ~{formatSec(remainingSec)} remaining
                 </span>
-              )}
+              ) : null}
               <Button
                 variant="secondary"
                 size="sm"
@@ -473,6 +498,24 @@ export default function TaskPage() {
       </div>
 
       {/* Clips Tab */}
+      {activeTab === "clips" && task.quality_bar_note && (
+        <div
+          style={{
+            marginBottom: "16px",
+            padding: "12px 16px",
+            border: "var(--fr-border)",
+            backgroundColor: "var(--fr-cream-2)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "12px",
+            flexWrap: "wrap",
+          }}
+        >
+          <span style={{ fontSize: "0.9rem", fontWeight: 600 }}>{task.quality_bar_note}</span>
+        </div>
+      )}
+
       {activeTab === "clips" && (
         sortedClips.length === 0 ? (
           isRunning ? (
@@ -516,8 +559,11 @@ export default function TaskPage() {
                       onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }}
                       style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                     />
-                    <div style={{ position: "absolute", top: "10px", left: "10px" }}>
+                    <div style={{ position: "absolute", top: "10px", left: "10px", display: "flex", gap: "6px", alignItems: "center" }}>
                       <ScoreBadge score={clip.virality_score} />
+                      {clip.render_status === "draft" && (
+                        <Badge variant="black">Draft</Badge>
+                      )}
                     </div>
                     <div style={{ position: "absolute", bottom: "10px", right: "10px" }}>
                       <Badge variant="black">{formatSec(clip.duration)}</Badge>
@@ -555,15 +601,21 @@ export default function TaskPage() {
                       {clip.reasoning || `${clip.start_time} – ${clip.end_time}`}
                     </p>
                     <div style={{ display: "flex", gap: "8px" }}>
-                      <a
-                        href={api.clipFileUrl(task.id, clip.id)}
-                        download={clip.filename || `clip-${clip.clip_order + 1}.mp4`}
-                        style={{ flex: 1 }}
-                      >
-                        <Button variant="primary" size="sm" fullWidth>
-                          <Download size={15} /> Download
+                      {clip.render_status === "draft" ? (
+                        <Button variant="secondary" size="sm" fullWidth disabled title="Final 1080p HD render is finishing in background">
+                          Finalizing HD...
                         </Button>
-                      </a>
+                      ) : (
+                        <a
+                          href={`${api.clipFileUrl(task.id, clip.id)}?download=1`}
+                          download={clip.filename || `clip-${clip.clip_order + 1}.mp4`}
+                          style={{ flex: 1 }}
+                        >
+                          <Button variant="primary" size="sm" fullWidth>
+                            <Download size={15} /> Download
+                          </Button>
+                        </a>
+                      )}
                       <Button
                         variant="secondary"
                         size="sm"

@@ -315,6 +315,9 @@ struct CreateTaskRequest {
     auto_emojis: Option<bool>,
     watermark_position: Option<String>,
     watermark_opacity: Option<f64>,
+    quality_mode: Option<String>,
+    template_id: Option<String>,
+    intensity: Option<String>,
 }
 
 fn validate_aspect_ratio(ar: &str) -> &str {
@@ -407,15 +410,16 @@ async fn create_task(
             reframe_frame_skip, reframe_layout, speaker_active_switch, split_divider,
             originality_boost, translate_language, giphy_api_key,
             studio_payload, highlight_color, caption_animation, auto_emojis,
-             watermark_position, watermark_opacity, novaedit_payload, llm_provider, repurpose_payload)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#
+            watermark_position, watermark_opacity, novaedit_payload, llm_provider,
+            repurpose_payload, quality_mode, template_id, intensity)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#
     )
     .bind(task_id.to_string())
     .bind(&url)
     .bind(&source_title)
     .bind(source_type)
     .bind(&aspect_ratio)
-    .bind(req.num_clips.unwrap_or(5).clamp(1, 30))
+    .bind(req.num_clips.unwrap_or(0).clamp(0, 30))
     .bind(req.font_family.as_deref().unwrap_or("THEBOLDFONT"))
     .bind(req.font_size.unwrap_or(32).clamp(12, 72))
     .bind(&font_color)
@@ -449,6 +453,9 @@ async fn create_task(
     .bind(novaedit_payload_json)
     .bind(req.llm_provider.as_deref().unwrap_or("gemini-3.1-flash-lite"))
     .bind(repurpose_payload_json)
+    .bind(req.quality_mode.as_deref().unwrap_or("fast"))
+    .bind(req.template_id.as_deref().unwrap_or("auto"))
+    .bind(req.intensity.as_deref().unwrap_or("balanced"))
     .execute(&state.db)
     .await
     .map_err(|e| {
@@ -529,6 +536,13 @@ async fn get_task(
         "made_by_agent": task.made_by_agent,
         "agent_client_name": task.agent_client_name,
         "brain_mode": task.brain_mode,
+        "eta_low_seconds": task.eta_low_seconds,
+        "eta_high_seconds": task.eta_high_seconds,
+        "first_clip_eta_seconds": task.first_clip_eta_seconds,
+        "quality_bar_note": task.quality_bar_note,
+        "quality_mode": task.quality_mode,
+        "template_id": task.template_id,
+        "intensity": task.intensity,
         "created_at": task.created_at,
         "completed_at": task.completed_at,
         "clips": clips,
@@ -1168,6 +1182,9 @@ async fn task_progress_sse(
                             "percent": t.progress,
                             "message": t.progress_message,
                             "status": t.status,
+                            "eta_low_seconds": t.eta_low_seconds,
+                            "eta_high_seconds": t.eta_high_seconds,
+                            "first_clip_eta_seconds": t.first_clip_eta_seconds,
                             "event_type": "progress",
                         });
                         yield Ok(Event::default().event("progress").data(payload.to_string()));
@@ -1572,6 +1589,15 @@ async fn download_all_clips(
 
     if clips.is_empty() {
         return Err((StatusCode::NOT_FOUND, Json(json!({"error": "No clips found for this task"}))));
+    }
+    let has_final = clips.iter().any(|c| c.render_status == "final");
+    if has_final {
+        clips.retain(|c| c.render_status == "final");
+    } else {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({"error": "Final HD clips are still rendering; ZIP download is available once finals complete."})),
+        ));
     }
 
     let output_dir = PathBuf::from(&state.config.output_dir).join(&id);

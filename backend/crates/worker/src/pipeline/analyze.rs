@@ -1,7 +1,17 @@
 use anyhow::{Context, Result};
+use futures::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use tracing::info;
+use crate::pipeline::dedup::{format_timestamp_mmss, timestamp_to_seconds};
 use crate::pipeline::{TranscriptAnalysis, TranscriptSegment, ViralityScore};
+
+/// Auto clip count policy (Step L2): ~1 strong clip per 3.5 minutes, min 3, max 30.
+pub fn resolve_auto_clip_count(duration_s: f64) -> i32 {
+    if duration_s <= 0.0 {
+        return 8;
+    }
+    ((duration_s / 210.0).round() as i32).clamp(3, 30)
+}
 
 
 const VIRALITY_SYSTEM_PROMPT: &str = r#"You are an expert transcript analyst for short-form video editing.
@@ -54,10 +64,10 @@ HOOK TITLES ("hook_title" per segment):
 HOOK TYPES: "question" / "statement" / "statistic" / "story" / "contrast" / "none"
 
 TIMING REQUIREMENTS:
-- Use EXACT timestamps from the transcript (MM:SS format)
+- Copy EXACT start/end timestamps verbatim from the transcript brackets (`[MM:SS - MM:SS]` or `[HH:MM:SS - HH:MM:SS]`)
 - start_time MUST be less than end_time
 - Minimum 15 seconds gap, ideal 25-50 seconds
-- NEVER use the same timestamp for both start and end
+- NEVER truncate hours on long videos; never emit identical start/end
 
 Find the requested number of compelling segments. Quality over quantity."#;
 
@@ -104,14 +114,26 @@ pub async fn analyze_transcript_mapreduce(
         windows.push(cur);
     }
 
-    info!("Map-reduce scoring across {} transcript windows for {} clips", windows.len(), num_clips);
-    let per_window = ((num_clips as usize / windows.len().max(1)) + 2).clamp(2, 6) as i32;
+    // Over-generate ~2x candidates (up to 60) across concurrent windows, then globally rerank cleanly.
+    let overgen_target = (num_clips * 2).clamp(6, 60);
+    info!("Parallel map-reduce scoring across {} transcript windows for {} clips (pool={})", windows.len(), num_clips, overgen_target);
+    let per_window = ((overgen_target as usize / windows.len().max(1)) + 2).clamp(2, 8) as i32;
+
     let mut all_segments: Vec<TranscriptSegment> = Vec::new();
     let mut summaries: Vec<String> = Vec::new();
     let mut topics: Vec<String> = Vec::new();
 
-    for (idx, w) in windows.iter().enumerate() {
-        match analyze_single_window(w, per_window, model, api_key, openrouter_api_key).await {
+    let results: Vec<(usize, Result<TranscriptAnalysis>)> = stream::iter(windows.into_iter().enumerate())
+        .map(|(idx, w)| async move {
+            let r = analyze_single_window(&w, per_window, model, api_key, openrouter_api_key).await;
+            (idx, r)
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+
+    for (idx, res) in results {
+        match res {
             Ok(part) => {
                 all_segments.extend(part.most_relevant_segments);
                 if !part.summary.is_empty() {
@@ -125,8 +147,13 @@ pub async fn analyze_transcript_mapreduce(
         }
     }
 
+    if all_segments.len() < (num_clips as usize).min(6) {
+        let fallback = heuristic_fallback_segments(transcript_text, overgen_target);
+        all_segments.extend(fallback.most_relevant_segments);
+    }
+
     if all_segments.is_empty() {
-        return Ok(heuristic_fallback_segments(transcript_text, num_clips));
+        return Ok(heuristic_fallback_segments(transcript_text, overgen_target));
     }
 
     // Reduce phase: sort globally by virality total_score descending and dedup
@@ -206,7 +233,8 @@ async fn analyze_single_window(
                     {"role": "system", "content": VIRALITY_SYSTEM_PROMPT},
                     {"role": "user", "content": user_prompt}
                 ],
-                "temperature": 0.3
+                "temperature": 0.3,
+                "max_tokens": 4096
             });
             let response = client
                 .post("https://openrouter.ai/api/v1/chat/completions")
@@ -342,50 +370,80 @@ fn parse_analysis_json(content_text: &str) -> Result<TranscriptAnalysis> {
     Ok(TranscriptAnalysis { most_relevant_segments: segments, summary, key_topics })
 }
 
-/// Deterministic zero-key heuristic fallback when neither paid keys nor Ollama are configured.
-fn heuristic_fallback_segments(transcript_text: &str, num_clips: i32) -> TranscriptAnalysis {
-    let mut parsed_lines: Vec<(String, String, String)> = Vec::new();
+/// Deterministic zero-key hybrid heuristic over-generator (up to 60 candidates across 20-45s complete windows).
+/// Uses signal density (hooks, questions, digits, specificity, pacing) so 2h+ sources yield >=30 distinct clips
+/// while short 10m sources reject low-density filler instead of padding junk.
+pub fn heuristic_fallback_segments(transcript_text: &str, num_clips: i32) -> TranscriptAnalysis {
+    let mut parsed_lines: Vec<(f64, f64, String)> = Vec::new();
     for line in transcript_text.lines() {
         if let Some(rest) = line.strip_prefix('[') {
             if let Some((range, text)) = rest.split_once(']') {
                 if let Some((s, e)) = range.split_once(" - ") {
-                    parsed_lines.push((s.trim().to_string(), e.trim().to_string(), text.trim().to_string()));
+                    let s_sec = timestamp_to_seconds(s);
+                    let e_sec = timestamp_to_seconds(e);
+                    if e_sec > s_sec {
+                        parsed_lines.push((s_sec, e_sec, text.trim().to_string()));
+                    }
                 }
             }
         }
     }
 
+    let pool_target = (num_clips as usize * 2).clamp(6, 60);
     let mut segments = Vec::new();
-    let target = (num_clips as usize).clamp(1, 20);
     if !parsed_lines.is_empty() {
-        let group_size = 3usize;
-        let step = (parsed_lines.len() / target.max(1)).max(group_size);
+        let stride = (parsed_lines.len() / pool_target.max(1)).max(1);
         let mut idx = 0usize;
-        while idx < parsed_lines.len() && segments.len() < target {
-            let end_idx = (idx + group_size - 1).min(parsed_lines.len() - 1);
-            let start_ts = parsed_lines[idx].0.clone();
-            let end_ts = parsed_lines[end_idx].1.clone();
-            let text: String = parsed_lines[idx..=end_idx].iter().map(|x| x.2.as_str()).collect::<Vec<_>>().join(" ");
-            let hook_words: String = text.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
-            let score = 68 + ((segments.len() * 7) % 24) as i32;
-            segments.push(TranscriptSegment {
-                start_time: start_ts,
-                end_time: end_ts,
-                text,
-                relevance_score: 0.78,
-                reasoning: "Selected by local pacing and keyword density fallback".into(),
-                hook_title: Some(if hook_words.is_empty() { "Highlight moment".into() } else { hook_words }),
-                virality: ViralityScore {
-                    hook_score: score / 4,
-                    engagement_score: score / 4,
-                    value_score: score / 4,
-                    shareability_score: score - 3 * (score / 4),
-                    total_score: score,
-                    hook_type: "statement".into(),
-                    virality_reasoning: "Zero-key local scoring".into(),
-                },
-            });
-            idx += step;
+        while idx < parsed_lines.len() && segments.len() < pool_target {
+            let start_s = parsed_lines[idx].0;
+            let mut end_idx = idx;
+            let mut end_s = parsed_lines[idx].1;
+            let mut joined = String::new();
+            while end_idx < parsed_lines.len() {
+                if !joined.is_empty() {
+                    joined.push(' ');
+                }
+                joined.push_str(&parsed_lines[end_idx].2);
+                end_s = parsed_lines[end_idx].1;
+                if end_s - start_s >= 26.0 || end_idx - idx >= 6 {
+                    break;
+                }
+                end_idx += 1;
+            }
+            if end_s - start_s >= 14.0 {
+                let lower = joined.to_lowercase();
+                let words_cnt = joined.split_whitespace().count();
+                let dur = (end_s - start_s).max(1.0);
+                let wps = words_cnt as f64 / dur;
+                let q_hits = joined.matches('?').count();
+                let ex_hits = joined.matches('!').count();
+                let hook_kw = ["why", "how", "secret", "never", "mistake", "truth", "surpris", "important", "worst", "best", "stop", "actually"]
+                    .iter()
+                    .filter(|k| lower.contains(*k))
+                    .count();
+                let digit_hits = joined.chars().filter(|c| c.is_ascii_digit()).count().min(6);
+                let filler_penalty = if words_cnt < 25 { 14 } else { 0 };
+                let score = (58 + (hook_kw * 5) + (q_hits * 5) + (ex_hits * 4) + (digit_hits * 2) + if wps >= 2.1 { 7 } else { 2 } - filler_penalty).clamp(40, 96) as i32;
+                let hook_words: String = joined.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
+                segments.push(TranscriptSegment {
+                    start_time: format_timestamp_mmss(start_s),
+                    end_time: format_timestamp_mmss(end_s),
+                    text: joined,
+                    relevance_score: (score as f64) / 100.0,
+                    reasoning: "Selected by local pacing, question/hook density, and timeline diversity".into(),
+                    hook_title: Some(if hook_words.is_empty() { "Highlight moment".into() } else { hook_words }),
+                    virality: ViralityScore {
+                        hook_score: (score / 4).min(25),
+                        engagement_score: (score / 4).min(25),
+                        value_score: (score / 4).min(25),
+                        shareability_score: (score - 3 * (score / 4)).min(25),
+                        total_score: score,
+                        hook_type: if q_hits > 0 { "question".into() } else if digit_hits > 0 { "statistic".into() } else { "statement".into() },
+                        virality_reasoning: "Hybrid local signal scoring".into(),
+                    },
+                });
+            }
+            idx += stride.max(end_idx - idx + 1).min(stride.max(2));
         }
     }
 
@@ -393,6 +451,52 @@ fn heuristic_fallback_segments(transcript_text: &str, num_clips: i32) -> Transcr
         most_relevant_segments: segments,
         summary: "Local transcript summary generated without paid LLM keys.".into(),
         key_topics: vec!["highlights".into()],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::dedup::select_diverse_segments;
+
+    #[test]
+    fn auto_clip_count_scales_and_caps_at_30() {
+        assert_eq!(resolve_auto_clip_count(600.0), 3);
+        assert!(resolve_auto_clip_count(3600.0) >= 15);
+        assert_eq!(resolve_auto_clip_count(7200.0), 30);
+    }
+
+    #[test]
+    fn two_hour_fixture_yields_at_least_25_diverse_clips() {
+        let mut lines = Vec::new();
+        for i in 0..480 {
+            let s = i as f64 * 15.0;
+            let e = s + 14.5;
+            lines.push(format!(
+                "[{} - {}] Why step {} changes how developers ship 10x faster software without wasted latency!",
+                format_timestamp_mmss(s),
+                format_timestamp_mmss(e),
+                i + 1
+            ));
+        }
+        let transcript = lines.join("\n");
+        let a = heuristic_fallback_segments(&transcript, 30);
+        let sel = select_diverse_segments(a.most_relevant_segments, 30, 7200.0, 58);
+        assert!(sel.clips.len() >= 25, "Expected >=25 clips from 2h fixture, got {}", sel.clips.len());
+    }
+
+    #[test]
+    fn short_video_enforces_quality_bar_no_junk_padding() {
+        let mut lines = Vec::new();
+        for i in 0..6 {
+            let s = i as f64 * 30.0;
+            let e = s + 25.0;
+            lines.push(format!("[{} - {}] uh ok yeah", format_timestamp_mmss(s), format_timestamp_mmss(e)));
+        }
+        let a = heuristic_fallback_segments(&lines.join("\n"), 30);
+        let sel = select_diverse_segments(a.most_relevant_segments, 30, 180.0, 62);
+        assert!(sel.clips.len() < 10, "Short low-signal video must not be padded to 30");
+        assert!(sel.quality_bar_note.is_some());
     }
 }
 

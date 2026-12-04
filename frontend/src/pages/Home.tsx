@@ -158,6 +158,7 @@ export default function Home() {
         translate_language: cfg.language,
         stt_provider: cfg.sttProvider,
         llm_provider: cfg.llmProvider,
+        quality_mode: cfg.qualityMode || "fast",
         filtered_words: cfg.keywords
           ? cfg.keywords.split(",").map((k) => k.trim()).filter(Boolean)
           : [],

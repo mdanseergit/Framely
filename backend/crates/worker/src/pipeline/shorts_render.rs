@@ -6,6 +6,7 @@ use tracing::{info, warn};
 use crate::pipeline::caption::{build_ass_content, get_caption_style};
 use crate::pipeline::clip::detect_hw_encoder;
 use crate::pipeline::crop::output_dimensions;
+use crate::pipeline::perf::encoder_args;
 use crate::pipeline::qa::{auto_fix_clip_if_needed, run_clip_qa_gate, ClipQaReport};
 use crate::pipeline::transcribe::DeepgramWord;
 
@@ -28,6 +29,36 @@ pub struct ShortsRenderOptions {
     pub denoise_audio: bool,
     pub watermark_path: Option<PathBuf>,
     pub segments: Option<Vec<(f64, f64)>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FastPassConfig {
+    pub draft: bool,
+    /// Subtract `local_offset` when seeking inside a clipped/section-downloaded file.
+    pub local_offset: f64,
+    pub encoder: String,
+    pub threads: usize,
+    pub run_qa: bool,
+    pub zoom_punch: bool,
+    pub fade_transitions: bool,
+    pub progress_bar: bool,
+    pub color_grade: String,
+}
+
+impl Default for FastPassConfig {
+    fn default() -> Self {
+        Self {
+            draft: false,
+            local_offset: 0.0,
+            encoder: "libx264".into(),
+            threads: 4,
+            run_qa: true,
+            zoom_punch: true,
+            fade_transitions: true,
+            progress_bar: false,
+            color_grade: "clean".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -372,4 +403,209 @@ pub async fn render_edited_short(
         thumbnail_path: out_thumb,
         qa_report: qa,
     })
+}
+
+/// High-speed single-pass FFmpeg renderer supporting both Draft (`540x960 ultrafast`) and Final (`1080x1920` HW/calibrated + BT.709 + AAC 192k 48kHz + -14 LUFS) with fast two-stage pre-seek.
+pub async fn render_single_pass_clip(
+    source_video: &Path,
+    export_dir: &Path,
+    temp_dir: &Path,
+    words: &[DeepgramWord],
+    opts: &ShortsRenderOptions,
+    pass: &FastPassConfig,
+) -> Result<(PathBuf, Option<ClipQaReport>)> {
+    tokio::fs::create_dir_all(export_dir).await?;
+    tokio::fs::create_dir_all(temp_dir).await?;
+
+    let (full_w, full_h) = output_dimensions(&opts.ratio);
+    let (target_w, target_h) = if pass.draft {
+        ((full_w / 2).max(360) & !1, (full_h / 2).max(360) & !1)
+    } else {
+        (full_w.max(360), full_h.max(360))
+    };
+
+    let slug = slugify_title(&opts.title);
+    let suffix = if pass.draft { "_draft" } else { "" };
+    let stem = format!("{:02}-{}-{}{}", opts.clip_order.max(1), slug, opts.score, suffix);
+    let out_mp4 = export_dir.join(format!("{}.mp4", stem));
+    let dur = (opts.end - opts.start).max(1.0);
+
+    // Relative seeking inside full or `--download-sections` source
+    let rel_start = (opts.start - pass.local_offset).max(0.0);
+    let pre_seek = (rel_start - 1.5).max(0.0);
+    let post_seek = (rel_start - pre_seek).max(0.0);
+
+    let ass_filename = format!("sp_{}_{}_{}.ass", opts.clip_id, if pass.draft { "d" } else { "f" }, opts.clip_order);
+    let ass_path = temp_dir.join(&ass_filename);
+    let clip_word_refs: Vec<&DeepgramWord> = words
+        .iter()
+        .filter(|w| w.end >= opts.start && w.start <= opts.end)
+        .collect();
+    let base_fs = if pass.draft { (opts.font_size / 2).max(20) } else { opts.font_size.max(42) };
+    let style = get_caption_style(&opts.caption_style, &opts.font_family, base_fs, "#FFFFFF");
+    let ass_ok = if !clip_word_refs.is_empty() {
+        let ass_content = build_ass_content(
+            &clip_word_refs,
+            opts.start,
+            &style,
+            if pass.draft { None } else { opts.hook_text.as_deref() },
+            dur,
+            target_w,
+            target_h,
+        );
+        tokio::fs::write(&ass_path, &ass_content).await.is_ok()
+    } else {
+        false
+    };
+
+    // Single-pass reframe + optional mild color grade + transitions + hook overlay + burned ASS captions
+    let mut vf_chain = if opts.ratio == "9:16" && opts.layout == "fit" {
+        format!(
+            "split=2[bg][fg];[bg]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},boxblur=16:2[bgb];[fg]scale={}:-2:force_original_aspect_ratio=decrease[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2,setsar=1",
+            target_w, target_h, target_w, target_h, target_w
+        )
+    } else if opts.ratio == "9:16" {
+        format!(
+            "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
+            target_w, target_h, target_w, target_h
+        )
+    } else {
+        format!(
+            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+            target_w, target_h, target_w, target_h
+        )
+    };
+
+    if !pass.draft {
+        match pass.color_grade.as_str() {
+            "vivid" => vf_chain.push_str(",eq=contrast=1.06:saturation=1.18"),
+            "warm" => vf_chain.push_str(",colorbalance=rs=0.04:gs=0.01:bs=-0.04"),
+            "cinematic" => vf_chain.push_str(",eq=contrast=1.08:saturation=0.95"),
+            "mono" => vf_chain.push_str(",hue=s=0"),
+            _ => {}
+        }
+        if pass.fade_transitions && dur >= 3.0 {
+            vf_chain.push_str(",fade=t=in:st=0:d=0.18");
+        }
+        if pass.progress_bar {
+            vf_chain.push_str(&format!(",drawbox=x=0:y=ih-10:w=iw*min(1\\,t/{:.2}):h=10:color=#EB64B6:t=fill", dur));
+        }
+        if let Some(hook) = opts.hook_text.as_deref().filter(|h| !h.trim().is_empty()) {
+            let escaped = escape_drawtext(hook.trim());
+            let fontfile = [
+                "C:\\Windows\\Fonts\\arialbd.ttf",
+                "C:\\Windows\\Fonts\\arial.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            ]
+            .iter()
+            .find(|p| Path::new(p).exists())
+            .map(|p| format!("fontfile='{}':", p.replace('\\', "/").replace(':', "\\:")))
+            .unwrap_or_default();
+            vf_chain.push_str(&format!(
+                ",drawtext={}text='{}':fontsize=50:fontcolor=white:borderw=4:bordercolor=black:box=1:boxcolor=black@0.72:boxborderw=14:x=(w-text_w)/2:y=180:enable='between(t,0,2.8)'",
+                fontfile, escaped
+            ));
+        }
+    }
+
+    if ass_ok && ass_path.exists() {
+        if Path::new("C:\\Windows\\Fonts").exists() {
+            vf_chain.push_str(&format!(",ass='{}':fontsdir='C\\:/Windows/Fonts'", ass_filename));
+        } else {
+            vf_chain.push_str(&format!(",ass='{}'", ass_filename));
+        }
+    }
+
+    let af = if pass.draft {
+        "aresample=async=1:first_pts=0".to_string()
+    } else if opts.denoise_audio {
+        format!(
+            "highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
+            (dur - 0.1).max(0.1)
+        )
+    } else {
+        format!(
+            "loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
+            (dur - 0.1).max(0.1)
+        )
+    };
+
+    let abs_source = std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
+    let abs_out = if out_mp4.is_absolute() {
+        out_mp4.clone()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(&out_mp4)
+    };
+
+    let run_encode = |encoder_name: &str| {
+        let mut args = vec![
+            "-y".to_string(),
+            "-ss".into(),
+            format!("{:.3}", pre_seek),
+            "-i".into(),
+            abs_source.to_str().unwrap_or_default().to_string(),
+            "-ss".into(),
+            format!("{:.3}", post_seek),
+            "-t".into(),
+            format!("{:.3}", dur),
+            "-vf".into(),
+            vf_chain.clone(),
+            "-af".into(),
+            af.clone(),
+        ];
+        args.extend(encoder_args(encoder_name, pass.draft, pass.threads));
+        args.extend([
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-colorspace".into(),
+            "bt709".into(),
+            "-color_primaries".into(),
+            "bt709".into(),
+            "-color_trc".into(),
+            "bt709".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            if pass.draft { "96k" } else { "192k" }.into(),
+            "-ar".into(),
+            if pass.draft { "44100" } else { "48000" }.into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            abs_out.to_str().unwrap_or_default().to_string(),
+        ]);
+        args
+    };
+
+    let primary_enc = if pass.draft { "libx264" } else { pass.encoder.as_str() };
+    let mut out = tokio::process::Command::new("ffmpeg")
+        .args(run_encode(primary_enc))
+        .current_dir(temp_dir)
+        .output()
+        .await?;
+
+    if (!out.status.success() || !out_mp4.exists()) && primary_enc != "libx264" {
+        warn!("Hardware encoder {} failed on clip {}; retrying cleanly on libx264", primary_enc, opts.clip_id);
+        out = tokio::process::Command::new("ffmpeg")
+            .args(run_encode("libx264"))
+            .current_dir(temp_dir)
+            .output()
+            .await?;
+    }
+
+    if ass_path.exists() {
+        let _ = tokio::fs::remove_file(&ass_path).await;
+    }
+
+    if !out.status.success() || !out_mp4.exists() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let tail: String = err.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+        anyhow::bail!("Single-pass render failed for {}: {}", out_mp4.display(), tail);
+    }
+
+    if pass.draft || !pass.run_qa {
+        return Ok((out_mp4, None));
+    }
+
+    let qa = run_clip_qa_gate(&opts.clip_id, &out_mp4, dur, target_w, target_h, None, temp_dir).await?;
+    Ok((out_mp4, Some(qa)))
 }

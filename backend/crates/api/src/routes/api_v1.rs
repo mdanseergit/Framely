@@ -46,6 +46,7 @@ pub fn api_v1_router() -> Router<AppState> {
         .route("/install-plugin.md", get(install_plugin_md))
         .route("/llms.txt", get(llms_txt))
         .route("/agent-manifest.json", get(agent_manifest))
+        .route("/api/v1/estimate", get(estimate_route))
 }
 
 fn signing_key() -> Vec<u8> {
@@ -417,6 +418,33 @@ async fn wait_job_route(State(state): State<AppState>, Path(id): Path<String>) -
 async fn cancel_job_route(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
     sqlx::query("UPDATE tasks SET cancel_requested = 1, status = 'cancelled' WHERE id = ?").bind(&id).execute(&state.db).await.ok();
     Json(json!({"cancelled": true, "job_id": id}))
+}
+
+async fn estimate_route(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let dur_s: f64 = q
+        .get("duration_seconds")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(600.0);
+    let req_clips: i32 = q
+        .get("num_clips")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let quality_mode = q.get("quality_mode").map(|s| s.as_str()).unwrap_or("fast");
+    let resolved_clips = if req_clips <= 0 {
+        novaclip_worker::pipeline::analyze::resolve_auto_clip_count(dur_s)
+    } else {
+        req_clips.clamp(1, 30)
+    };
+    let sched = novaclip_worker::pipeline::perf::get_scheduler().await;
+    let est = novaclip_worker::pipeline::perf::estimate_upfront_eta(dur_s, resolved_clips, quality_mode, &sched.profile);
+    Json(json!({
+        "resolved_num_clips": resolved_clips,
+        "low_seconds": est.low_seconds,
+        "high_seconds": est.high_seconds,
+        "first_clip_seconds": est.first_clip_seconds,
+        "encoder": sched.profile.selected_encoder,
+        "label": novaclip_worker::pipeline::perf::format_eta_text(&est)
+    }))
 }
 
 async fn resume_job_route(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
