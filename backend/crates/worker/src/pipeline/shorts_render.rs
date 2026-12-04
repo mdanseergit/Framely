@@ -3,11 +3,12 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
-use crate::pipeline::caption::{build_ass_content, get_caption_style};
+use crate::pipeline::caption::{build_ass_content, build_ass_from_edit_plan, get_caption_style};
 use crate::pipeline::clip::detect_hw_encoder;
 use crate::pipeline::crop::output_dimensions;
 use crate::pipeline::perf::encoder_args;
 use crate::pipeline::qa::{auto_fix_clip_if_needed, run_clip_qa_gate, ClipQaReport};
+use crate::pipeline::templates::{resolve_template_with_intensity, EditPlan, SfxCue};
 use crate::pipeline::transcribe::DeepgramWord;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +44,8 @@ pub struct FastPassConfig {
     pub fade_transitions: bool,
     pub progress_bar: bool,
     pub color_grade: String,
+    #[serde(default)]
+    pub edit_plan: Option<EditPlan>,
 }
 
 impl Default for FastPassConfig {
@@ -57,6 +60,7 @@ impl Default for FastPassConfig {
             fade_transitions: true,
             progress_bar: false,
             color_grade: "clean".into(),
+            edit_plan: None,
         }
     }
 }
@@ -442,92 +446,108 @@ pub async fn render_single_pass_clip(
         .filter(|w| w.end >= opts.start && w.start <= opts.end)
         .collect();
     let base_fs = if pass.draft { (opts.font_size / 2).max(20) } else { opts.font_size.max(42) };
-    let style = get_caption_style(&opts.caption_style, &opts.font_family, base_fs, "#FFFFFF");
+    let resolved_tpl = pass
+        .edit_plan
+        .as_ref()
+        .map(|p| resolve_template_with_intensity(&p.template_id, &p.intensity))
+        .unwrap_or_else(|| resolve_template_with_intensity(&opts.caption_style, "balanced"));
+
     let ass_ok = if !clip_word_refs.is_empty() {
-        let ass_content = build_ass_content(
-            &clip_word_refs,
-            opts.start,
-            &style,
-            if pass.draft { None } else { opts.hook_text.as_deref() },
-            dur,
-            target_w,
-            target_h,
-        );
+        let ass_content = if let Some(ref plan) = pass.edit_plan {
+            build_ass_from_edit_plan(
+                &clip_word_refs,
+                opts.start,
+                plan,
+                dur,
+                target_w,
+                target_h,
+                if pass.draft { Some(base_fs) } else { None },
+            )
+        } else {
+            let style = get_caption_style(&opts.caption_style, &opts.font_family, base_fs, "#FFFFFF");
+            build_ass_content(
+                &clip_word_refs,
+                opts.start,
+                &style,
+                if pass.draft { None } else { opts.hook_text.as_deref() },
+                dur,
+                target_w,
+                target_h,
+            )
+        };
         tokio::fs::write(&ass_path, &ass_content).await.is_ok()
     } else {
         false
     };
 
-    // Single-pass reframe + optional mild color grade + transitions + hook overlay + burned ASS captions
-    let mut vf_chain = if opts.ratio == "9:16" && opts.layout == "fit" {
-        format!(
-            "split=2[bg][fg];[bg]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},boxblur=16:2[bgb];[fg]scale={}:-2:force_original_aspect_ratio=decrease[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2,setsar=1",
-            target_w, target_h, target_w, target_h, target_w
-        )
-    } else if opts.ratio == "9:16" {
-        format!(
-            "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
-            target_w, target_h, target_w, target_h
-        )
+    let effective_layout = if let Some(ref p) = pass.edit_plan {
+        let _ = p;
+        if opts.layout == "auto" { resolved_tpl.default_layout.as_str() } else { opts.layout.as_str() }
+    } else if opts.layout == "auto" {
+        "full"
     } else {
-        format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            target_w, target_h, target_w, target_h
-        )
+        opts.layout.as_str()
     };
 
-    if !pass.draft {
-        match pass.color_grade.as_str() {
-            "vivid" => vf_chain.push_str(",eq=contrast=1.06:saturation=1.18"),
-            "warm" => vf_chain.push_str(",colorbalance=rs=0.04:gs=0.01:bs=-0.04"),
-            "cinematic" => vf_chain.push_str(",eq=contrast=1.08:saturation=0.95"),
-            "mono" => vf_chain.push_str(",hue=s=0"),
-            _ => {}
-        }
-        if pass.fade_transitions && dur >= 3.0 {
-            vf_chain.push_str(",fade=t=in:st=0:d=0.18");
-        }
-        if pass.progress_bar {
-            vf_chain.push_str(&format!(",drawbox=x=0:y=ih-10:w=iw*min(1\\,t/{:.2}):h=10:color=#EB64B6:t=fill", dur));
-        }
-        if let Some(hook) = opts.hook_text.as_deref().filter(|h| !h.trim().is_empty()) {
-            let escaped = escape_drawtext(hook.trim());
-            let fontfile = [
-                "C:\\Windows\\Fonts\\arialbd.ttf",
-                "C:\\Windows\\Fonts\\arial.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            ]
-            .iter()
-            .find(|p| Path::new(p).exists())
-            .map(|p| format!("fontfile='{}':", p.replace('\\', "/").replace(':', "\\:")))
-            .unwrap_or_default();
-            vf_chain.push_str(&format!(
-                ",drawtext={}text='{}':fontsize=50:fontcolor=white:borderw=4:bordercolor=black:box=1:boxcolor=black@0.72:boxborderw=14:x=(w-text_w)/2:y=180:enable='between(t,0,2.8)'",
-                fontfile, escaped
-            ));
-        }
-    }
+    let vf_result = build_edit_vf_chain(
+        target_w,
+        target_h,
+        &opts.ratio,
+        effective_layout,
+        dur,
+        pass,
+        &resolved_tpl,
+        opts.hook_text.as_deref(),
+        if ass_ok && ass_path.exists() { Some(ass_filename.as_str()) } else { None },
+    );
+    let vf_chain = vf_result;
 
-    if ass_ok && ass_path.exists() {
-        if Path::new("C:\\Windows\\Fonts").exists() {
-            vf_chain.push_str(&format!(",ass='{}':fontsdir='C\\:/Windows/Fonts'", ass_filename));
-        } else {
-            vf_chain.push_str(&format!(",ass='{}'", ass_filename));
+    // Optional synthesized SFX audio overlay (-14 LUFS final) when cues are present
+    let sfx_cues: Vec<SfxCue> = if !pass.draft {
+        let mut cues = pass.edit_plan.as_ref().map(|p| p.sfx_cues.clone()).unwrap_or_default();
+        if cues.is_empty() && resolved_tpl.sfx_cue != "none" && dur > 3.0 {
+            cues.push(SfxCue { at_sec: 0.25, cue: resolved_tpl.sfx_cue.clone() });
         }
-    }
+        cues.into_iter().filter(|c| c.cue != "none" && c.at_sec >= 0.0 && c.at_sec < dur - 0.3).take(4).collect()
+    } else {
+        Vec::new()
+    };
 
     let af = if pass.draft {
         "aresample=async=1:first_pts=0".to_string()
-    } else if opts.denoise_audio {
-        format!(
-            "highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
-            (dur - 0.1).max(0.1)
-        )
     } else {
-        format!(
-            "loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
-            (dur - 0.1).max(0.1)
-        )
+        let sfx_part = if !sfx_cues.is_empty() {
+            let mut terms = Vec::new();
+            for c in &sfx_cues {
+                let freq = match c.cue.as_str() {
+                    "ding" => 1046.0,
+                    "pop" => 520.0,
+                    _ => 240.0,
+                };
+                terms.push(format!(
+                    "0.07*sin(2*PI*{}*t)*between(t,{:.2},{:.2})",
+                    freq,
+                    c.at_sec,
+                    c.at_sec + 0.14
+                ));
+            }
+            format!(",aeval=val(0)+{}:c=same", terms.join("+"))
+        } else {
+            String::new()
+        };
+        if opts.denoise_audio {
+            format!(
+                "highpass=f=80,afftdn=nf=-25{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
+                sfx_part,
+                (dur - 0.1).max(0.1)
+            )
+        } else {
+            format!(
+                "aresample=async=1{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
+                sfx_part,
+                (dur - 0.1).max(0.1)
+            )
+        }
     };
 
     let abs_source = std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
@@ -608,4 +628,392 @@ pub async fn render_single_pass_clip(
 
     let qa = run_clip_qa_gate(&opts.clip_id, &out_mp4, dur, target_w, target_h, None, temp_dir).await?;
     Ok((out_mp4, Some(qa)))
+}
+
+fn resolve_fontfile_opt() -> String {
+    [
+        "C:\\Windows\\Fonts\\arialbd.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    .iter()
+    .find(|p| Path::new(p).exists())
+    .map(|p| format!("fontfile='{}':", p.replace('\\', "/").replace(':', "\\:")))
+    .unwrap_or_default()
+}
+
+pub fn build_edit_vf_chain(
+    target_w: u32,
+    target_h: u32,
+    ratio: &str,
+    effective_layout: &str,
+    dur: f64,
+    pass: &FastPassConfig,
+    tpl: &crate::pipeline::templates::TemplateDefinition,
+    fallback_hook: Option<&str>,
+    ass_filename: Option<&str>,
+) -> String {
+    let mut vf_chain = if ratio == "9:16" && effective_layout == "fit" {
+        format!(
+            "split=2[bg][fg];[bg]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},boxblur=16:2[bgb];[fg]scale={}:-2:force_original_aspect_ratio=decrease[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2,setsar=1",
+            target_w, target_h, target_w, target_h, target_w
+        )
+    } else if ratio == "9:16" {
+        format!(
+            "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
+            target_w, target_h, target_w, target_h
+        )
+    } else {
+        format!(
+            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+            target_w, target_h, target_w, target_h
+        )
+    };
+
+    if !pass.draft {
+        // 1. Punch-in zoom cues (or template auto-punch every ~9s on longer clips)
+        let do_zoom = pass.zoom_punch || tpl.zoom_punch;
+        if do_zoom {
+            let mut cues: Vec<(f64, f64)> = pass
+                .edit_plan
+                .as_ref()
+                .map(|p| {
+                    p.zoom_cues
+                        .iter()
+                        .map(|z| (z.at_sec, z.duration_sec.unwrap_or(1.8)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if cues.is_empty() && tpl.zoom_punch && dur > 5.0 {
+                cues.push((0.0, 2.2));
+                if dur > 14.0 {
+                    cues.push((dur * 0.45, 2.0));
+                }
+            }
+            if !cues.is_empty() {
+                let conds: Vec<String> = cues
+                    .iter()
+                    .take(4)
+                    .map(|(s, d)| format!("between(t\\,{:.2}\\,{:.2})", s.max(0.0), (s + d).min(dur)))
+                    .collect();
+                vf_chain.push_str(&format!(
+                    ",scale=w='trunc(iw*if({}\\,1.08\\,1.0)/2)*2':h='trunc(ih*if({}\\,1.08\\,1.0)/2)*2':eval=frame,crop={}:{}",
+                    conds.join("+"),
+                    conds.join("+"),
+                    target_w,
+                    target_h
+                ));
+            }
+        }
+
+        // 2. Color grade
+        let grade = pass
+            .edit_plan
+            .as_ref()
+            .and_then(|p| p.color_grade.as_deref())
+            .unwrap_or(if pass.color_grade != "clean" {
+                pass.color_grade.as_str()
+            } else {
+                tpl.color_grade.as_str()
+            });
+        match grade {
+            "vivid" => vf_chain.push_str(",eq=contrast=1.06:saturation=1.18"),
+            "warm" => vf_chain.push_str(",colorbalance=rs=0.04:gs=0.01:bs=-0.04"),
+            "cinematic" => vf_chain.push_str(",eq=contrast=1.08:saturation=0.95"),
+            "mono" => vf_chain.push_str(",hue=s=0"),
+            _ => {}
+        }
+
+        // 3. Fade in transition
+        if (pass.fade_transitions || tpl.fade_transitions) && dur >= 3.0 {
+            vf_chain.push_str(",fade=t=in:st=0:d=0.18");
+        }
+
+        // 4. Progress bar (accented with template highlight color)
+        let show_bar = pass
+            .edit_plan
+            .as_ref()
+            .and_then(|p| p.progress_bar)
+            .unwrap_or(pass.progress_bar || tpl.progress_bar);
+        if show_bar {
+            vf_chain.push_str(&format!(
+                ",drawbox=x=0:y=ih-10:w='iw*min(1\\,t/{:.2})':h=10:color={}:t=fill",
+                dur.max(1.0),
+                tpl.highlight_hex
+            ));
+        }
+
+        // 5. Hook card (first 2.8s)
+        let hook_str = pass
+            .edit_plan
+            .as_ref()
+            .and_then(|p| p.hook_text.as_deref())
+            .or(fallback_hook)
+            .unwrap_or("");
+        if !hook_str.trim().is_empty() && (tpl.hook_card || pass.edit_plan.as_ref().and_then(|p| p.hook_text.as_ref()).is_some()) {
+            let escaped = escape_drawtext(hook_str.trim());
+            let fontfile = resolve_fontfile_opt();
+            let hook_fs = ((target_w as f64 / 1080.0) * 44.0).round().clamp(20.0, 52.0) as i32;
+            let hook_y = ((target_h as f64) * 0.14).round() as i32;
+            vf_chain.push_str(&format!(
+                ",drawtext={}text='{}':fontsize={}:fontcolor={}:borderw=3:bordercolor={}:box=1:boxcolor=black@0.76:boxborderw=10:x=(w-text_w)/2:y={}:enable='between(t,0,2.8)'",
+                fontfile, escaped, hook_fs, tpl.primary_hex, tpl.stroke_hex, hook_y
+            ));
+        }
+
+        // 6. Optional Lower-third speaker bar (1.2s..4.8s)
+        if let Some(lt) = pass
+            .edit_plan
+            .as_ref()
+            .and_then(|p| p.lower_third_name.as_deref())
+            .filter(|s| !s.trim().is_empty())
+        {
+            let escaped = escape_drawtext(lt.trim());
+            let fontfile = resolve_fontfile_opt();
+            let lt_fs = ((target_w as f64 / 1080.0) * 34.0).round().clamp(16.0, 40.0) as i32;
+            let lt_y = ((target_h as f64) * 0.65).round() as i32;
+            vf_chain.push_str(&format!(
+                ",drawtext={}text='{}':fontsize={}:fontcolor={}:box=1:boxcolor=black@0.82:boxborderw=10:x=32:y={}:enable='between(t,1.2,4.8)'",
+                fontfile, escaped, lt_fs, tpl.highlight_hex, lt_y
+            ));
+        }
+    }
+
+    if let Some(ass_name) = ass_filename {
+        if Path::new("C:\\Windows\\Fonts").exists() {
+            vf_chain.push_str(&format!(",ass='{}':fontsdir='C\\:/Windows/Fonts'", ass_name));
+        } else {
+            vf_chain.push_str(&format!(",ass='{}'", ass_name));
+        }
+    }
+    vf_chain
+}
+
+/// Render a single pixel-exact preview JPG using FFmpeg with full template/EditPlan filtergraph.
+pub async fn render_exact_preview_frame(
+    source_video: &Path,
+    out_jpg: &Path,
+    temp_dir: &Path,
+    clip_start: f64,
+    clip_dur: f64,
+    at_offset_sec: f64,
+    words: &[DeepgramWord],
+    opts: &ShortsRenderOptions,
+    pass: &FastPassConfig,
+) -> Result<()> {
+    tokio::fs::create_dir_all(temp_dir).await?;
+    if let Some(p) = out_jpg.parent() {
+        tokio::fs::create_dir_all(p).await?;
+    }
+    let (target_w, target_h) = output_dimensions(&opts.ratio);
+    let target_w = target_w.max(360);
+    let target_h = target_h.max(360);
+    let offset = at_offset_sec.clamp(0.1, (clip_dur - 0.1).max(0.2));
+
+    let ass_filename = format!("pf_{}.ass", uuid::Uuid::new_v4());
+    let ass_path = temp_dir.join(&ass_filename);
+    let clip_word_refs: Vec<&DeepgramWord> = words
+        .iter()
+        .filter(|w| w.end >= clip_start && w.start <= clip_start + clip_dur)
+        .collect();
+    let resolved_tpl = pass
+        .edit_plan
+        .as_ref()
+        .map(|p| resolve_template_with_intensity(&p.template_id, &p.intensity))
+        .unwrap_or_else(|| resolve_template_with_intensity(&opts.caption_style, "balanced"));
+
+    let ass_ok = if !clip_word_refs.is_empty() {
+        let ass_content = if let Some(ref plan) = pass.edit_plan {
+            build_ass_from_edit_plan(
+                &clip_word_refs,
+                clip_start,
+                plan,
+                clip_dur,
+                target_w,
+                target_h,
+                None,
+            )
+        } else {
+            let style = get_caption_style(&opts.caption_style, &opts.font_family, opts.font_size.max(42), "#FFFFFF");
+            build_ass_content(
+                &clip_word_refs,
+                clip_start,
+                &style,
+                opts.hook_text.as_deref(),
+                clip_dur,
+                target_w,
+                target_h,
+            )
+        };
+        tokio::fs::write(&ass_path, &ass_content).await.is_ok()
+    } else {
+        false
+    };
+
+    let vf_chain = build_edit_vf_chain(
+        target_w,
+        target_h,
+        &opts.ratio,
+        if opts.layout == "auto" { resolved_tpl.default_layout.as_str() } else { opts.layout.as_str() },
+        clip_dur,
+        pass,
+        &resolved_tpl,
+        opts.hook_text.as_deref(),
+        if ass_ok && ass_path.exists() { Some(ass_filename.as_str()) } else { None },
+    );
+
+    let abs_source = std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
+    let abs_out = if out_jpg.is_absolute() {
+        out_jpg.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(out_jpg)
+    };
+    let seek = (clip_start - pass.local_offset + offset).max(0.0);
+    let out = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-ss",
+            &format!("{:.3}", seek),
+            "-i",
+            abs_source.to_str().unwrap_or_default(),
+            "-frames:v",
+            "1",
+            "-vf",
+            &vf_chain,
+            "-q:v",
+            "2",
+            abs_out.to_str().unwrap_or_default(),
+        ])
+        .current_dir(temp_dir)
+        .output()
+        .await?;
+    let _ = tokio::fs::remove_file(&ass_path).await;
+    if !out.status.success() || !out_jpg.exists() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        anyhow::bail!("Preview frame render failed: {}", err.lines().last().unwrap_or("ffmpeg error"));
+    }
+    Ok(())
+}
+
+/// Render a short synthetic preview sample MP4 + JPG for any template ID + intensity (used by Gallery / Lab).
+pub async fn render_template_sample_clip(
+    template_id: &str,
+    intensity: &str,
+    out_mp4: &Path,
+    out_jpg: &Path,
+    temp_dir: &Path,
+) -> Result<()> {
+    tokio::fs::create_dir_all(temp_dir).await?;
+    if let Some(p) = out_mp4.parent() {
+        tokio::fs::create_dir_all(p).await?;
+    }
+    let tpl = resolve_template_with_intensity(template_id, intensity);
+    let plan = EditPlan {
+        template_id: tpl.id.clone(),
+        intensity: intensity.to_string(),
+        hook_text: Some(tpl.name.to_uppercase()),
+        lower_third_name: if tpl.lower_third { Some("FRAMELY EDITOR".into()) } else { None },
+        emphasis_words: vec![crate::pipeline::templates::EmphasisCue {
+            word: "FRAMELY".into(),
+            at_sec: Some(0.8),
+            color_hex: Some(tpl.highlight_hex.clone()),
+            scale_pct: Some(124),
+        }],
+        zoom_cues: Vec::new(),
+        sfx_cues: Vec::new(),
+        broll_queries: Vec::new(),
+        music_mood: Some(tpl.music_mood.clone()),
+        transition: Some("fade".into()),
+        color_grade: Some(tpl.color_grade.clone()),
+        profanity_mask: false,
+        trim_silences: false,
+        auto_emoji: false,
+        progress_bar: Some(tpl.progress_bar),
+    };
+    let sample_words = vec![
+        DeepgramWord { word: "THIS".into(), punctuated_word: Some("This".into()), start: 0.1, end: 0.45, confidence: 1.0, speaker: None },
+        DeepgramWord { word: "IS".into(), punctuated_word: Some("is".into()), start: 0.45, end: 0.75, confidence: 1.0, speaker: None },
+        DeepgramWord { word: "FRAMELY".into(), punctuated_word: Some("FRAMELY".into()), start: 0.75, end: 1.35, confidence: 1.0, speaker: None },
+        DeepgramWord { word: "STUDIO".into(), punctuated_word: Some("studio".into()), start: 1.35, end: 1.85, confidence: 1.0, speaker: None },
+        DeepgramWord { word: "QUALITY".into(), punctuated_word: Some("quality".into()), start: 1.85, end: 2.35, confidence: 1.0, speaker: None },
+    ];
+    let refs: Vec<&DeepgramWord> = sample_words.iter().collect();
+    let ass_filename = format!("tpl_sample_{}.ass", uuid::Uuid::new_v4());
+    let ass_path = temp_dir.join(&ass_filename);
+    let ass_content = build_ass_from_edit_plan(&refs, 0.0, &plan, 2.5, 540, 960, Some(30));
+    tokio::fs::write(&ass_path, &ass_content).await?;
+
+    let pass = FastPassConfig {
+        draft: false,
+        local_offset: 0.0,
+        encoder: "libx264".into(),
+        threads: 2,
+        run_qa: false,
+        zoom_punch: tpl.zoom_punch,
+        fade_transitions: tpl.fade_transitions,
+        progress_bar: tpl.progress_bar,
+        color_grade: tpl.color_grade.clone(),
+        edit_plan: Some(plan),
+    };
+    let vf_chain = build_edit_vf_chain(
+        540,
+        960,
+        "9:16",
+        "full",
+        2.5,
+        &pass,
+        &tpl,
+        Some(&tpl.name),
+        Some(&ass_filename),
+    );
+    let abs_mp4 = if out_mp4.is_absolute() {
+        out_mp4.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(out_mp4)
+    };
+    let abs_jpg = if out_jpg.is_absolute() {
+        out_jpg.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(out_jpg)
+    };
+    let out = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=#1A1D24:s=540x960:d=2.5:r=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo:d=2.5",
+            "-vf",
+            &vf_chain,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            abs_mp4.to_str().unwrap_or_default(),
+        ])
+        .current_dir(temp_dir)
+        .output()
+        .await?;
+    let _ = tokio::fs::remove_file(&ass_path).await;
+    if !out.status.success() || !out_mp4.exists() {
+        anyhow::bail!("Template preview render failed");
+    }
+    let _ = tokio::process::Command::new("ffmpeg")
+        .args(["-y", "-ss", "1.0", "-i", abs_mp4.to_str().unwrap_or_default(), "-frames:v", "1", "-q:v", "2", abs_jpg.to_str().unwrap_or_default()])
+        .output()
+        .await;
+    Ok(())
 }

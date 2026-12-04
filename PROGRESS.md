@@ -79,6 +79,14 @@
   - **73-min video:** `240.3s` final (vs `>602s` timeout at 3 clips, **>=2.5x**), first draft at `75.7s`, **15/15** clips.
   - **1h56m (2-hour) video:** `421.4s` final (vs `>903s` timeout at 9 clips, **>=2.1x**), first draft at `151.3s`, **30/30** distinct clips.
 
+### Step K (Real Editing Engine: 30+ Templates, EditPlan, Template Lab & Bulk Edit)
+- **30 Built-in Templates + `EditPlan` Validator (`templates.rs`, `caption.rs`, `shorts_render.rs`, `LICENSES/ASSETS.md`):**
+  - Added 30 templates across 10 categories with `Clean` / `Balanced` / `Hyped` intensity scaling (`resolve_template_with_intensity`) and safe `validate_edit_plan`.
+  - Extended `caption.rs` & `shorts_render.rs` with `karaoke_pop`, `bounce`, `shake`, `typewriter`, `slide_fade`, emphasis word boost, profanity masking, punch-in zoom cues, color grades (`clean|warm|cinematic|vivid|mono`), fade transitions, proportional hook cards, lower-thirds, progress bar, synthesized SFX cues, `-14 LUFS` audio, and pixel-exact `render_exact_preview_frame`.
+- **Template Gallery, Template Lab, Bulk Edit & Edit Director (`api_v1.rs`, `brain_mcp.rs`, `TemplateGalleryModal.tsx`, `Task.tsx`, `ClipEditor.tsx`):**
+  - Added `GET/POST /api/v1/templates`, `/api/v1/templates/{id}/preview`, `POST /api/v1/templates/extract-lab` (style-only extraction, 64 MB limit), `POST /api/v1/tasks/{id}/bulk-edit` (re-renders from cached source + `AI chooses` option), `undo-edit`, `preview-frame`, and `framely_edit_direction_prepare` / `framely_edit_direction_commit` MCP tools.
+- Verified `cargo test -p novaclip-worker --no-default-features` (`7/7`), `frontend` `tsc -b && vite build` (`7.73s`), and `tests/edit/run_step_k_tests.mjs` (**30+ templates across 10 categories**, 6 distinct golden renders in `docs/examples/template-*.{mp4,jpg}`, Template Lab extraction, MCP Edit Director, Bulk Edit from cache, pixel-exact preview frame, and Undo).
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.

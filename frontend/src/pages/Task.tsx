@@ -15,7 +15,8 @@ import {
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { createTaskSSE } from "@/lib/sse";
-import { Badge, Button, Card, EmptyState, Modal, ProgressBar, ScoreBadge, Select, Skeleton, Tabs } from "@/ui";
+import { TemplateGalleryModal, type TemplateDef } from "@/components/TemplateGalleryModal";
+import { Badge, Button, Card, EmptyState, Input, Modal, ProgressBar, ScoreBadge, Select, Skeleton, Tabs } from "@/ui";
 
 export interface ClipItem {
   id: string;
@@ -94,6 +95,14 @@ export default function TaskPage() {
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishPlatforms, setPublishPlatforms] = useState<string[]>(["youtube"]);
   const [publishing, setPublishing] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [bulkTemplate, setBulkTemplate] = useState<string>("framely-brutal-pink");
+  const [bulkIntensity, setBulkIntensity] = useState<"clean" | "balanced" | "hyped">("balanced");
+  const [letAiChoose, setLetAiChoose] = useState(false);
+  const [brandOpen, setBrandOpen] = useState(false);
+  const [brandFont, setBrandFont] = useState(() => localStorage.getItem("framely_brand_font") || "SpaceGrotesk-Bold");
+  const [brandLowerThird, setBrandLowerThird] = useState("");
+  const [applyingBulk, setApplyingBulk] = useState(false);
   const startedAtRef = useRef<number>(Date.now());
 
   const fetchTask = async () => {
@@ -498,6 +507,113 @@ export default function TaskPage() {
       </div>
 
       {/* Clips Tab */}
+      {activeTab === "clips" && sortedClips.length > 0 && (
+        <div
+          style={{
+            marginBottom: "16px",
+            padding: "12px 14px",
+            border: "var(--fr-border)",
+            backgroundColor: "var(--fr-cream)",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "10px",
+          }}
+        >
+          <Button variant="secondary" size="sm" onClick={() => setGalleryOpen(true)}>
+            Template: {bulkTemplate}
+          </Button>
+          <div style={{ display: "inline-flex", border: "var(--fr-border-thin)" }}>
+            {(["clean", "balanced", "hyped"] as const).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => setBulkIntensity(lvl)}
+                style={{
+                  padding: "6px 10px",
+                  border: "none",
+                  borderRight: lvl !== "hyped" ? "var(--fr-border-thin)" : "none",
+                  backgroundColor: bulkIntensity === lvl ? "var(--fr-pink)" : "transparent",
+                  color: "var(--fr-black)",
+                  fontWeight: 700,
+                  fontSize: "0.75rem",
+                  textTransform: "uppercase",
+                  cursor: "pointer",
+                }}
+              >
+                {lvl}
+              </button>
+            ))}
+          </div>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.85rem", fontWeight: 600, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={letAiChoose}
+              onChange={(e) => setLetAiChoose(e.target.checked)}
+              style={{ width: "16px", height: "16px", accentColor: "var(--fr-pink)" }}
+            />
+            AI chooses
+          </label>
+          <Button variant="ghost" size="sm" onClick={() => setBrandOpen((b) => !b)}>
+            Brand kit
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={applyingBulk}
+            onClick={async () => {
+              if (!task) return;
+              setApplyingBulk(true);
+              try {
+                const clipIds = selectMode && selectedIds.size > 0 ? Array.from(selectedIds) : undefined;
+                const res = await api.bulkEditTask(task.id, {
+                  template_id: bulkTemplate,
+                  intensity: bulkIntensity,
+                  let_ai_choose: letAiChoose,
+                  brand_kit: { font_family: brandFont, lower_third_name: brandLowerThird || undefined },
+                  clip_ids: clipIds,
+                });
+                toast.success(`Updated ${res.updated_count} clip(s) cleanly from cache`);
+                fetchTask();
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Bulk edit failed");
+              } finally {
+                setApplyingBulk(false);
+              }
+            }}
+          >
+            {applyingBulk ? "Applying..." : selectMode && selectedIds.size > 0 ? `Apply to ${selectedIds.size}` : "Apply to all"}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={async () => {
+              if (!task || sortedClips.length === 0) return;
+              const targetId = selectMode && selectedIds.size > 0 ? Array.from(selectedIds)[0] : sortedClips[0].id;
+              try {
+                await api.undoClipEdit(task.id, targetId);
+                toast.success("Reverted edit plan");
+                fetchTask();
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Nothing to undo");
+              }
+            }}
+          >
+            Undo
+          </Button>
+          {brandOpen && (
+            <div style={{ width: "100%", display: "flex", gap: "10px", paddingTop: "8px", borderTop: "var(--fr-border-thin)", flexWrap: "wrap" }}>
+              <div style={{ width: "180px" }}>
+                <Input label="Brand font" value={brandFont} onChange={(e) => setBrandFont(e.target.value)} />
+              </div>
+              <div style={{ width: "220px" }}>
+                <Input label="Lower-third label" value={brandLowerThird} onChange={(e) => setBrandLowerThird(e.target.value)} placeholder="@yourhandle" />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === "clips" && task.quality_bar_note && (
         <div
           style={{
@@ -720,6 +836,12 @@ export default function TaskPage() {
           </Button>
         </div>
       </Modal>
+      <TemplateGalleryModal
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        selectedId={bulkTemplate}
+        onSelect={(tpl: TemplateDef) => setBulkTemplate(tpl.id)}
+      />
     </main>
   );
 }

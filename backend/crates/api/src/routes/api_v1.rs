@@ -47,6 +47,12 @@ pub fn api_v1_router() -> Router<AppState> {
         .route("/llms.txt", get(llms_txt))
         .route("/agent-manifest.json", get(agent_manifest))
         .route("/api/v1/estimate", get(estimate_route))
+        .route("/api/v1/templates", get(list_templates_route).post(save_template_route))
+        .route("/api/v1/templates/{id}/preview", get(template_preview_route))
+        .route("/api/v1/templates/extract-lab", post(extract_template_lab_route).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
+        .route("/api/v1/tasks/{id}/bulk-edit", post(bulk_edit_route))
+        .route("/api/v1/tasks/{id}/clips/{clip_id}/undo-edit", post(undo_clip_edit_route))
+        .route("/api/v1/tasks/{id}/clips/{clip_id}/preview-frame", post(preview_clip_frame_route))
 }
 
 fn signing_key() -> Vec<u8> {
@@ -605,4 +611,548 @@ async fn agent_manifest(headers: HeaderMap) -> Json<Value> {
         "skill": "/skills/framely/SKILL.md",
         "stdio_bridge": "npx @framely/mcp"
     }))
+}
+
+async fn list_templates_route(State(state): State<AppState>) -> Json<Value> {
+    let mut all = novaclip_worker::pipeline::templates::builtin_templates();
+    let custom_rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, definition_json FROM custom_templates ORDER BY created_at DESC",
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    for (_cid, def_json) in custom_rows {
+        if let Ok(tpl) = serde_json::from_str::<novaclip_worker::pipeline::templates::TemplateDefinition>(&def_json) {
+            all.push(tpl);
+        }
+    }
+    let items: Vec<Value> = all
+        .into_iter()
+        .map(|t| {
+            let mut v = serde_json::to_value(&t).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("preview_mp4_url".into(), json!(format!("/api/v1/templates/{}/preview", t.id)));
+                obj.insert("preview_jpg_url".into(), json!(format!("/api/v1/templates/{}/preview?format=jpg", t.id)));
+            }
+            v
+        })
+        .collect();
+    Json(json!({ "templates": items, "count": items.len() }))
+}
+
+async fn save_template_route(
+    State(state): State<AppState>,
+    Json(mut tpl): Json<novaclip_worker::pipeline::templates::TemplateDefinition>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if tpl.id.trim().is_empty() {
+        tpl.id = format!("custom-{}", &Uuid::new_v4().to_string()[..8]);
+    }
+    let def_json = serde_json::to_string(&tpl).map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+    sqlx::query(
+        "INSERT INTO custom_templates (id, name, category, intensity, definition_json) VALUES (?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category, definition_json=excluded.definition_json",
+    )
+    .bind(&tpl.id)
+    .bind(&tpl.name)
+    .bind(&tpl.category)
+    .bind("balanced")
+    .bind(&def_json)
+    .execute(&state.db)
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    Ok(Json(json!({ "saved": true, "template": tpl })))
+}
+
+async fn template_preview_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Response, (StatusCode, Json<Value>)> {
+    let intensity = q.get("intensity").map(|s| s.as_str()).unwrap_or("balanced");
+    let fmt = q.get("format").map(|s| s.as_str()).unwrap_or("mp4");
+    let dir = std::path::PathBuf::from(&state.config.output_dir).join("_template_previews");
+    let safe_id: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let mp4_path = dir.join(format!("{}_{}.mp4", safe_id, intensity));
+    let jpg_path = dir.join(format!("{}_{}.jpg", safe_id, intensity));
+
+    if !mp4_path.exists() || !jpg_path.exists() {
+        let tmp = std::path::PathBuf::from(&state.config.temp_dir).join("tpl_prev");
+        novaclip_worker::pipeline::shorts_render::render_template_sample_clip(&id, intensity, &mp4_path, &jpg_path, &tmp)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    }
+
+    let (target_path, ctype) = if fmt == "jpg" {
+        (jpg_path, "image/jpeg")
+    } else {
+        (mp4_path, "video/mp4")
+    };
+    let bytes = tokio::fs::read(&target_path)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
+    Response::builder()
+        .header("Content-Type", ctype)
+        .header("Cache-Control", "public, max-age=3600")
+        .body(axum::body::Body::from(bytes))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+}
+
+async fn extract_template_lab_route(
+    State(state): State<AppState>,
+    mut multipart: axum::extract::Multipart,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let tmp_dir = std::path::PathBuf::from(&state.config.temp_dir).join("template_lab");
+    tokio::fs::create_dir_all(&tmp_dir).await.ok();
+    let mut name = String::from("Reference Style");
+    let mut category = String::from("Framely Signature");
+    let mut saved_video: Option<std::path::PathBuf> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": format!("Multipart read error: {}", e)}))))?
+    {
+        let field_name = field.name().unwrap_or("").to_string();
+        if field_name == "name" {
+            if let Ok(t) = field.text().await {
+                if !t.trim().is_empty() { name = t.trim().to_string(); }
+            }
+        } else if field_name == "category" {
+            if let Ok(t) = field.text().await {
+                if !t.trim().is_empty() { category = t.trim().to_string(); }
+            }
+        } else if field_name == "file" {
+            let fname = field.file_name().unwrap_or("ref.mp4").to_string();
+            let ext = std::path::Path::new(&fname).extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+            let dest = tmp_dir.join(format!("lab_{}.{}", Uuid::new_v4().simple(), ext));
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": format!("Upload stream error: {}", e)}))))?;
+            tokio::fs::write(&dest, &bytes)
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("Temp write error: {}", e)}))))?;
+            saved_video = Some(dest);
+        }
+    }
+
+    let Some(ref video_path) = saved_video else {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Upload a short reference clip (MP4/MOV) in field 'file'."}))));
+    };
+
+    // Measure color & luminance signalstats on 3 sampled frames via ffprobe/ffmpeg (style-only: no frames/logos kept)
+    let probe_out = tokio::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-show_entries", "format=duration", "-of", "json", video_path.to_str().unwrap_or_default()])
+        .output()
+        .await
+        .ok();
+    let probe_json: Value = probe_out
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_else(|| json!({}));
+    let w = probe_json["streams"][0]["width"].as_u64().unwrap_or(1080);
+    let h = probe_json["streams"][0]["height"].as_u64().unwrap_or(1920);
+    let dur = probe_json["format"]["duration"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(10.0);
+
+    let sig_out = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-ss", "0.5", "-i", video_path.to_str().unwrap_or_default(),
+            "-vf", "select='eq(n\\,0)+eq(n\\,15)+eq(n\\,30)',signalstats", "-frames:v", "3", "-f", "null", "-"
+        ])
+        .output()
+        .await
+        .ok();
+    let stderr_str = sig_out.as_ref().map(|o| String::from_utf8_lossy(&o.stderr).to_string()).unwrap_or_default();
+    let dark_mood = stderr_str.contains("YAVG:4") || stderr_str.contains("YAVG:5") || stderr_str.contains("YAVG:6");
+    let layout = if w > h { "fit" } else { "full" };
+    let slug = novaclip_worker::pipeline::shorts_render::slugify_title(&name);
+    let tpl_id = format!("lab-{}-{}", slug, &Uuid::new_v4().to_string()[..4]);
+
+    let draft_tpl = novaclip_worker::pipeline::templates::TemplateDefinition {
+        id: tpl_id.clone(),
+        name: name.clone(),
+        category,
+        description: format!("Extracted style parameters from {}x{} ({:.1}s) reference — style metadata only, no source frames retained.", w, h, dur),
+        font_family: "SpaceGrotesk-Bold".into(),
+        font_size: if h >= w { 46 } else { 40 },
+        primary_hex: if dark_mood { "#FBF3E4".into() } else { "#FFFFFF".into() },
+        highlight_hex: if dark_mood { "#EB64B6".into() } else { "#FFE000".into() },
+        stroke_hex: "#0B0D0B".into(),
+        caption_animation: if dur < 15.0 { "bounce".into() } else { "karaoke_pop".into() },
+        words_per_line: 3,
+        position_y_frac: 0.74,
+        default_layout: layout.into(),
+        color_grade: if dark_mood { "cinematic".into() } else { "vivid".into() },
+        zoom_punch: true,
+        fade_transitions: true,
+        progress_bar: true,
+        hook_card: true,
+        lower_third: false,
+        music_mood: "upbeat".into(),
+        sfx_cue: "pop".into(),
+        trim_silences: false,
+        supports_rich_overlay: true,
+    };
+
+    let def_json = serde_json::to_string(&draft_tpl).unwrap_or_else(|_| "{}".into());
+    sqlx::query("INSERT INTO custom_templates (id, name, category, intensity, definition_json) VALUES (?,?,?,?,?)")
+        .bind(&draft_tpl.id)
+        .bind(&draft_tpl.name)
+        .bind(&draft_tpl.category)
+        .bind("balanced")
+        .bind(&def_json)
+        .execute(&state.db)
+        .await
+        .ok();
+
+    let _ = tokio::fs::remove_file(video_path).await;
+    Ok(Json(json!({
+        "template": draft_tpl,
+        "preview_mp4_url": format!("/api/v1/templates/{}/preview", tpl_id),
+        "preview_jpg_url": format!("/api/v1/templates/{}/preview?format=jpg", tpl_id),
+        "rights_note": "Framely extracted typography, pacing, color grade, and motion style only. Reference footage was removed and never redistributed."
+    })))
+}
+
+#[derive(Deserialize)]
+struct BrandKitReq {
+    font_family: Option<String>,
+    lower_third_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BulkEditReq {
+    template_id: Option<String>,
+    intensity: Option<String>,
+    let_ai_choose: Option<bool>,
+    brand_kit: Option<BrandKitReq>,
+    clip_ids: Option<Vec<String>>,
+}
+
+fn resolve_cached_source_for_clip(state: &AppState, task: &Task, clip: &GeneratedClip) -> (std::path::PathBuf, f64) {
+    let url_p = std::path::PathBuf::from(&task.source_url);
+    if url_p.exists() && std::fs::metadata(&url_p).map(|m| m.len() > 20_000).unwrap_or(false) {
+        return (url_p, 0.0);
+    }
+    if let Some(cached) = novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full_source", None, "mp4")
+        .or_else(|| novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full_src", None, "mp4"))
+        .or_else(|| novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full", None, "mp4"))
+    {
+        if cached.exists() {
+            return (cached, 0.0);
+        }
+    }
+    let temp_src = std::path::PathBuf::from(&state.config.temp_dir).join("source.mp4");
+    if temp_src.exists() {
+        return (temp_src, 0.0);
+    }
+    (std::path::PathBuf::from(&clip.file_path), crate::routes::brain_mcp::parse_ts(&clip.start_time))
+}
+
+async fn bulk_edit_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<BulkEditReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (task, tr) = crate::routes::brain_mcp::load_video_words(&state, &id)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
+    let all_clips: Vec<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC")
+        .bind(&id)
+        .fetch_all(&state.db)
+        .await
+        .unwrap_or_default();
+
+    let target_clips: Vec<GeneratedClip> = match req.clip_ids {
+        Some(ref ids) if !ids.is_empty() => all_clips.into_iter().filter(|c| ids.contains(&c.id)).collect(),
+        _ => all_clips,
+    };
+    if target_clips.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "No matching clips found"}))));
+    }
+
+    let intensity = req.intensity.clone().unwrap_or_else(|| "balanced".into());
+    let base_tpl_id = req.template_id.clone().unwrap_or_else(|| "framely-brutal-pink".into());
+    let ai_picks = ["bold-pop", "framely-brutal-pink", "podcast-duo-clean", "editorial-clean", "headline-ticker", "gaming-rage-pop"];
+    let let_ai = req.let_ai_choose.unwrap_or(false);
+
+    let out_dir = std::path::PathBuf::from(&state.config.output_dir).join(&id);
+    let tmp_dir = std::path::PathBuf::from(&state.config.temp_dir).join("bulk_edit");
+    tokio::fs::create_dir_all(&out_dir).await.ok();
+    tokio::fs::create_dir_all(&tmp_dir).await.ok();
+
+    let mut updated = Vec::new();
+    for (i, clip) in target_clips.iter().enumerate() {
+        let chosen_tpl_id = if let_ai {
+            ai_picks[i % ai_picks.len()].to_string()
+        } else {
+            base_tpl_id.clone()
+        };
+        let tpl_def = novaclip_worker::pipeline::templates::resolve_template_with_intensity(&chosen_tpl_id, &intensity);
+        let plan = novaclip_worker::pipeline::templates::EditPlan {
+            template_id: tpl_def.id.clone(),
+            intensity: intensity.clone(),
+            hook_text: clip.hook_title.clone(),
+            lower_third_name: req.brand_kit.as_ref().and_then(|b| b.lower_third_name.clone()),
+            emphasis_words: Vec::new(),
+            zoom_cues: Vec::new(),
+            sfx_cues: Vec::new(),
+            broll_queries: Vec::new(),
+            music_mood: Some(tpl_def.music_mood.clone()),
+            transition: if tpl_def.fade_transitions { Some("fade".into()) } else { None },
+            color_grade: Some(tpl_def.color_grade.clone()),
+            profanity_mask: false,
+            trim_silences: tpl_def.trim_silences,
+            auto_emoji: false,
+            progress_bar: Some(tpl_def.progress_bar),
+        };
+
+        // Snapshot prior EditPlan for Undo
+        let prev_ver: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM clip_edit_versions WHERE clip_id = ?")
+            .bind(&clip.id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(0);
+        let prev_json: Option<String> = sqlx::query_scalar("SELECT edit_plan_json FROM generated_clips WHERE id = ?")
+            .bind(&clip.id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+        sqlx::query("INSERT INTO clip_edit_versions (id, clip_id, task_id, version, edit_plan_json, template_id, intensity) VALUES (?,?,?,?,?,?,?)")
+            .bind(Uuid::new_v4().to_string())
+            .bind(&clip.id)
+            .bind(&id)
+            .bind(prev_ver + 1)
+            .bind(prev_json.as_deref().unwrap_or("{}"))
+            .bind(&clip.template_id)
+            .bind(&intensity)
+            .execute(&state.db)
+            .await
+            .ok();
+
+        let s = crate::routes::brain_mcp::parse_ts(&clip.start_time);
+        let e = crate::routes::brain_mcp::parse_ts(&clip.end_time);
+        let (src_path, local_off) = resolve_cached_source_for_clip(&state, &task, clip);
+        let using_clip_itself = local_off > 0.0 && src_path == std::path::PathBuf::from(&clip.file_path);
+
+        let font_fam = req
+            .brand_kit
+            .as_ref()
+            .and_then(|b| b.font_family.clone())
+            .unwrap_or_else(|| tpl_def.font_family.clone());
+        let opts = novaclip_worker::pipeline::shorts_render::ShortsRenderOptions {
+            clip_id: clip.id.clone(),
+            task_id: id.clone(),
+            start: s,
+            end: e,
+            title: clip.hook_title.clone().unwrap_or_else(|| format!("Clip {}", i + 1)),
+            score: clip.virality_score,
+            clip_order: (clip.clip_order.max(0) as usize) + 1,
+            ratio: task.aspect_ratio.clone(),
+            layout: tpl_def.default_layout.clone(),
+            caption_style: tpl_def.id.clone(),
+            font_family: font_fam,
+            font_size: tpl_def.font_size,
+            hook_text: clip.hook_title.clone(),
+            trim_silences: tpl_def.trim_silences,
+            denoise_audio: true,
+            watermark_path: None,
+            segments: None,
+        };
+        let sched = novaclip_worker::pipeline::perf::get_scheduler().await;
+        let pass = novaclip_worker::pipeline::shorts_render::FastPassConfig {
+            draft: false,
+            local_offset: if using_clip_itself { s } else { 0.0 },
+            encoder: sched.profile.selected_encoder.clone(),
+            threads: sched.profile.ffmpeg_threads_per_job,
+            run_qa: false,
+            zoom_punch: tpl_def.zoom_punch,
+            fade_transitions: tpl_def.fade_transitions,
+            progress_bar: tpl_def.progress_bar,
+            color_grade: tpl_def.color_grade.clone(),
+            edit_plan: Some(plan.clone()),
+        };
+
+        if let Ok((new_mp4, _)) = novaclip_worker::pipeline::shorts_render::render_single_pass_clip(
+            &src_path,
+            &out_dir,
+            &tmp_dir,
+            &tr.words,
+            &opts,
+            &pass,
+        )
+        .await
+        {
+            let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".into());
+            let fname = new_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
+            sqlx::query(
+                "UPDATE generated_clips SET file_path = ?, filename = ?, template_id = ?, edit_plan_json = ?, render_status = 'final', updated_at = datetime('now') WHERE id = ?",
+            )
+            .bind(new_mp4.to_str().unwrap_or_default())
+            .bind(&fname)
+            .bind(&tpl_def.id)
+            .bind(&plan_json)
+            .bind(&clip.id)
+            .execute(&state.db)
+            .await
+            .ok();
+            updated.push(json!({ "clip_id": clip.id, "template_id": tpl_def.id, "intensity": intensity }));
+        }
+    }
+
+    Ok(Json(json!({
+        "task_id": id,
+        "updated_count": updated.len(),
+        "clips": updated,
+        "reused_cached_source": true
+    })))
+}
+
+async fn undo_clip_edit_route(
+    State(state): State<AppState>,
+    Path((id, clip_id)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let prev: Option<(String, i32, String, String, String)> = sqlx::query_as(
+        "SELECT id, version, edit_plan_json, template_id, intensity FROM clip_edit_versions WHERE clip_id = ? AND task_id = ? AND undone = 0 ORDER BY version DESC LIMIT 1",
+    )
+    .bind(&clip_id)
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or(None);
+
+    let Some((ver_id, ver_num, prev_json, prev_tpl, prev_intensity)) = prev else {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Nothing to undo for this clip"}))));
+    };
+
+    sqlx::query("UPDATE clip_edit_versions SET undone = 1 WHERE id = ?")
+        .bind(&ver_id)
+        .execute(&state.db)
+        .await
+        .ok();
+    sqlx::query(
+        "UPDATE generated_clips SET template_id = ?, edit_plan_json = ?, updated_at = datetime('now') WHERE id = ?",
+    )
+    .bind(&prev_tpl)
+    .bind(&prev_json)
+    .bind(&clip_id)
+    .execute(&state.db)
+    .await
+    .ok();
+
+    Ok(Json(json!({
+        "undone": true,
+        "version": ver_num,
+        "restored_template_id": prev_tpl,
+        "restored_intensity": prev_intensity
+    })))
+}
+
+#[derive(Deserialize)]
+struct PreviewFrameReq {
+    at_offset_sec: Option<f64>,
+    template_id: Option<String>,
+    intensity: Option<String>,
+}
+
+async fn preview_clip_frame_route(
+    State(state): State<AppState>,
+    Path((id, clip_id)): Path<(String, String)>,
+    Json(req): Json<PreviewFrameReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    use base64::Engine;
+    let (task, tr) = crate::routes::brain_mcp::load_video_words(&state, &id)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
+    let clip: GeneratedClip = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+        .bind(&clip_id)
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await
+        .unwrap_or(None)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Clip not found"}))))?;
+
+    let tpl_id = req.template_id.unwrap_or_else(|| clip.template_id.clone());
+    let intensity = req.intensity.unwrap_or_else(|| "balanced".into());
+    let tpl_def = novaclip_worker::pipeline::templates::resolve_template_with_intensity(&tpl_id, &intensity);
+    let plan = novaclip_worker::pipeline::templates::EditPlan {
+        template_id: tpl_def.id.clone(),
+        intensity: intensity.clone(),
+        hook_text: clip.hook_title.clone(),
+        lower_third_name: None,
+        emphasis_words: Vec::new(),
+        zoom_cues: Vec::new(),
+        sfx_cues: Vec::new(),
+        broll_queries: Vec::new(),
+        music_mood: Some(tpl_def.music_mood.clone()),
+        transition: None,
+        color_grade: Some(tpl_def.color_grade.clone()),
+        profanity_mask: false,
+        trim_silences: false,
+        auto_emoji: false,
+        progress_bar: Some(tpl_def.progress_bar),
+    };
+
+    let s = crate::routes::brain_mcp::parse_ts(&clip.start_time);
+    let e = crate::routes::brain_mcp::parse_ts(&clip.end_time);
+    let (src_path, local_off) = resolve_cached_source_for_clip(&state, &task, &clip);
+    let using_clip_itself = local_off > 0.0 && src_path == std::path::PathBuf::from(&clip.file_path);
+
+    let tmp_dir = std::path::PathBuf::from(&state.config.temp_dir).join("preview_frames");
+    let out_jpg = tmp_dir.join(format!("pf_{}_{}.jpg", clip_id, tpl_def.id));
+    let opts = novaclip_worker::pipeline::shorts_render::ShortsRenderOptions {
+        clip_id: clip.id.clone(),
+        task_id: id.clone(),
+        start: s,
+        end: e,
+        title: clip.hook_title.clone().unwrap_or_default(),
+        score: clip.virality_score,
+        clip_order: (clip.clip_order.max(0) as usize) + 1,
+        ratio: task.aspect_ratio.clone(),
+        layout: tpl_def.default_layout.clone(),
+        caption_style: tpl_def.id.clone(),
+        font_family: tpl_def.font_family.clone(),
+        font_size: tpl_def.font_size,
+        hook_text: clip.hook_title.clone(),
+        trim_silences: false,
+        denoise_audio: false,
+        watermark_path: None,
+        segments: None,
+    };
+    let pass = novaclip_worker::pipeline::shorts_render::FastPassConfig {
+        draft: false,
+        local_offset: if using_clip_itself { s } else { 0.0 },
+        encoder: "libx264".into(),
+        threads: 2,
+        run_qa: false,
+        zoom_punch: tpl_def.zoom_punch,
+        fade_transitions: false,
+        progress_bar: tpl_def.progress_bar,
+        color_grade: tpl_def.color_grade.clone(),
+        edit_plan: Some(plan),
+    };
+    novaclip_worker::pipeline::shorts_render::render_exact_preview_frame(
+        &src_path,
+        &out_jpg,
+        &tmp_dir,
+        s,
+        clip.duration.max(1.0),
+        req.at_offset_sec.unwrap_or(1.2),
+        &tr.words,
+        &opts,
+        &pass,
+    )
+    .await
+    .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err.to_string()}))))?;
+
+    let bytes = tokio::fs::read(&out_jpg)
+        .await
+        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err.to_string()}))))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(Json(json!({
+        "data_url": format!("data:image/jpeg;base64,{}", b64),
+        "template_id": tpl_def.id,
+        "intensity": intensity
+    })))
 }

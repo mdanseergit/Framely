@@ -21,6 +21,7 @@ pub mod brain;
 pub mod qa;
 pub mod shorts_render;
 pub mod perf;
+pub mod templates;
 
 use serde::{Deserialize, Serialize};
 

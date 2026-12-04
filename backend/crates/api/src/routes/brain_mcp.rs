@@ -39,7 +39,7 @@ fn fmt_sec(sec: f64) -> String {
     }
 }
 
-fn parse_ts(raw: &str) -> f64 {
+pub fn parse_ts(raw: &str) -> f64 {
     let parts: Vec<f64> = raw.split(':').filter_map(|p| p.trim().parse().ok()).collect();
     match parts.as_slice() {
         [m, s] => m * 60.0 + s,
@@ -66,11 +66,13 @@ pub fn brain_tool_defs() -> Vec<Value> {
         json!({"name":"framely_task_prepare","description":"Get bounded context & output JSON schema for judgment tasks (titles|hooks|summary|translate|social_captions|find_moments|broll_plan|chapters).","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"kind":{"type":"string"},"clip_id":{"type":"string"},"target_language":{"type":"string"},"max_tokens":{"type":"integer","default":2400}},"required":["video_id","kind"]}}),
         json!({"name":"framely_task_commit","description":"Commit validated judgment output (idempotent & versioned) for a prepare task.","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"kind":{"type":"string"},"idempotency_key":{"type":"string"},"payload":{"type":"object"}},"required":["video_id","kind","payload"]}}),
         json!({"name":"framely_undo_plan","description":"Undo the most recent committed brain plan version for a video/kind and restore prior version if any.","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"plan_kind":{"type":"string","default":"clip_plan"}},"required":["video_id"]}}),
+        json!({"name":"framely_edit_direction_prepare","description":"Get clip transcript, available editing templates, and EditPlan JSON schema for an agent or LLM to direct edits without re-downloading.","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"clip_id":{"type":"string"}},"required":["video_id","clip_id"]}}),
+        json!({"name":"framely_edit_direction_commit","description":"Commit a validated EditPlan for one clip (saves Undo version, updates template_id + edit_plan_json).","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"clip_id":{"type":"string"},"edit_plan":{"type":"object"}},"required":["video_id","clip_id","edit_plan"]}}),
         json!({"name":"framely_export_zip","description":"Bundle rendered clips, SRTs, thumbnails, and manifest.json into a clean ZIP archive.","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"export_dir":{"type":"string"}},"required":["video_id"]}})
     ]
 }
 
-async fn load_video_words(
+pub async fn load_video_words(
     state: &AppState,
     vid: &str,
 ) -> Result<(Task, TimestampedTranscript), String> {
@@ -210,6 +212,8 @@ pub async fn dispatch_brain_tool(
         "framely_task_prepare" => Some(handle_task_prepare(state, args).await),
         "framely_task_commit" => Some(handle_task_commit(state, ctx, args).await),
         "framely_undo_plan" => Some(handle_undo_plan(state, args).await),
+        "framely_edit_direction_prepare" => Some(handle_edit_direction_prepare(state, args).await),
+        "framely_edit_direction_commit" => Some(handle_edit_direction_commit(state, args).await),
         "framely_export_zip" => Some(handle_export_zip(state, ctx, args).await),
         _ => None,
     }
@@ -1035,5 +1039,103 @@ async fn handle_export_zip(
         "zip_path": zip_path.to_string_lossy(),
         "files_bundled": count,
         "download_url": format!("{}/tasks/{}/download-all", ctx.base_url, vid)
+    }))
+}
+
+async fn handle_edit_direction_prepare(state: &AppState, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let cid = args["clip_id"].as_str().ok_or_else(|| "clip_id required".to_string())?;
+    let clip: GeneratedClip = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+        .bind(cid)
+        .bind(vid)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Clip '{}' not found for video '{}'", cid, vid))?;
+
+    let (_, tr) = load_video_words(state, vid).await?;
+    let s = parse_ts(&clip.start_time);
+    let e = parse_ts(&clip.end_time);
+    let words: Vec<Value> = tr
+        .words
+        .iter()
+        .filter(|w| w.end >= s && w.start <= e)
+        .take(240)
+        .map(|w| json!({"word": w.punctuated_word.as_deref().unwrap_or(&w.word), "at_sec": (w.start - s).max(0.0)}))
+        .collect();
+    let templates_brief: Vec<Value> = novaclip_worker::pipeline::templates::builtin_templates()
+        .into_iter()
+        .map(|t| json!({"id": t.id, "category": t.category, "animation": t.caption_animation, "description": t.description}))
+        .collect();
+
+    Ok(json!({
+        "video_id": vid,
+        "clip_id": cid,
+        "duration": clip.duration,
+        "hook_title": clip.hook_title,
+        "transcript_text": clip.transcript_text,
+        "words": words,
+        "available_templates": templates_brief,
+        "output_schema": novaclip_worker::pipeline::templates::edit_plan_json_schema(),
+        "next_step": "Call framely_edit_direction_commit with video_id, clip_id, and validated edit_plan."
+    }))
+}
+
+async fn handle_edit_direction_commit(state: &AppState, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let cid = args["clip_id"].as_str().ok_or_else(|| "clip_id required".to_string())?;
+    let plan_val = args.get("edit_plan").ok_or_else(|| "edit_plan required".to_string())?;
+    let plan = novaclip_worker::pipeline::templates::validate_edit_plan(plan_val)
+        .map_err(|e| format!("Invalid EditPlan: {}", e))?;
+
+    let clip: GeneratedClip = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+        .bind(cid)
+        .bind(vid)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Clip '{}' not found", cid))?;
+
+    // Save Undo snapshot before mutating
+    let prev_ver: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM clip_edit_versions WHERE clip_id = ?")
+        .bind(cid)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(0);
+    let prev_json: Option<String> = sqlx::query_scalar("SELECT edit_plan_json FROM generated_clips WHERE id = ?")
+        .bind(cid)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    sqlx::query("INSERT INTO clip_edit_versions (id, clip_id, task_id, version, edit_plan_json, template_id, intensity) VALUES (?,?,?,?,?,?,?)")
+        .bind(Uuid::new_v4().to_string())
+        .bind(cid)
+        .bind(vid)
+        .bind(prev_ver + 1)
+        .bind(prev_json.as_deref().unwrap_or("{}"))
+        .bind(&clip.template_id)
+        .bind(&plan.intensity)
+        .execute(&state.db)
+        .await
+        .ok();
+
+    let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".into());
+    sqlx::query("UPDATE generated_clips SET template_id = ?, edit_plan_json = ?, updated_at = datetime('now') WHERE id = ?")
+        .bind(&plan.template_id)
+        .bind(&plan_json)
+        .bind(cid)
+        .execute(&state.db)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(json!({
+        "committed": true,
+        "video_id": vid,
+        "clip_id": cid,
+        "template_id": plan.template_id,
+        "intensity": plan.intensity,
+        "version": prev_ver + 1
     }))
 }

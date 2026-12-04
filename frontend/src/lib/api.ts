@@ -402,4 +402,79 @@ export const api = {
     if (!r.ok) throw new Error((await r.json()).error || "Subtitle upload failed");
     return r.json();
   },
+
+  async listTemplates() {
+    const r = await fetch(`${API_BASE}/api/v1/templates`);
+    if (!r.ok) throw new Error("Failed to load templates");
+    return r.json();
+  },
+
+  async saveTemplate(tpl: object) {
+    const r = await fetch(`${API_BASE}/api/v1/templates`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(tpl),
+    });
+    if (!r.ok) throw new Error("Failed to save custom template");
+    return r.json();
+  },
+
+  async extractTemplateLab(file: File, name: string, category = "Framely Signature") {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("name", name);
+    fd.append("category", category);
+    const r = await fetch(`${API_BASE}/api/v1/templates/extract-lab`, { method: "POST", body: fd });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Template extraction failed");
+    return data;
+  },
+
+  async bulkEditTask(
+    taskId: string,
+    payload: {
+      template_id?: string;
+      intensity?: string;
+      let_ai_choose?: boolean;
+      brand_kit?: { font_family?: string; lower_third_name?: string };
+      clip_ids?: string[];
+    }
+  ) {
+    const r = await fetch(`${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/bulk-edit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Bulk edit failed");
+    return data;
+  },
+
+  async undoClipEdit(taskId: string, clipId: string) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/clips/${encodeURIComponent(clipId)}/undo-edit`,
+      { method: "POST" }
+    );
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Nothing to undo");
+    return data;
+  },
+
+  async previewClipFrame(
+    taskId: string,
+    clipId: string,
+    payload: { at_offset_sec?: number; template_id?: string; intensity?: string }
+  ) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/clips/${encodeURIComponent(clipId)}/preview-frame`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Preview frame failed");
+    return data as { data_url: string; template_id: string; intensity: string };
+  },
 };

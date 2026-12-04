@@ -722,6 +722,7 @@ async fn process_standard_task(
                     fade_transitions: false,
                     progress_bar: false,
                     color_grade: "clean".into(),
+                    edit_plan: None,
                 };
                 let (draft_mp4, _) = render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &words, &opts, &pass).await?;
                 let fname = draft_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -789,6 +790,15 @@ async fn process_standard_task(
     let eta_shared = Arc::new(Mutex::new(eta_tracker));
     let final_done = Arc::new(Mutex::new(0usize));
 
+    let task_meta: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT template_id, intensity FROM tasks WHERE id = ?")
+            .bind(task_id_str)
+            .fetch_optional(db)
+            .await
+            .unwrap_or(None);
+    let task_tpl_id = task_meta.as_ref().and_then(|r| r.0.clone()).filter(|s| !s.is_empty());
+    let task_intensity = task_meta.as_ref().and_then(|r| r.1.clone()).unwrap_or_else(|| "balanced".into());
+
     let final_stream = stream::iter(draft_jobs)
         .map(|(idx, clip_id, seg, src)| {
             let words = Arc::clone(&words_arc);
@@ -798,7 +808,8 @@ async fn process_standard_task(
             let task_str = task_id_str.to_string();
             let ratio = cfg.aspect_ratio.clone();
             let layout = cfg.reframe_layout.clone();
-            let tpl = cfg.caption_template.clone();
+            let tpl = task_tpl_id.clone().unwrap_or_else(|| cfg.caption_template.clone());
+            let intensity = task_intensity.clone();
             let font_fam = cfg.font_family.clone();
             let font_sz = cfg.font_size;
             let done_ctr = Arc::clone(&final_done);
@@ -813,6 +824,25 @@ async fn process_standard_task(
                 let s = timestamp_to_seconds(&seg.start_time);
                 let e = timestamp_to_seconds(&seg.end_time);
                 let title = seg.hook_title.clone().unwrap_or_else(|| format!("Clip {}", idx + 1));
+                let tpl_def = pipeline::templates::resolve_template_with_intensity(&tpl, &intensity);
+                let plan = pipeline::templates::EditPlan {
+                    template_id: tpl_def.id.clone(),
+                    intensity: intensity.clone(),
+                    hook_text: seg.hook_title.clone(),
+                    lower_third_name: None,
+                    emphasis_words: Vec::new(),
+                    zoom_cues: Vec::new(),
+                    sfx_cues: Vec::new(),
+                    broll_queries: Vec::new(),
+                    music_mood: Some(tpl_def.music_mood.clone()),
+                    transition: if tpl_def.fade_transitions { Some("fade".into()) } else { None },
+                    color_grade: Some(tpl_def.color_grade.clone()),
+                    profanity_mask: false,
+                    trim_silences: tpl_def.trim_silences,
+                    auto_emoji: false,
+                    progress_bar: Some(tpl_def.progress_bar),
+                };
+                let plan_json = serde_json::to_string(&plan).ok();
                 let opts = ShortsRenderOptions {
                     clip_id: clip_id.clone(),
                     task_id: task_str.clone(),
@@ -822,12 +852,12 @@ async fn process_standard_task(
                     score: seg.virality.total_score,
                     clip_order: idx + 1,
                     ratio,
-                    layout: if layout == "auto" { "full".into() } else { layout },
-                    caption_style: tpl,
+                    layout: if layout == "auto" { tpl_def.default_layout.clone() } else { layout },
+                    caption_style: tpl_def.id.clone(),
                     font_family: font_fam,
                     font_size: font_sz,
                     hook_text: seg.hook_title.clone(),
-                    trim_silences: false,
+                    trim_silences: tpl_def.trim_silences,
                     denoise_audio: true,
                     watermark_path: cfg.watermark_path.as_ref().map(PathBuf::from),
                     segments: None,
@@ -838,20 +868,23 @@ async fn process_standard_task(
                     encoder,
                     threads,
                     run_qa: true,
-                    zoom_punch: true,
-                    fade_transitions: true,
-                    progress_bar: false,
-                    color_grade: "clean".into(),
+                    zoom_punch: tpl_def.zoom_punch,
+                    fade_transitions: tpl_def.fade_transitions,
+                    progress_bar: tpl_def.progress_bar,
+                    color_grade: tpl_def.color_grade.clone(),
+                    edit_plan: Some(plan),
                 };
                 let (final_mp4, qa_opt) = render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &words, &opts, &pass).await?;
                 let qa_ok = qa_opt.as_ref().map(|q| q.passed).unwrap_or(true);
                 let fname = final_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
 
                 sqlx::query(
-                    "UPDATE generated_clips SET file_path = ?, filename = ?, render_status = 'final', qa_passed = ?, updated_at = datetime('now') WHERE id = ?",
+                    "UPDATE generated_clips SET file_path = ?, filename = ?, render_status = 'final', template_id = ?, edit_plan_json = ?, qa_passed = ?, updated_at = datetime('now') WHERE id = ?",
                 )
                 .bind(final_mp4.to_str().unwrap_or_default())
                 .bind(&fname)
+                .bind(&tpl_def.id)
+                .bind(&plan_json)
                 .bind(if qa_ok { 1i64 } else { 0i64 })
                 .bind(&clip_id)
                 .execute(&db)

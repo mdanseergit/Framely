@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Download, Save, Send, Sliders } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { TemplateGalleryModal, type TemplateDef } from "@/components/TemplateGalleryModal";
 import { Badge, Button, Card, Drawer, Input, ScoreBadge, Select, Skeleton, Tabs } from "@/ui";
 import type { ClipItem } from "./Task";
 
@@ -44,6 +45,10 @@ export default function ClipEditor() {
   const [denoiseAudio, setDenoiseAudio] = useState(true);
   const [translateLang, setTranslateLang] = useState("");
   const [saving, setSaving] = useState(false);
+  const [intensity, setIntensity] = useState<"clean" | "balanced" | "hyped">("balanced");
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [exactFrameUrl, setExactFrameUrl] = useState<string | null>(null);
+  const [renderingFrame, setRenderingFrame] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -68,15 +73,16 @@ export default function ClipEditor() {
       if (trimStart > 0 || trimEnd > 0) {
         await api.trimClip(id, activeClip.id, trimStart, trimEnd);
       }
-      await api.applySettings(id, {
-        caption_template: captionStyle,
-        reframe_layout: layout === "split" ? "split" : layout === "full" ? "single" : "auto",
-        translate_language: translateLang,
+      await api.bulkEditTask(id, {
+        template_id: captionStyle,
+        intensity,
+        clip_ids: [activeClip.id],
       });
       if (translateLang) {
         await api.translateCaptions(id, activeClip.id, translateLang).catch(() => {});
       }
-      toast.success("Clip changes saved");
+      setExactFrameUrl(null);
+      toast.success("Clip re-rendered with updated template");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save edits");
     } finally {
@@ -122,29 +128,50 @@ export default function ClipEditor() {
       />
 
       {tab === "captions" && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-          {CAPTION_PRESETS.map((p) => {
-            const active = captionStyle === p.id;
-            return (
+        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+            <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>Template: {captionStyle}</span>
+            <Button variant="secondary" size="sm" onClick={() => setGalleryOpen(true)}>
+              Browse 30+ / Lab
+            </Button>
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            {(["clean", "balanced", "hyped"] as const).map((lvl) => (
               <button
-                key={p.id}
+                key={lvl}
                 type="button"
-                onClick={() => setCaptionStyle(p.id)}
-                style={{
-                  padding: "14px 10px",
-                  border: "var(--fr-border-thin)",
-                  backgroundColor: active ? "var(--fr-pink)" : "var(--fr-cream)",
-                  color: "var(--fr-black)",
-                  boxShadow: active ? "var(--fr-shadow-sm)" : "none",
-                  fontFamily: "var(--fr-font-heading)",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
+                onClick={() => setIntensity(lvl)}
+                className={`fr-brutal-btn ${intensity === lvl ? "fr-btn-primary" : "fr-btn-secondary"}`}
+                style={{ flex: 1, padding: "6px", fontSize: "0.75rem", minHeight: "32px" }}
               >
-                {p.label}
+                {lvl.toUpperCase()}
               </button>
-            );
-          })}
+            ))}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+            {CAPTION_PRESETS.map((p) => {
+              const active = captionStyle === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setCaptionStyle(p.id)}
+                  style={{
+                    padding: "12px 10px",
+                    border: "var(--fr-border-thin)",
+                    backgroundColor: active ? "var(--fr-pink)" : "var(--fr-cream)",
+                    color: "var(--fr-black)",
+                    boxShadow: active ? "var(--fr-shadow-sm)" : "none",
+                    fontFamily: "var(--fr-font-heading)",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -319,12 +346,26 @@ export default function ClipEditor() {
               overflow: "hidden",
             }}
           >
-            <video
-              key={activeClip.id}
-              src={api.clipFileUrl(id, activeClip.id)}
-              controls
-              style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-            />
+            {exactFrameUrl ? (
+              <div style={{ position: "relative", width: "100%", height: "100%" }}>
+                <img src={exactFrameUrl} alt="Exact FFmpeg preview" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                <button
+                  type="button"
+                  onClick={() => setExactFrameUrl(null)}
+                  className="fr-brutal-btn fr-btn-secondary"
+                  style={{ position: "absolute", bottom: "10px", right: "10px", padding: "4px 8px", fontSize: "0.75rem", minHeight: "28px" }}
+                >
+                  Back to video
+                </button>
+              </div>
+            ) : (
+              <video
+                key={activeClip.id}
+                src={api.clipFileUrl(id, activeClip.id)}
+                controls
+                style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+              />
+            )}
             {hookText && (
               <div
                 style={{
@@ -354,8 +395,32 @@ export default function ClipEditor() {
             )}
           </div>
 
-          {/* Trim timeline */}
-          <div style={{ marginTop: "16px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+          {/* Trim timeline + exact FFmpeg frame check */}
+          <div style={{ marginTop: "12px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={renderingFrame}
+              onClick={async () => {
+                setRenderingFrame(true);
+                try {
+                  const res = await api.previewClipFrame(id, activeClip.id, {
+                    at_offset_sec: 1.5,
+                    template_id: captionStyle,
+                    intensity,
+                  });
+                  setExactFrameUrl(res.data_url);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Preview render failed");
+                } finally {
+                  setRenderingFrame(false);
+                }
+              }}
+            >
+              {renderingFrame ? "Rendering..." : "Render exact preview frame"}
+            </Button>
+          </div>
+          <div style={{ marginTop: "12px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
             <Input
               label="Trim start (sec)"
               type="number"
@@ -424,6 +489,13 @@ export default function ClipEditor() {
       <Drawer open={mobileSheetOpen} onClose={() => setMobileSheetOpen(false)} title="Clip controls">
         {rightPanelContent}
       </Drawer>
+
+      <TemplateGalleryModal
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        selectedId={captionStyle}
+        onSelect={(tpl: TemplateDef) => setCaptionStyle(tpl.id)}
+      />
     </main>
   );
 }

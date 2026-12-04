@@ -1,12 +1,14 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
+use crate::pipeline::templates::{resolve_template_with_intensity, EditPlan, TemplateDefinition};
 use crate::pipeline::transcribe::DeepgramWord;
 
 /// Caption template styles
+#[derive(Debug, Clone)]
 pub struct CaptionStyle {
     pub font_family: String,
     pub font_size: i32,
-    pub primary_color: String,   // ASS format: &HBBGGRR&
+    pub primary_color: String,   // ASS format: &H00BBGGRR&
     pub highlight_color: String,
     pub stroke_color: String,
     pub stroke_width: i32,
@@ -17,6 +19,9 @@ pub struct CaptionStyle {
     pub glow: bool,
     pub max_words_per_line: usize,
     pub position_y_frac: f64,
+    pub animation: String,       // karaoke_pop | bounce | shake | typewriter | slide_fade | static
+    pub profanity_mask: bool,
+    pub emphasis_words: Vec<String>,
 }
 
 /// Convert hex #RRGGBB to ASS &H00BBGGRR& format
@@ -29,7 +34,86 @@ fn hex_to_ass(hex: &str) -> String {
     format!("&H00{}{}{}&", b, g, r)
 }
 
+pub fn mask_profanity(word: &str) -> String {
+    let lower = word.to_ascii_lowercase();
+    let trimmed = lower.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    let banned = ["fuck", "shit", "bitch", "asshole", "damn", "cunt", "bastard"];
+    if banned.iter().any(|b| trimmed == *b || trimmed.starts_with(b)) && word.len() >= 3 {
+        let mut chars = word.chars();
+        let first = chars.next().unwrap_or('*');
+        let stars: String = std::iter::repeat('*').take(word.chars().count().saturating_sub(1)).collect();
+        format!("{}{}", first, stars)
+    } else {
+        word.to_string()
+    }
+}
+
+pub fn caption_style_from_template(tpl: &TemplateDefinition, plan: Option<&EditPlan>) -> CaptionStyle {
+    let uppercase = tpl.caption_animation != "typewriter" && tpl.caption_animation != "slide_fade";
+    let anim = tpl.caption_animation.clone();
+    let emphasis_words = plan
+        .map(|p| p.emphasis_words.iter().map(|e| e.word.to_ascii_lowercase()).collect())
+        .unwrap_or_default();
+    let profanity_mask = plan.map(|p| p.profanity_mask).unwrap_or(false);
+    CaptionStyle {
+        font_family: tpl.font_family.clone(),
+        font_size: tpl.font_size.max(32),
+        primary_color: hex_to_ass(&tpl.primary_hex),
+        highlight_color: hex_to_ass(&tpl.highlight_hex),
+        stroke_color: hex_to_ass(&tpl.stroke_hex),
+        stroke_width: if tpl.category == "Minimal Clean" { 2 } else { 5 },
+        show_hook_title: false,
+        uppercase,
+        word_pop: anim != "static",
+        background: matches!(tpl.category.as_str(), "Brutalist Framely" | "Documentary & Cinematic" | "News & Explainer" | "Product & Business"),
+        glow: tpl.category == "Gaming Hype" || tpl.category == "Motivational & Bold",
+        max_words_per_line: tpl.words_per_line.max(2),
+        position_y_frac: tpl.position_y_frac.clamp(0.55, 0.88),
+        animation: anim,
+        profanity_mask,
+        emphasis_words,
+    }
+}
+
+pub fn build_ass_from_edit_plan(
+    clip_words: &[&DeepgramWord],
+    clip_start_secs: f64,
+    plan: &EditPlan,
+    clip_duration: f64,
+    width: u32,
+    height: u32,
+    font_size_override: Option<i32>,
+) -> String {
+    let tpl = resolve_template_with_intensity(&plan.template_id, &plan.intensity);
+    let mut style = caption_style_from_template(&tpl, Some(plan));
+    if let Some(fs) = font_size_override {
+        style.font_size = fs.max(20);
+    }
+    build_ass_content(
+        clip_words,
+        clip_start_secs,
+        &style,
+        plan.hook_text.as_deref(),
+        clip_duration,
+        width,
+        height,
+    )
+}
+
 pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font_color: &str) -> CaptionStyle {
+    // Support matching any 30+ template ID directly first
+    let known_ids = [
+        "bold-pop", "clean-minimal", "karaoke-highlight", "neon-glow", "podcast-dark",
+        "mrbeast-punch", "apple-editorial", "framely-brutal-pink",
+    ];
+    if known_ids.contains(&template) || template.contains('-') {
+        let tpl = resolve_template_with_intensity(template, "balanced");
+        let mut st = caption_style_from_template(&tpl, None);
+        if font_size > 0 {
+            st.font_size = font_size.max(20);
+        }
+        return st;
+    }
     match template {
         "bold" | "hormozi" => CaptionStyle {
             font_family: "THEBOLDFONT".to_string(),
@@ -45,6 +129,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 3,
             position_y_frac: 0.74,
+            animation: "karaoke_pop".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "vibrant" | "mrbeast" => CaptionStyle {
             font_family: "THEBOLDFONT".to_string(),
@@ -60,6 +147,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 3,
             position_y_frac: 0.70,
+            animation: "bounce".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "tiktok" => CaptionStyle {
             font_family: "TikTokSans-Regular".to_string(),
@@ -75,6 +165,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 4,
             position_y_frac: 0.78,
+            animation: "karaoke_pop".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "neon" => CaptionStyle {
             font_family: "THEBOLDFONT".to_string(),
@@ -90,6 +183,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: true,
             max_words_per_line: 4,
             position_y_frac: 0.76,
+            animation: "karaoke_pop".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "podcast" => CaptionStyle {
             font_family: "TikTokSans-Regular".to_string(),
@@ -105,6 +201,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 5,
             position_y_frac: 0.80,
+            animation: "slide_fade".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "minimal" => CaptionStyle {
             font_family: "TikTokSans-Regular".to_string(),
@@ -120,6 +219,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 6,
             position_y_frac: 0.82,
+            animation: "slide_fade".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "cinematic" => CaptionStyle {
             font_family: "THEBOLDFONT".to_string(),
@@ -135,6 +237,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 4,
             position_y_frac: 0.75,
+            animation: "slide_fade".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "cyber" => CaptionStyle {
             font_family: "THEBOLDFONT".to_string(),
@@ -150,6 +255,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: true,
             max_words_per_line: 3,
             position_y_frac: 0.76,
+            animation: "shake".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "clean" => CaptionStyle {
             font_family: "TikTokSans-Regular".to_string(),
@@ -165,6 +273,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 4,
             position_y_frac: 0.78,
+            animation: "karaoke_pop".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "typewriter" | "mono" => CaptionStyle {
             font_family: "JetBrainsMono-Bold".to_string(),
@@ -180,6 +291,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 4,
             position_y_frac: 0.78,
+            animation: "typewriter".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "bounce" | "gaming" => CaptionStyle {
             font_family: "Anton".to_string(),
@@ -195,6 +309,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 3,
             position_y_frac: 0.72,
+            animation: "bounce".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "fade" | "editorial" | "subtitle" => CaptionStyle {
             font_family: "Inter".to_string(),
@@ -210,6 +327,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 6,
             position_y_frac: 0.84,
+            animation: "slide_fade".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
         "boxed" | "retro" | "highlight" | "outline" => CaptionStyle {
             font_family: "SpaceGrotesk-Bold".to_string(),
@@ -225,8 +345,11 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 4,
             position_y_frac: 0.76,
+            animation: "karaoke_pop".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         },
-        _ => CaptionStyle { // default
+        _ => CaptionStyle {
             font_family: font_family.to_string(),
             font_size: font_size.max(44),
             primary_color: hex_to_ass(font_color),
@@ -240,6 +363,9 @@ pub fn get_caption_style(template: &str, font_family: &str, font_size: i32, font
             glow: false,
             max_words_per_line: 4,
             position_y_frac: 0.80,
+            animation: "karaoke_pop".into(),
+            profanity_mask: false,
+            emphasis_words: Vec::new(),
         }
     }
 }
@@ -388,29 +514,53 @@ fn flush_caption_line(
 ) {
     if words.is_empty() { return; }
 
-    if style.word_pop {
-        // Generate a dialogue line per word so the currently spoken word turns into highlight_color
+    let format_word = |w: &DeepgramWord| -> String {
+        let raw_t = w.punctuated_word.as_deref().unwrap_or(&w.word);
+        let cleaned = if style.profanity_mask { mask_profanity(raw_t) } else { raw_t.to_string() };
+        if style.uppercase { cleaned.to_uppercase() } else { cleaned }
+    };
+
+    if style.word_pop && style.animation != "slide_fade" && style.animation != "static" {
         for (i, target_word) in words.iter().enumerate() {
             let ws = (target_word.start - clip_start).max(0.0);
-            let we = (target_word.end - clip_start).max(ws + 0.1);
+            let we = (target_word.end - clip_start).max(ws + 0.12);
 
             let mut line_formatted = String::new();
             for (j, w) in words.iter().enumerate() {
-                let raw_t = w.punctuated_word.as_deref().unwrap_or(&w.word);
-                let text = if style.uppercase { raw_t.to_uppercase() } else { raw_t.to_string() };
+                if style.animation == "typewriter" && j > i {
+                    continue;
+                }
+                let text = format_word(w);
+                let is_emph = style.emphasis_words.iter().any(|e| {
+                    !e.is_empty() && text.to_ascii_lowercase().contains(e.as_str())
+                });
 
                 if i == j {
-                    // Spoken word -> highlight color + slight scale up
-                    line_formatted.push_str(&format!(
-                        "{{\\c{}\\fscx110\\fscy110}}{}{{\\r}} ",
-                        style.highlight_color,
-                        escape_ass(&text)
-                    ));
+                    let active_tag = match style.animation.as_str() {
+                        "bounce" => format!(
+                            "{{\\c{}\\fscx100\\fscy100\\t(0,110,\\fscx128\\fscy128)\\t(110,240,\\fscx108\\fscy108)}}{}{{\\r}} ",
+                            style.highlight_color,
+                            escape_ass(&text)
+                        ),
+                        "shake" => format!(
+                            "{{\\c{}\\fscx116\\fscy116\\frz3\\t(0,75,\\frz-3)\\t(75,150,\\frz0)}}{}{{\\r}} ",
+                            style.highlight_color,
+                            escape_ass(&text)
+                        ),
+                        _ => format!(
+                            "{{\\c{}\\fscx{}\\fscy{}}}{}{{\\r}} ",
+                            style.highlight_color,
+                            if is_emph { 124 } else { 114 },
+                            if is_emph { 124 } else { 114 },
+                            escape_ass(&text)
+                        ),
+                    };
+                    line_formatted.push_str(&active_tag);
                 } else {
-                    // Regular word -> primary color
+                    let color = if is_emph { &style.highlight_color } else { &style.primary_color };
                     line_formatted.push_str(&format!(
                         "{{\\c{}}}{} ",
-                        style.primary_color,
+                        color,
                         escape_ass(&text)
                     ));
                 }
@@ -425,21 +575,17 @@ fn flush_caption_line(
             ));
         }
     } else {
-        // Static full line display
         let line_start = words.first().unwrap().start - clip_start;
         let line_end = words.last().unwrap().end - clip_start;
-        let full_line: String = words.iter()
-            .map(|w| {
-                let t = w.punctuated_word.as_deref().unwrap_or(&w.word);
-                if style.uppercase { t.to_uppercase() } else { t.to_string() }
-            })
-            .collect::<Vec<_>>().join(" ");
+        let full_line: String = words.iter().map(|w| format_word(*w)).collect::<Vec<_>>().join(" ");
+        let fade_tag = if style.animation == "slide_fade" { "\\fad(120,90)" } else { "" };
 
         ass.push_str(&format!(
-            "Dialogue: 0,{},{},Default,,0,0,0,,{{\\pos({},{})\\c{}}}{}\n",
+            "Dialogue: 0,{},{},Default,,0,0,0,,{{\\pos({},{}){}\\c{}}}{}\n",
             ass_timestamp(line_start.max(0.0)),
-            ass_timestamp(line_end.max(line_start + 0.1)),
+            ass_timestamp(line_end.max(line_start + 0.15)),
             width / 2, y_pos,
+            fade_tag,
             style.primary_color,
             escape_ass(&full_line)
         ));
