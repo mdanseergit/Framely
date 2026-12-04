@@ -1,6 +1,6 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Steps G, H & I Complete (`20/20` Transcription, Agent-as-Brain Workspace Mode, Edited Shorts + QA Gate)  
+**Current Step:** Step J1 & L1 Measured (`docs/PERF_BASELINE.md`, `docs/CLIP_COUNT_DEBUG.md`) -> Executing Step J2–J8 (DAG, Fast Acquisition, Hardware Auto-Tune, Draft-Then-Final, Honest ETA)  
 **Updated:** 2026-12-03
 
 ## Done
@@ -62,7 +62,12 @@
   - Verified OpenCode current docs (`opencode.ai/docs`) and updated `clients.json`, `docs/CLIENT_MATRIX.md`, `framely-agents` (`opencode.json` local stdio `mcp.framely`, `.opencode/commands/{clips.md,framely-doctor.md,framely-find.md}`, `--all-detected --scope project`), and `GetStarted.tsx` workspace tab + `"Made by agent"` badges.
 - **Edited Shorts Renderer & QA Gate (`shorts_render.rs`, `qa.rs`):**
   - Renders `1080x1920` H.264 + AAC `+faststart` 30fps CFR Shorts from original source with `Fit` / `Full` reframe, hook text overlay, kinetic ASS karaoke burn-in, `-14 LUFS` loudness normalization + denoise, `.srt`, `.jpg` thumbnail, `manifest.json`/`csv`, ZIP archive, and automatic `ffprobe`/`loudnorm`/`blackdetect`/`freezedetect`/`remux` QA gate + 4 inspection thumbnails (`framely_review_clip`).
-- **Verification:** Passed `cargo test -p novaclip-worker --no-default-features`, `cargo test -p novaclip-db -p novaclip-api`, `tests/agents/run_step_f_tests.mjs`, `tests/mcp/run_step_e_tests.mjs`, `scripts/check-contrast.mjs`, `frontend` `tsc -b && vite build`, and `tests/brain/run_step_h_i_tests.mjs` (1h+ video `~10,151` tokens & 3h31m video `~10,362` tokens `< 25k`, zero LLM keys; outputs & preview frames saved in `docs/examples/STEP_I_SHOWCASE.md` and `docs/OPENCODE_WALKTHROUGH.md`).
+- Verified `cargo test -p novaclip-worker --no-default-features`, `cargo test -p novaclip-db -p novaclip-api`, `tests/agents/run_step_f_tests.mjs`, `tests/mcp/run_step_e_tests.mjs`, `scripts/check-contrast.mjs`, `frontend` `tsc -b && vite build`, and `tests/brain/run_step_h_i_tests.mjs` (1h+ video `~10,151` tokens & 3h31m video `~10,362` tokens `< 25k`, zero LLM keys; outputs & preview frames saved in `docs/examples/STEP_I_SHOWCASE.md` and `docs/OPENCODE_WALKTHROUGH.md`).
+
+### Step J1 & Step L1 (Baseline Measurement & Clip Count Root-Cause Audit)
+- Added granular `StageRecorder` per-stage span instrumentation (`start_ms`, `end_ms`, `duration_ms`, `bytes`, `frames`, `meta`) to `backend/crates/worker/src/lib.rs` (`tasks.stage_timings`).
+- Ran live 3-video native baseline (`tests/perf/run_j1_baseline.mjs` -> `docs/PERF_BASELINE.md`): 10-min `PrqIwe3IR90` completed in `293.3s` (`download 42.1s`, wasted `proxy_360p 37.9s`, sequential render `197.5s`); 60-min+ `FLadXppbuE0` wasted `113.8s download + 277.5s proxy_360p` and timed out at `601.7s` (3/15 clips); 2-hour `kCc8FmEb1nY` wasted `146.0s download + 403.9s proxy_360p` and timed out at `902.7s` (9/30 clips).
+- Documented 6 stacked causes for the ~2–8 clip cap in `docs/CLIP_COUNT_DEBUG.md` (hardcoded Auto=8 / max 20 in UI, `clamp(1, 20)` fallback, un-JSON-bounded sequential LLM calls, `MM:SS` >=60m ambiguity, strict `<15s` & zero-overlap `dedup.rs`).
 
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.

@@ -319,6 +319,66 @@ pub async fn load_link_access_options(db: &DbPool, temp_dir: &str) -> pipeline::
     }
 }
 
+struct StageSpan {
+    stage: &'static str,
+    started_at: std::time::Instant,
+    start_ms: u64,
+}
+
+struct StageRecorder {
+    pipeline_start: std::time::Instant,
+    spans: Vec<serde_json::Value>,
+    stage_totals_ms: std::collections::BTreeMap<String, u64>,
+}
+
+impl StageRecorder {
+    fn new() -> Self {
+        Self {
+            pipeline_start: std::time::Instant::now(),
+            spans: Vec::new(),
+            stage_totals_ms: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn begin(&self, stage: &'static str) -> StageSpan {
+        StageSpan {
+            stage,
+            started_at: std::time::Instant::now(),
+            start_ms: self.pipeline_start.elapsed().as_millis() as u64,
+        }
+    }
+
+    fn end(&mut self, span: StageSpan, bytes: u64, frames: u64, detail: &str) {
+        let end_ms = self.pipeline_start.elapsed().as_millis() as u64;
+        let duration_ms = span.started_at.elapsed().as_millis() as u64;
+        *self.stage_totals_ms.entry(span.stage.to_string()).or_insert(0) += duration_ms;
+        self.spans.push(serde_json::json!({
+            "stage": span.stage,
+            "start_ms": span.start_ms,
+            "end_ms": end_ms,
+            "duration_ms": duration_ms,
+            "bytes": bytes,
+            "frames": frames,
+            "detail": detail,
+        }));
+    }
+
+    async fn flush(&self, db: &DbPool, task_id_str: &str, extra: serde_json::Value) {
+        let payload = serde_json::json!({
+            "total_ms": self.pipeline_start.elapsed().as_millis() as u64,
+            "stage_totals_ms": self.stage_totals_ms,
+            "spans": self.spans,
+            "meta": extra,
+        });
+        sqlx::query("UPDATE tasks SET stage_timings = ?, updated_at = datetime('now') WHERE id = ?")
+            .bind(payload.to_string())
+            .bind(task_id_str)
+            .execute(db)
+            .await
+            .ok();
+    }
+}
+
 /// Standard pipeline: download video, transcribe, analyze, extract clips
 async fn process_standard_task(
     db: &DbPool,
@@ -344,8 +404,10 @@ async fn process_standard_task(
     };
 
     let task_id = cfg.task_id;
+    let mut rec = StageRecorder::new();
 
     emit_progress(db, task_id_str, 5, "Downloading video...", "processing").await;
+    let sp_dl = rec.begin("download");
 
     let video_path = if cfg.source_type == "upload" {
         let p = resolve_upload_path(&cfg.url, &cfg.temp_dir);
@@ -357,20 +419,28 @@ async fn process_standard_task(
         let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
         download_with_options(&cfg.url, &link_opts).await?
     };
+    let video_bytes = tokio::fs::metadata(&video_path).await.map(|m| m.len()).unwrap_or(0);
+    rec.end(sp_dl, video_bytes, 0, &video_path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string());
+    rec.flush(db, task_id_str, serde_json::json!({ "requested_clips": cfg.num_clips })).await;
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
 
+    let sp_probe = rec.begin("probe");
     let duration = get_video_duration(&video_path).await?;
+    rec.end(sp_probe, video_bytes, (duration * 30.0) as u64, &format!("{:.1}s", duration));
     info!("Video duration: {:.1}s", duration);
 
     // Build 360p proxy for large sources (>10 min) so analysis/preview stays lightweight
+    let sp_proxy = rec.begin("proxy_360p");
     let _proxy_path = if duration > 600.0 {
         create_proxy_video(&video_path, &cfg.temp_dir).await.ok()
     } else {
         None
     };
+    let proxy_bytes = _proxy_path.as_ref().and_then(|p| std::fs::metadata(p).ok().map(|m| m.len())).unwrap_or(0);
+    rec.end(sp_proxy, proxy_bytes, 0, if _proxy_path.is_some() { "created" } else { "skipped" });
 
     emit_progress(db, task_id_str, 20, "Checking captions & extracting audio...", "processing").await;
 
@@ -378,6 +448,7 @@ async fn process_standard_task(
     let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
     let mut transcript_opt: Option<TimestampedTranscript> = None;
 
+    let sp_cap = rec.begin("captions");
     if stt_order != "local_first" && cfg.source_type != "upload" {
         if let Ok((cap_tr, cap_src)) = fetch_and_validate_platform_captions(
             &cfg.url,
@@ -391,19 +462,25 @@ async fn process_standard_task(
             transcript_opt = Some(cap_tr);
         }
     }
+    rec.end(sp_cap, 0, 0, if transcript_opt.is_some() { "hit" } else { "miss" });
 
+    let sp_aud = rec.begin("audio_extract");
     let audio_path = extract_audio(&video_path, &cfg.temp_dir)
         .await
         .map_err(|e| {
             let f = classify_stt_error(&e.to_string());
             anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
         })?;
+    let aud_bytes = tokio::fs::metadata(&audio_path).await.map(|m| m.len()).unwrap_or(0);
+    rec.end(sp_aud, aud_bytes, 0, "16khz_wav");
 
+    let sp_stt = rec.begin("transcribe");
     let transcript = if let Some(tr) = transcript_opt {
+        rec.end(sp_stt, 0, 0, "skipped_captions_hit");
         tr
     } else {
         emit_progress(db, task_id_str, 25, "Transcribing audio...", "processing").await;
-        transcribe_audio_chunked(
+        let tr = transcribe_audio_chunked(
             &audio_path,
             duration,
             &cfg.temp_dir,
@@ -418,7 +495,9 @@ async fn process_standard_task(
         .map_err(|e| {
             let f = classify_stt_error(&e.to_string());
             anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
-        })?
+        })?;
+        rec.end(sp_stt, aud_bytes, tr.words.len() as u64, "chunked_stt");
+        tr
     };
     let transcript_text = build_transcript_for_prompt(&transcript);
 
@@ -430,12 +509,14 @@ async fn process_standard_task(
     .execute(db)
     .await
     .ok();
+    rec.flush(db, task_id_str, serde_json::json!({ "requested_clips": cfg.num_clips, "words": transcript.words.len() })).await;
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
 
     emit_progress(db, task_id_str, 40, "Analyzing virality with AI...", "processing").await;
+    let sp_ana = rec.begin("analyze");
     let analysis = analyze_transcript_mapreduce(
         &transcript_text,
         cfg.num_clips,
@@ -444,9 +525,19 @@ async fn process_standard_task(
         &cfg.openrouter_api_key,
     )
     .await?;
+    let raw_candidates_count = analysis.most_relevant_segments.len();
+    rec.end(sp_ana, transcript_text.len() as u64, raw_candidates_count as u64, "mapreduce");
 
+    let sp_dedup = rec.begin("dedup");
     let deduped = dedup_segments(analysis.most_relevant_segments, cfg.num_clips as usize);
-    info!("Selected {} clips after dedup", deduped.len());
+    rec.end(sp_dedup, 0, deduped.len() as u64, &format!("{}->{}", raw_candidates_count, deduped.len()));
+    info!("Selected {} clips after dedup (from {} raw candidates, requested {})", deduped.len(), raw_candidates_count, cfg.num_clips);
+    rec.flush(db, task_id_str, serde_json::json!({
+        "requested_clips": cfg.num_clips,
+        "raw_candidates": raw_candidates_count,
+        "deduped_clips": deduped.len(),
+        "duration_s": duration
+    })).await;
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
@@ -481,7 +572,9 @@ async fn process_standard_task(
 
         let start_secs = timestamp_to_seconds(&seg.start_time);
         let end_secs = timestamp_to_seconds(&seg.end_time);
+        let est_frames = ((end_secs - start_secs).max(1.0) * 30.0) as u64;
 
+        let sp_cut = rec.begin("clip_cut");
         let raw_clip_path = extract_clip(
             &video_path,
             output_dir,
@@ -493,7 +586,10 @@ async fn process_standard_task(
             use_reframe,
         )
         .await?;
+        let raw_bytes = tokio::fs::metadata(&raw_clip_path).await.map(|m| m.len()).unwrap_or(0);
+        rec.end(sp_cut, raw_bytes, est_frames, &format!("clip_{}", i + 1));
 
+        let sp_ref = rec.begin("reframe");
         let reframed_path = if use_reframe {
             let reframe_output = output_dir.join(format!("reframe_{}_{}.mp4", i + 1, &task_id_str[..8]));
             let speaker_json_path = if cfg.reframe_layout != "single" && cfg.speaker_active_switch {
@@ -564,6 +660,8 @@ async fn process_standard_task(
         } else {
             raw_clip_path
         };
+        let ref_bytes = tokio::fs::metadata(&reframed_path).await.map(|m| m.len()).unwrap_or(0);
+        rec.end(sp_ref, ref_bytes, est_frames, &format!("clip_{}", i + 1));
 
         let clip_for_captions = reframed_path;
         let clip_word_refs = get_clip_words(&transcript.words, start_secs, end_secs);
@@ -587,6 +685,7 @@ async fn process_standard_task(
         }
         let caption_words: Vec<&crate::pipeline::transcribe::DeepgramWord> = caption_owned.iter().collect();
 
+        let sp_cap_burn = rec.begin("burn_captions");
         let final_path = if cfg.add_subtitles {
             match burn_captions(
                 &clip_for_captions,
@@ -613,6 +712,8 @@ async fn process_standard_task(
         } else {
             clip_for_captions
         };
+        let cap_bytes = tokio::fs::metadata(&final_path).await.map(|m| m.len()).unwrap_or(0);
+        rec.end(sp_cap_burn, cap_bytes, est_frames, &format!("clip_{}", i + 1));
 
         let boosted_path = if cfg.originality_boost != "none" {
             let boost_output = output_dir.join(format!("boost_{}_{}.mp4", i + 1, &task_id_str[..8]));
@@ -667,6 +768,14 @@ async fn process_standard_task(
         .execute(db)
         .await?;
     }
+
+    rec.flush(db, task_id_str, serde_json::json!({
+        "requested_clips": cfg.num_clips,
+        "raw_candidates": raw_candidates_count,
+        "deduped_clips": deduped.len(),
+        "rendered_clips": total_clips,
+        "duration_s": duration
+    })).await;
 
     tokio::fs::remove_file(&audio_path).await.ok();
     info!("Standard task {} completed — {} clips generated", task_id, total_clips);
