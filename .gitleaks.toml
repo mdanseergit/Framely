@@ -1,4 +1,4 @@
-﻿# Gitleaks config (extends default rules)
+# Gitleaks config (extends default rules)
 title = "Framely gitleaks config"
 
 [extend]
