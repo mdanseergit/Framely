@@ -1,0 +1,179 @@
+{
+  "generated_at": "2026-12-05",
+  "repo": "https://github.com/mdanseergit/Framely",
+  "facts": [
+    {
+      "id": "stack_frontend",
+      "claim": "Frontend uses React ^19.0.0, Vite ^6.3.5, TypeScript ^5.8.3, Tailwind CSS ^4.1.0, and React Router ^7.6.2.",
+      "evidence": {
+        "file": "frontend/package.json",
+        "output_excerpt": "react ^19.0.0, vite ^6.3.5, typescript ^5.8.3, tailwindcss ^4.1.0, react-router-dom ^7.6.2"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "stack_backend_rust",
+      "claim": "Backend crates (novaclip-api, novaclip-worker, novaclip-db) use Rust edition 2021 with Axum 0.8 and SQLx 0.8 (SQLite); Dockerfile builds on rust:1.83-slim and host GNU toolchain tested on rustc 1.100.1.",
+      "evidence": {
+        "file": "backend/Cargo.toml",
+        "output_excerpt": "axum 0.8, sqlx 0.8 (sqlite), edition 2021; cargo test -p novaclip-worker --no-default-features -> 16 passed"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "stack_backend_msvc_local",
+      "claim": "Windows MSVC Rust build (stable-x86_64-pc-windows-msvc) could not link locally without interactive VS Build Tools elevation; Windows GNU compiles cleanly in C:\\dev\\Framely.",
+      "evidence": {
+        "command": "rustup default stable-x86_64-pc-windows-msvc && cargo check -p novaclip-db",
+        "output_excerpt": "error: linker `link.exe` not found; winget VisualStudio.2022.BuildTools exit code 1602"
+      },
+      "status": "unverified"
+    },
+    {
+      "id": "stack_python_media_tools",
+      "claim": "Verified runtime tools: Python 3.11+ (3.11.6 & 3.13.7), faster-whisper 1.2.1 (Whisper base), ffmpeg/ffprobe 8.1.2, yt-dlp 2026.11.23, and Deno 2.9.8.",
+      "evidence": {
+        "command": "ffmpeg -version; deno --version; ./backend/yt-dlp.exe --version",
+        "output_excerpt": "ffmpeg version 8.1.2, deno 2.9.8, yt-dlp 2026.11.23"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "docker_runtime",
+      "claim": "Docker Compose stack targets frontend port 3000 (nginx on 80) and backend port 8000, with optional bgutil-provider on 4416 (--profile pot); live Docker Compose execution on this Windows host is unverified (no Docker Desktop) and covered by Ubuntu CI.",
+      "evidence": {
+        "file": "docker-compose.yml",
+        "output_excerpt": "ports: 3000:80 (frontend), 8000:8000 (api), 127.0.0.1:4416:4416 (bgutil-provider profile pot)"
+      },
+      "status": "unverified"
+    },
+    {
+      "id": "dev_ports",
+      "claim": "Local dev runs Vite on port 5173 (proxying /api, /tasks, /media, /health, /healthz, /readyz, /studio, /youtube, /mcp, /open, /oauth, /.well-known, /install-plugin, /llms.txt, /agent-manifest.json to localhost:8000) and API server on port 8000.",
+      "evidence": {
+        "file": "frontend/vite.config.ts",
+        "output_excerpt": "server.port: 5173, strictPort: true; proxy target: http://localhost:8000"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "env_drift_and_limits",
+      "claim": "35 keys in .env.example and backend/.env.example match all 19 keys and defaults in backend/crates/api/src/config.rs, including OLLAMA_BASE_URL=http://127.0.0.1:11434 and MAX_VIDEO_UPLOAD_BYTES=5000000000 (nginx client_max_body_size 5G).",
+      "evidence": {
+        "command": "node scripts/check-env-drift.mjs",
+        "output_excerpt": "[PASS] Env drift check passed (35 .env.example keys, 19 config.rs keys synchronized, MAX_VIDEO_UPLOAD_BYTES=5000000000)"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "clips_max_30",
+      "claim": "Auto clip target scales with video length from 3 up to a maximum of 30 clips per job.",
+      "evidence": {
+        "file": "backend/crates/worker/src/pipeline/analyze.rs",
+        "output_excerpt": "((duration_s / 210.0).round() as i32).clamp(3, 30)"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "templates_30_across_10_categories",
+      "claim": "30 built-in FFmpeg/ASS editing templates exist across 10 categories in backend/crates/worker/src/pipeline/templates.rs.",
+      "evidence": {
+        "file": "backend/crates/worker/src/pipeline/templates.rs",
+        "output_excerpt": "30 tpl(...) built-in template definitions"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "mcp_54_tools",
+      "claim": "Streamable HTTP (/open/mcp) and stdio (framely mcp --stdio) expose 54 framely_* MCP tools (32 in open_mcp.rs + 22 in brain_mcp.rs, including the 6 N4 story/critic tools), plus OAuth 2.1/PKCE and /api/v1 REST endpoints.",
+      "evidence": {
+        "command": "node tests/mcp/run_step_e_tests.mjs",
+        "output_excerpt": "[PASS] Open MCP contract (54 tools: 32 open + 22 agent-brain), OAuth 2.1/PKCE, /api/v1 routes"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "agents_13_clients_not_on_npm",
+      "claim": "packages/framely-agents supports 13 AI client schemas (verified against official docs 2026-12-02 and unit-tested against synthetic HOME dirs); interactive host app runs are unverified, and neither framely-agents nor @framely/agents is published on npm yet (404).",
+      "evidence": {
+        "command": "npm view framely-agents version; npm view @framely/agents version",
+        "output_excerpt": "E404 Not Found on npmjs.org; 13 rows marked UNVERIFIED in docs/CLIENT_MATRIX.md"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "ingest_matrix_29",
+      "claim": "Ingest matrix tested 29 URLs on 2026-12-01 (yt-dlp 2026.11.23 + Deno): 13 PASS, 1 NEEDS-COOKIES (Vimeo), 15 FAIL (DRM services rejected upfront).",
+      "evidence": {
+        "file": "docs/measurements/ingest_matrix.json",
+        "output_excerpt": "PASS: 13, FAIL: 15, NEEDS-COOKIES: 1 (checked_at: 2026-12-01)"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "transcribe_20_of_20",
+      "claim": "Zero-key transcription pipeline (captions-first validator + local faster-whisper 1.2.1 base CPU int8) passed 20/20 diverse test videos up to 8h09m on 2026-12-03.",
+      "evidence": {
+        "file": "docs/TRANSCRIBE_RESULTS.md",
+        "output_excerpt": "Measured Success Rate: 20/20 (100.0%)"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "perf_dag_speedup",
+      "claim": "Overlapping DAG pipeline with targeted section download reduced wall times on 2026-12-04 (libx264): 10m video 115.2s (2.5x vs 293.3s baseline), 73m video 240.3s (15/15 clips), 116m video 421.4s (30/30 clips).",
+      "evidence": {
+        "file": "docs/PERF_RESULTS.md",
+        "output_excerpt": "10m: 115.2s (2.5x), 73m: 240.3s (15/15), 2h: 421.4s (30/30) on libx264"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "story_clip_quality_54",
+      "claim": "Independent post-render Whisper evaluation across 54 clips from 9 public videos on 2026-12-05 measured 88.9% clean sentence starts, 87.0% clean sentence ends, 100.0% hooks present, 11.1% weak hooks, 87.0% payoffs, 0 sponsor overlaps, 0 duplicate pairs.",
+      "evidence": {
+        "file": "docs/measurements/clip_quality.json",
+        "output_excerpt": "sentence_start_pct: 88.9, sentence_end_pct: 87.0, hook_present_pct: 100.0, weak_hook_pct: 11.1, payoff_present_pct: 87.0, sponsor_overlap_count: 0, duplicate_pairs: 0"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "zero_key_and_ai_pickers",
+      "claim": "Core clipping/transcription pipeline runs with zero paid API keys using local faster-whisper + Ollama/heuristic fallback; Settings UI provides Brain, Vision, and Speech-to-text provider pickers with AES-GCM encrypted local key storage; live paid provider API keys were not tested end-to-end.",
+      "evidence": {
+        "file": "backend/crates/api/src/main.rs",
+        "output_excerpt": "Zero-key mode (Ollama / local heuristic fallback) | STT: Zero-key local Whisper/Vosk"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "security_scans",
+      "claim": "Cleaned history passes gitleaks across 229 commits and 6.27 MB tracked tree (0 findings), 0 blobs > 5 MB (pack 8.79 MiB), and 0 personal path matches.",
+      "evidence": {
+        "command": "gitleaks git C:\\dev\\Framely --redact --config .gitleaks.toml",
+        "output_excerpt": "229 commits scanned, no leaks found; Blobs > 5MB: 0"
+      },
+      "status": "verified"
+    },
+    {
+      "id": "labs_and_roadmap_features",
+      "claim": "Studio, Nova Edit, Repurpose, YouTube Studio, and AI Shorts remain Labs features; Link-to-Video (Step P) is unimplemented and listed on Roadmap.",
+      "evidence": {
+        "file": "frontend/src/main.tsx",
+        "output_excerpt": "Routes /studio, /novaedit, /repurpose, /youtube exist in Labs; Link-to-Video absent"
+      },
+      "status": "verified"
+    }
+  ],
+  "allowed_numbers_for_readme": [
+    "54", "32", "22", "30", "10", "13", "29", "15", "1", "20", "100%", "100.0%", "88.9%", "87.0%", "87%",
+    "11.1%", "6.7%", "16.7%", "3.3%", "70.0%", "83.3%", "89.3", "91", "1080x1920", "9:16", "1:1", "16:9",
+    "540p", "1080p", "3000", "8000", "5173", "4416", "80", "5000000000", "10800", "5 GB", "5G", "3",
+    "19", "35", "16", "0", "9", "6", "180s", "2.5x", "115.2s", "240.3s", "421.4s", "60.6s", "75.7s", "151.3s",
+    "293.3s", "602s", "903s", "73m", "116m", "2h", "8h09m", "2026", "0.1.0", "1.83", "1.100.1", "19.0.0",
+    "6.3.5", "5.8.3", "4.1.0", "7.6.2", "1.2.1", "8.1.2", "2.9.8", "2026.11.23", "0.3.45", "11434", "2.1",
+    "8.79 MiB", "5 MB", "300 KB", "80 KB", "1280x360", "1280x640", "1200x630", "1440", "20", "2.1x", "15",
+    "7.5s", "0.30s", "480p", "2021", "0.8", "24", "8.3.0", "10.14", "1.1", "2.0", "3.0", "4.0",
+    "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "46", "83", "84", "65.2s", "92.4s", "212.0s"
+  ]
+}
