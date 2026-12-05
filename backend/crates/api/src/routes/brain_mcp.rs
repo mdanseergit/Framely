@@ -66,6 +66,12 @@ pub fn brain_tool_defs() -> Vec<Value> {
         json!({"name":"framely_task_prepare","description":"Get bounded context & output JSON schema for judgment tasks (titles|hooks|summary|translate|social_captions|find_moments|broll_plan|chapters).","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"kind":{"type":"string"},"clip_id":{"type":"string"},"target_language":{"type":"string"},"max_tokens":{"type":"integer","default":2400}},"required":["video_id","kind"]}}),
         json!({"name":"framely_task_commit","description":"Commit validated judgment output (idempotent & versioned) for a prepare task.","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"kind":{"type":"string"},"idempotency_key":{"type":"string"},"payload":{"type":"object"}},"required":["video_id","kind","payload"]}}),
         json!({"name":"framely_undo_plan","description":"Undo the most recent committed brain plan version for a video/kind and restore prior version if any.","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"plan_kind":{"type":"string","default":"clip_plan"}},"required":["video_id"]}}),
+        json!({"name":"framely_get_digest","description":"Return whole-video digest (thesis, tone, chapters, keyphrases, speaker stats, exclusion zones).","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"}},"required":["video_id"]}}),
+        json!({"name":"framely_get_sentences","description":"Return compact numbered sentences (S1..Sn) with dangling/incomplete/question flags between from_id and to_id.","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"from_id":{"type":"string","default":"S1"},"to_id":{"type":"string","default":"S60"}},"required":["video_id"]}}),
+        json!({"name":"framely_story_prepare","description":"Get digest + numbered sentences for a chapter/window plus ShortBlueprint rubric and sentence-ID-only contract.","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"chapter_id":{"type":"string"},"from_id":{"type":"string"},"to_id":{"type":"string"}},"required":["video_id"]}}),
+        json!({"name":"framely_story_commit","description":"Validate & snap ShortBlueprints from sentence IDs (rejects unknown IDs, missing roles, or mid-sentence cuts).","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"blueprints":{"type":"array","items":{"type":"object","properties":{"start_sentence_id":{"type":"string"},"end_sentence_id":{"type":"string"},"title":{"type":"string"},"why_it_works":{"type":"string"},"hook_text":{"type":"string"},"hook_technique":{"type":"string"},"outro_type":{"type":"string"}},"required":["start_sentence_id","end_sentence_id"]}}},"required":["video_id","blueprints"]}}),
+        json!({"name":"framely_critic_prepare","description":"Get selected ShortBlueprints and critic rubric for a second-opinion review pass.","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"}},"required":["video_id"]}}),
+        json!({"name":"framely_critic_commit","description":"Commit critic review overrides/fatal flaws for existing video clips.","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"reviews":{"type":"array","items":{"type":"object","properties":{"clip_id":{"type":"string"},"passed":{"type":"boolean"},"fatal_flaws":{"type":"array","items":{"type":"string"}},"overall_score":{"type":"integer"}},"required":["clip_id","passed"]}}},"required":["video_id","reviews"]}}),
         json!({"name":"framely_edit_direction_prepare","description":"Get clip transcript, available editing templates, and EditPlan JSON schema for an agent or LLM to direct edits without re-downloading.","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"clip_id":{"type":"string"}},"required":["video_id","clip_id"]}}),
         json!({"name":"framely_edit_direction_commit","description":"Commit a validated EditPlan for one clip (saves Undo version, updates template_id + edit_plan_json).","annotations":wr,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"clip_id":{"type":"string"},"edit_plan":{"type":"object"}},"required":["video_id","clip_id","edit_plan"]}}),
         json!({"name":"framely_export_zip","description":"Bundle rendered clips, SRTs, thumbnails, and manifest.json into a clean ZIP archive.","annotations":ro,"inputSchema":{"type":"object","properties":{"video_id":{"type":"string"},"export_dir":{"type":"string"}},"required":["video_id"]}})
@@ -212,6 +218,12 @@ pub async fn dispatch_brain_tool(
         "framely_task_prepare" => Some(handle_task_prepare(state, args).await),
         "framely_task_commit" => Some(handle_task_commit(state, ctx, args).await),
         "framely_undo_plan" => Some(handle_undo_plan(state, args).await),
+        "framely_get_digest" => Some(handle_get_digest(state, args).await),
+        "framely_get_sentences" => Some(handle_get_sentences(state, args).await),
+        "framely_story_prepare" => Some(handle_story_prepare(state, args).await),
+        "framely_story_commit" => Some(handle_story_commit(state, ctx, args).await),
+        "framely_critic_prepare" => Some(handle_critic_prepare(state, args).await),
+        "framely_critic_commit" => Some(handle_critic_commit(state, args).await),
         "framely_edit_direction_prepare" => Some(handle_edit_direction_prepare(state, args).await),
         "framely_edit_direction_commit" => Some(handle_edit_direction_commit(state, args).await),
         "framely_export_zip" => Some(handle_export_zip(state, ctx, args).await),
@@ -1138,4 +1150,283 @@ async fn handle_edit_direction_commit(state: &AppState, args: &Value) -> Result<
         "intensity": plan.intensity,
         "version": prev_ver + 1
     }))
+}
+
+async fn ensure_sentences_and_digest(
+    state: &AppState,
+    vid: &str,
+) -> Result<(
+    Task,
+    Vec<novaclip_worker::pipeline::story::SentenceUnit>,
+    novaclip_worker::pipeline::story::VideoDigest,
+), String> {
+    let (task, tr) = load_video_words(state, vid).await?;
+    let hash = novaclip_worker::pipeline::story::transcript_sha256(&tr.full_text);
+    let cached: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT sentences_json, digest_json FROM video_sentences WHERE video_id = ? AND transcript_hash = ?",
+    )
+    .bind(vid)
+    .bind(&hash)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+
+    if let Some((sj, Some(dj))) = cached {
+        if let (Ok(sents), Ok(dig)) = (
+            serde_json::from_str::<Vec<novaclip_worker::pipeline::story::SentenceUnit>>(&sj),
+            serde_json::from_str::<novaclip_worker::pipeline::story::VideoDigest>(&dj),
+        ) {
+            if !sents.is_empty() {
+                return Ok((task, sents, dig));
+            }
+        }
+    }
+
+    let sents = novaclip_worker::pipeline::story::build_sentences(&tr.words);
+    let dig = novaclip_worker::pipeline::story::build_video_digest(
+        &sents,
+        tr.duration,
+        task.source_title.as_deref(),
+    );
+    let sj = serde_json::to_string(&sents).unwrap_or_else(|_| "[]".into());
+    let dj = serde_json::to_string(&dig).unwrap_or_else(|_| "{}".into());
+    sqlx::query(
+        "INSERT INTO video_sentences (video_id, transcript_hash, sentences_json, digest_json) VALUES (?,?,?,?)
+         ON CONFLICT(video_id, transcript_hash) DO UPDATE SET sentences_json=excluded.sentences_json, digest_json=excluded.digest_json",
+    )
+    .bind(vid)
+    .bind(&hash)
+    .bind(&sj)
+    .bind(&dj)
+    .execute(&state.db)
+    .await
+    .ok();
+
+    Ok((task, sents, dig))
+}
+
+async fn handle_get_digest(state: &AppState, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let (t, sents, dig) = ensure_sentences_and_digest(state, vid).await?;
+    Ok(json!({
+        "video_id": vid,
+        "title": t.source_title,
+        "sentence_count": sents.len(),
+        "digest": dig
+    }))
+}
+
+fn parse_sid_num(id: &str) -> usize {
+    id.trim().trim_start_matches(['S', 's']).parse::<usize>().unwrap_or(1).max(1)
+}
+
+async fn handle_get_sentences(state: &AppState, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let (_, sents, dig) = ensure_sentences_and_digest(state, vid).await?;
+    let from_n = args["from_id"].as_str().map(parse_sid_num).unwrap_or(1);
+    let to_n = args["to_id"].as_str().map(parse_sid_num).unwrap_or((from_n + 59).min(sents.len()));
+    let start_i = from_n.saturating_sub(1).min(sents.len());
+    let end_i = to_n.min(sents.len()).max(start_i);
+
+    let items: Vec<Value> = sents[start_i..end_i]
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "start": (s.start * 100.0).round() / 100.0,
+                "end": (s.end * 100.0).round() / 100.0,
+                "speaker": s.speaker,
+                "is_question": s.is_question,
+                "starts_dangling": s.starts_dangling,
+                "ends_incomplete": s.ends_incomplete,
+                "excluded": novaclip_worker::pipeline::story::is_sentence_excluded(s.index, &dig),
+                "text": s.text
+            })
+        })
+        .collect();
+    Ok(json!({
+        "video_id": vid,
+        "total_sentences": sents.len(),
+        "sentences": items
+    }))
+}
+
+async fn handle_story_prepare(state: &AppState, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let (_, sents, dig) = ensure_sentences_and_digest(state, vid).await?;
+    let (from_i, to_i) = if let Some(ch_id) = args["chapter_id"].as_str() {
+        if let Some(ch) = dig.chapters.iter().find(|c| c.id == ch_id) {
+            (ch.start_sentence_idx, (ch.end_sentence_idx + 1).min(sents.len()))
+        } else {
+            (0, sents.len().min(60))
+        }
+    } else {
+        let f = args["from_id"].as_str().map(parse_sid_num).unwrap_or(1).saturating_sub(1);
+        let t = args["to_id"].as_str().map(parse_sid_num).unwrap_or(f + 60).min(sents.len());
+        (f, t.max(f))
+    };
+
+    let compact_lines: Vec<Value> = sents[from_i..to_i]
+        .iter()
+        .map(|s| json!({"id": s.id, "text": s.text, "q": s.is_question, "dangling": s.starts_dangling, "excluded": novaclip_worker::pipeline::story::is_sentence_excluded(s.index, &dig)}))
+        .collect();
+
+    Ok(json!({
+        "video_id": vid,
+        "digest": dig,
+        "rules": "Return sentence IDs ONLY (start_sentence_id, end_sentence_id), never raw timestamps. Skip excluded sentences. Every clip needs hook -> body -> payoff with clean boundaries.",
+        "sentences": compact_lines,
+        "next_step": "Call framely_story_commit with video_id and validated blueprints[]."
+    }))
+}
+
+async fn handle_story_commit(state: &AppState, ctx: &McpContext, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let subs: Vec<novaclip_worker::pipeline::story::AgentBlueprintSubmission> =
+        serde_json::from_value(args["blueprints"].clone())
+            .map_err(|e| format!("Invalid blueprints array: {}", e))?;
+    if subs.is_empty() {
+        return Err("blueprints[] must not be empty".into());
+    }
+
+    let (_, sents, dig) = ensure_sentences_and_digest(state, vid).await?;
+    let bps = novaclip_worker::pipeline::story::validate_and_ground_agent_blueprints(&subs, &sents, &dig)?;
+
+    sqlx::query("DELETE FROM generated_clips WHERE task_id = ?").bind(vid).execute(&state.db).await.ok();
+
+    let mut summary = Vec::new();
+    for (idx, bp) in bps.iter().enumerate() {
+        let cid = Uuid::new_v4().to_string();
+        let out_file = format!("story_{:02}_{}.mp4", idx + 1, &cid[..8]);
+        let bp_json = serde_json::to_string(bp).unwrap_or_else(|_| "{}".into());
+        let flaws_json = serde_json::to_string(&bp.fatal_flaws).unwrap_or_else(|_| "[]".into());
+        sqlx::query(
+            r#"INSERT INTO generated_clips
+                (id, task_id, clip_order, filename, file_path, start_time, end_time, duration,
+                 transcript_text, relevance_score, virality_score, hook_score, engagement_score,
+                 value_score, shareability_score, hook_type, hook_title, reasoning,
+                 blueprint_json, why_it_works, hook_technique, outro_type, sentence_start_id, sentence_end_id, critic_passed, fatal_flaws_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
+        )
+        .bind(&cid)
+        .bind(vid)
+        .bind(idx as i32)
+        .bind(&out_file)
+        .bind(&out_file)
+        .bind(&bp.start_time)
+        .bind(&bp.end_time)
+        .bind(bp.duration)
+        .bind(&bp.transcript_text)
+        .bind((bp.scores.overall as f64) / 100.0)
+        .bind(bp.scores.overall)
+        .bind(bp.scores.hook / 4)
+        .bind(bp.scores.emotion / 4)
+        .bind(bp.scores.arc_completeness / 4)
+        .bind(bp.scores.shareability / 4)
+        .bind(&bp.hook.technique)
+        .bind(&bp.hook.text)
+        .bind(&bp.why_it_works)
+        .bind(&bp_json)
+        .bind(&bp.why_it_works)
+        .bind(&bp.hook.technique)
+        .bind(&bp.outro.outro_type)
+        .bind(&bp.sentence_start_id)
+        .bind(&bp.sentence_end_id)
+        .bind(if bp.critic_passed { 1i64 } else { 0i64 })
+        .bind(&flaws_json)
+        .execute(&state.db)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        summary.push(json!({
+            "clip_id": cid,
+            "sentence_start_id": bp.sentence_start_id,
+            "sentence_end_id": bp.sentence_end_id,
+            "start_time": bp.start_time,
+            "end_time": bp.end_time,
+            "title": bp.title,
+            "overall_score": bp.scores.overall,
+            "critic_passed": bp.critic_passed
+        }));
+    }
+
+    sqlx::query("UPDATE tasks SET made_by_agent = 1, agent_client_name = ?, updated_at = datetime('now') WHERE id = ?")
+        .bind(ctx.client_name.as_deref().unwrap_or("coding-agent"))
+        .bind(vid)
+        .execute(&state.db)
+        .await
+        .ok();
+
+    Ok(json!({
+        "committed": true,
+        "video_id": vid,
+        "clips_count": summary.len(),
+        "clips": summary,
+        "next_step": "Call framely_render_clips with video_id to render 1080x1920 Shorts."
+    }))
+}
+
+async fn handle_critic_prepare(state: &AppState, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let clips: Vec<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC")
+        .bind(vid)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<Value> = clips
+        .into_iter()
+        .map(|c| {
+            json!({
+                "clip_id": c.id,
+                "title": c.hook_title,
+                "sentence_start_id": c.sentence_start_id,
+                "sentence_end_id": c.sentence_end_id,
+                "duration": c.duration,
+                "transcript_text": c.transcript_text,
+                "virality_score": c.virality_score,
+                "critic_passed": c.critic_passed != 0
+            })
+        })
+        .collect();
+    Ok(json!({
+        "video_id": vid,
+        "rubric": "Check each clip for fatal flaws: mid_thought_start, mid_thought_end, dangling_reference_start, missing_payoff, sponsor_or_housekeeping_overlap, weak_hook.",
+        "clips": rows,
+        "next_step": "Call framely_critic_commit with video_id and reviews[]."
+    }))
+}
+
+async fn handle_critic_commit(state: &AppState, args: &Value) -> Result<Value, String> {
+    let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+    let reviews = args["reviews"].as_array().ok_or_else(|| "reviews array required".to_string())?;
+    let mut updated = 0usize;
+    for r in reviews {
+        let Some(cid) = r["clip_id"].as_str() else { continue; };
+        let passed = r["passed"].as_bool().unwrap_or(true);
+        let flaws_json = serde_json::to_string(&r["fatal_flaws"]).unwrap_or_else(|_| "[]".into());
+        let score_opt = r["overall_score"].as_i64();
+        if let Some(sc) = score_opt {
+            sqlx::query("UPDATE generated_clips SET critic_passed = ?, fatal_flaws_json = ?, virality_score = ?, updated_at = datetime('now') WHERE id = ? AND task_id = ?")
+                .bind(if passed { 1i64 } else { 0i64 })
+                .bind(&flaws_json)
+                .bind(sc)
+                .bind(cid)
+                .bind(vid)
+                .execute(&state.db)
+                .await
+                .ok();
+        } else {
+            sqlx::query("UPDATE generated_clips SET critic_passed = ?, fatal_flaws_json = ?, updated_at = datetime('now') WHERE id = ? AND task_id = ?")
+                .bind(if passed { 1i64 } else { 0i64 })
+                .bind(&flaws_json)
+                .bind(cid)
+                .bind(vid)
+                .execute(&state.db)
+                .await
+                .ok();
+        }
+        updated += 1;
+    }
+    Ok(json!({ "committed": true, "video_id": vid, "reviewed_count": updated }))
 }

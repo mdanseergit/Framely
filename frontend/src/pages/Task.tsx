@@ -10,6 +10,8 @@ import {
   Edit3,
   RefreshCw,
   Send,
+  ThumbsDown,
+  ThumbsUp,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -37,6 +39,10 @@ export interface ClipItem {
   reasoning: string;
   render_status?: string;
   qa_passed?: number;
+  why_it_works?: string;
+  hook_technique?: string;
+  outro_type?: string;
+  blueprint_json?: string;
 }
 
 interface TaskDetail {
@@ -103,6 +109,7 @@ export default function TaskPage() {
   const [brandFont, setBrandFont] = useState(() => localStorage.getItem("framely_brand_font") || "SpaceGrotesk-Bold");
   const [brandLowerThird, setBrandLowerThird] = useState("");
   const [applyingBulk, setApplyingBulk] = useState(false);
+  const [relaxedClips, setRelaxedClips] = useState<Array<{ title: string; start_time: string; end_time: string; overall: number; why_it_works: string; transcript_text: string }>>([]);
   const startedAtRef = useRef<number>(Date.now());
 
   const fetchTask = async () => {
@@ -629,6 +636,34 @@ export default function TaskPage() {
           }}
         >
           <span style={{ fontSize: "0.9rem", fontWeight: 600 }}>{task.quality_bar_note}</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={async () => {
+              try {
+                const res = await api.showRelaxedClips(task.id);
+                setRelaxedClips(res.relaxed_candidates || []);
+                toast.success(`Loaded ${(res.relaxed_candidates || []).length} relaxed candidate(s)`);
+              } catch {
+                toast.error("Could not load lower-scoring candidates");
+              }
+            }}
+          >
+            Show lower-scoring ones
+          </Button>
+        </div>
+      )}
+      {activeTab === "clips" && relaxedClips.length > 0 && (
+        <div style={{ marginBottom: "16px", padding: "12px 16px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)" }}>
+          <strong style={{ fontSize: "0.85rem" }}>Lower-scoring candidates ({relaxedClips.length}):</strong>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "10px", marginTop: "8px" }}>
+            {relaxedClips.slice(0, 6).map((rc, i) => (
+              <div key={i} style={{ padding: "8px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream-2)", fontSize: "0.8rem" }}>
+                <strong>{rc.title}</strong> ({rc.start_time}–{rc.end_time}, {rc.overall}/100)
+                <div style={{ color: "var(--fr-ink-muted)", marginTop: "4px" }}>{rc.why_it_works}</div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -709,14 +744,26 @@ export default function TaskPage() {
                     )}
                   </div>
 
-                  <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "12px", flex: 1 }}>
+                  <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "10px", flex: 1 }}>
                     <h3 style={{ fontSize: "1.05rem", lineHeight: 1.25 }}>
                       {clip.hook_title || `Clip ${clip.clip_order + 1}`}
                     </h3>
-                    <p style={{ fontSize: "0.875rem", color: "var(--fr-ink-muted)", flex: 1 }}>
-                      {clip.reasoning || `${clip.start_time} – ${clip.end_time}`}
+                    {/* Segmented Hook | Body | Outro story arc bar */}
+                    <div aria-label="Story arc structure" style={{ display: "flex", gap: "3px", alignItems: "center", fontSize: "0.68rem", fontWeight: 800, textTransform: "uppercase" }}>
+                      <span style={{ flex: 2, backgroundColor: "var(--fr-pink)", color: "var(--fr-black)", padding: "2px 6px", border: "1px solid var(--fr-black)", textAlign: "center" }}>
+                        Hook
+                      </span>
+                      <span style={{ flex: 5, backgroundColor: "var(--fr-black)", color: "var(--fr-cream)", padding: "2px 6px", border: "1px solid var(--fr-black)", textAlign: "center" }}>
+                        Body
+                      </span>
+                      <span style={{ flex: 2, backgroundColor: "var(--fr-cream-2)", color: "var(--fr-black)", padding: "2px 6px", border: "1px solid var(--fr-black)", textAlign: "center" }}>
+                        {clip.outro_type && clip.outro_type !== "natural" ? clip.outro_type.replace("_", " ") : "Outro"}
+                      </span>
+                    </div>
+                    <p style={{ fontSize: "0.85rem", color: "var(--fr-ink-muted)", flex: 1 }}>
+                      {clip.why_it_works || clip.reasoning || `${clip.start_time} – ${clip.end_time}`}
                     </p>
-                    <div style={{ display: "flex", gap: "8px" }}>
+                    <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
                       {clip.render_status === "draft" ? (
                         <Button variant="secondary" size="sm" fullWidth disabled title="Final 1080p HD render is finishing in background">
                           Finalizing HD...
@@ -739,6 +786,24 @@ export default function TaskPage() {
                       >
                         <Edit3 size={15} /> Edit
                       </Button>
+                      <button
+                        type="button"
+                        aria-label="Thumbs up"
+                        title="Good clip"
+                        onClick={() => api.sendClipFeedback(task.id, clip.id, 1).then(() => toast.success("Marked good"))}
+                        style={{ padding: "6px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)", cursor: "pointer" }}
+                      >
+                        <ThumbsUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Thumbs down"
+                        title="Weak clip"
+                        onClick={() => api.sendClipFeedback(task.id, clip.id, -1).then(() => toast.success("Feedback noted"))}
+                        style={{ padding: "6px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)", cursor: "pointer" }}
+                      >
+                        <ThumbsDown size={14} />
+                      </button>
                     </div>
                   </div>
                 </Card>

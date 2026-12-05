@@ -537,15 +537,15 @@ pub async fn render_single_pass_clip(
         };
         if opts.denoise_audio {
             format!(
-                "highpass=f=80,afftdn=nf=-25{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
+                "highpass=f=80,afftdn=nf=-25{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.30",
                 sfx_part,
-                (dur - 0.1).max(0.1)
+                (dur - 0.32).max(0.1)
             )
         } else {
             format!(
-                "aresample=async=1{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.08",
+                "aresample=async=1{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.30",
                 sfx_part,
-                (dur - 0.1).max(0.1)
+                (dur - 0.32).max(0.1)
             )
         }
     };

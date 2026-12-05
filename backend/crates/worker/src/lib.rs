@@ -390,16 +390,21 @@ async fn process_standard_task(
     use pipeline::{
         analyze::{analyze_transcript_mapreduce, resolve_auto_clip_count},
         captions::fetch_and_validate_platform_captions,
-        dedup::{select_diverse_segments, timestamp_to_seconds},
+        dedup::timestamp_to_seconds,
         download::{
             acquire_clip_sources, download_audio_only_cached, extract_audio, get_video_duration,
             probe_url_fast, resolve_upload_path, SectionSource,
         },
         perf::{format_eta_text, get_scheduler, merge_section_ranges, LiveEtaTracker},
         shorts_render::{render_single_pass_clip, FastPassConfig, ShortsRenderOptions},
+        story::{
+            build_sentences, build_video_digest, generate_story_candidates,
+            refine_clip_boundaries_on_audio, select_story_blueprints, transcript_sha256,
+            ShortBlueprint,
+        },
         transcribe::{
             build_transcript_for_prompt, classify_stt_error, transcribe_audio_chunked,
-            TimestampedTranscript,
+            DeepgramWord, TimestampedTranscript,
         },
     };
     use std::sync::Arc;
@@ -562,28 +567,77 @@ async fn process_standard_task(
     )
     .await;
 
-    // STAGE 2: Parallel map-reduce analysis + diversity & quality bar reranking
+    // STAGE 2: N2 Real Sentences -> N3 Whole-Video Digest + Exclusions -> N4/N5 StoryBlueprints & Critic
     let sp_ana = rec.begin("analyze");
-    let analysis = analyze_transcript_mapreduce(
-        &transcript_text,
-        resolved_num_clips,
-        &cfg.llm_provider,
-        &cfg.gemini_api_key,
-        &cfg.openrouter_api_key,
+    let source_title_opt: Option<String> = sqlx::query_scalar("SELECT source_title FROM tasks WHERE id = ?")
+        .bind(task_id_str)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    let t_hash = transcript_sha256(&transcript_text);
+    let sentences = build_sentences(&transcript.words);
+    let digest = build_video_digest(&sentences, duration, source_title_opt.as_deref());
+    let sents_json = serde_json::to_string(&sentences).unwrap_or_else(|_| "[]".into());
+    let digest_json = serde_json::to_string(&digest).unwrap_or_else(|_| "{}".into());
+    sqlx::query(
+        "INSERT INTO video_sentences (video_id, transcript_hash, sentences_json, digest_json) VALUES (?,?,?,?)
+         ON CONFLICT(video_id, transcript_hash) DO UPDATE SET sentences_json=excluded.sentences_json, digest_json=excluded.digest_json",
     )
-    .await?;
-    let raw_candidates_count = analysis.most_relevant_segments.len();
-    rec.end(sp_ana, transcript_text.len() as u64, raw_candidates_count as u64, "parallel_mapreduce");
+    .bind(task_id_str)
+    .bind(&t_hash)
+    .bind(&sents_json)
+    .bind(&digest_json)
+    .execute(db)
+    .await
+    .ok();
+
+    let mut story_pool = generate_story_candidates(&sentences, &digest, resolved_num_clips as usize);
+
+    // Optional LLM proposals (grounded via sentence/timestamp alignment if paid keys/Ollama exist)
+    let has_llm_key = !cfg.gemini_api_key.trim().is_empty() || !cfg.openrouter_api_key.trim().is_empty();
+    if has_llm_key && std::env::var("BRAIN").ok().as_deref() != Some("agent") {
+        if let Ok(analysis) = analyze_transcript_mapreduce(
+            &transcript_text,
+            resolved_num_clips,
+            &cfg.llm_provider,
+            &cfg.gemini_api_key,
+            &cfg.openrouter_api_key,
+        )
+        .await
+        {
+            for seg in analysis.most_relevant_segments {
+                let ts_s = timestamp_to_seconds(&seg.start_time);
+                let ts_e = timestamp_to_seconds(&seg.end_time);
+                if let (Some(si), Some(ei)) = (
+                    sentences.iter().position(|s| s.end >= ts_s).or(Some(0)),
+                    sentences.iter().rposition(|s| s.start <= ts_e),
+                ) {
+                    if let Some(bp) = pipeline::story::assemble_blueprint(&sentences, &digest, si, ei.max(si), &seg.reasoning, seg.hook_title) {
+                        story_pool.push(bp);
+                    }
+                }
+            }
+        }
+    }
+
+    let raw_candidates_count = story_pool.len();
+    rec.end(sp_ana, transcript_text.len() as u64, raw_candidates_count as u64, "story_digest_blueprints");
 
     let sp_dedup = rec.begin("dedup");
-    let selection = select_diverse_segments(
-        analysis.most_relevant_segments,
-        resolved_num_clips as usize,
+    let (mut selected_bps, mut quality_bar_note) = select_story_blueprints(
+        story_pool.clone(),
         duration,
-        58,
+        resolved_num_clips as usize,
+        false,
     );
-    let deduped = selection.clips;
-    if let Some(ref note) = selection.quality_bar_note {
+    if selected_bps.is_empty() && !story_pool.is_empty() {
+        let (relaxed, r_note) = select_story_blueprints(story_pool, duration, resolved_num_clips as usize, true);
+        selected_bps = relaxed;
+        quality_bar_note = r_note.or_else(|| Some("Strict story critic had zero passes; showing best complete-sentence candidates.".into()));
+    }
+    if let Some(ref note) = quality_bar_note {
         sqlx::query("UPDATE tasks SET quality_bar_note = ? WHERE id = ?")
             .bind(note)
             .bind(task_id_str)
@@ -591,23 +645,23 @@ async fn process_standard_task(
             .await
             .ok();
     }
-    rec.end(sp_dedup, 0, deduped.len() as u64, &format!("{}->{}", raw_candidates_count, deduped.len()));
-    info!("DAG selected {} diverse clips (from {} pool, requested {})", deduped.len(), raw_candidates_count, resolved_num_clips);
+    rec.end(sp_dedup, 0, selected_bps.len() as u64, &format!("{}->{}", raw_candidates_count, selected_bps.len()));
+    info!("Story DAG selected {} clean clips from {} blueprints (requested {})", selected_bps.len(), raw_candidates_count, resolved_num_clips);
 
-    if deduped.is_empty() {
-        anyhow::bail!("No clips met the duration/quality threshold for this transcript.");
+    if selected_bps.is_empty() {
+        anyhow::bail!("No clips met the story-complete quality bar for this transcript.");
     }
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
 
     // STAGE 3: Targeted Parallel Section Download (`--download-sections` +-2s or full cached if >60%)
-    let clip_windows: Vec<(f64, f64)> = deduped
+    let clip_windows: Vec<(f64, f64)> = selected_bps
         .iter()
-        .map(|s| (timestamp_to_seconds(&s.start_time), timestamp_to_seconds(&s.end_time)))
+        .map(|bp| (bp.src_start, bp.src_end))
         .collect();
     let adaptive_gap = (duration / 100.0).clamp(12.0, 90.0);
-    let (merged_ranges, covered_ratio) = merge_section_ranges(&clip_windows, duration, 2.5, adaptive_gap);
+    let (merged_ranges, covered_ratio) = merge_section_ranges(&clip_windows, duration, 3.0, adaptive_gap);
 
     emit_progress(
         db,
@@ -651,20 +705,58 @@ async fn process_standard_task(
             .unwrap_or_else(|| sources[0].clone())
     };
 
-    // STAGE 4A: Fast Parallel Draft Pass (`540x960` ultrafast) -> clips appear in UI immediately as each finishes!
-    let total_clips = deduped.len();
-    let draft_jobs: Vec<(usize, String, pipeline::TranscriptSegment, SectionSource)> = deduped
-        .iter()
-        .enumerate()
-        .map(|(i, seg)| {
-            let cid = Uuid::new_v4().to_string();
-            let s = timestamp_to_seconds(&seg.start_time);
-            let e = timestamp_to_seconds(&seg.end_time);
-            (i, cid, seg.clone(), resolve_source(s, e))
+    // STAGE 3B (N2): Refine ONLY chosen ranges (+-3s) on real audio via faster-whisper + silence snap
+    let temp_refine_dir = PathBuf::from(&cfg.temp_dir).join("audio_refine");
+    let lang_hint = cfg.translate_language.clone();
+    let refined_jobs: Vec<(usize, String, ShortBlueprint, SectionSource, Vec<DeepgramWord>)> = stream::iter(selected_bps.into_iter().enumerate())
+        .map(|(idx, mut bp)| {
+            let src = resolve_source(bp.src_start, bp.src_end);
+            let rdir = temp_refine_dir.clone();
+            let lh = lang_hint.clone();
+            let fallback_words = transcript.words.clone();
+            async move {
+                let cid = Uuid::new_v4().to_string();
+                let mut clip_words = fallback_words;
+                if let Ok(ref_res) = refine_clip_boundaries_on_audio(
+                    &src.path,
+                    src.local_offset,
+                    bp.src_start,
+                    bp.src_end,
+                    &rdir,
+                    &lh,
+                )
+                .await
+                {
+                    if ref_res.end > ref_res.start + 10.0 {
+                        bp.src_start = ref_res.start;
+                        bp.src_end = ref_res.end;
+                        bp.duration = (ref_res.end - ref_res.start).max(1.0);
+                    }
+                    if ref_res.used_whisper && !ref_res.words.is_empty() {
+                        clip_words = ref_res.words;
+                        let new_text = clip_words
+                            .iter()
+                            .filter(|w| w.end >= bp.src_start && w.start <= bp.src_end)
+                            .map(|w| w.punctuated_word.as_deref().unwrap_or(&w.word))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !new_text.trim().is_empty() {
+                            bp.transcript_text = new_text;
+                        }
+                    }
+                }
+                (idx, cid, bp, src, clip_words)
+            }
         })
-        .collect();
+        .buffer_unordered(scheduler.profile.optimal_render_concurrency.clamp(1, 3))
+        .collect()
+        .await;
 
-    let words_arc = Arc::new(transcript.words.clone());
+    let mut draft_jobs = refined_jobs;
+    draft_jobs.sort_by_key(|j| j.0);
+
+    // STAGE 4A: Fast Parallel Draft Pass (`540x960` ultrafast) -> clips appear in UI immediately as each finishes!
+    let total_clips = draft_jobs.len();
     let temp_render_dir = PathBuf::from(&cfg.temp_dir).join("dag_render");
     tokio::fs::create_dir_all(&temp_render_dir).await.ok();
 
@@ -673,8 +765,8 @@ async fn process_standard_task(
     let mut draft_records = Vec::with_capacity(total_clips);
 
     let draft_stream = stream::iter(draft_jobs.clone())
-        .map(|(idx, clip_id, seg, src)| {
-            let words = Arc::clone(&words_arc);
+        .map(|(idx, clip_id, bp, src, clip_words)| {
+            let words = clip_words;
             let db = db.clone();
             let out_dir = output_dir.to_path_buf();
             let tmp_dir = temp_render_dir.clone();
@@ -690,23 +782,23 @@ async fn process_standard_task(
 
             async move {
                 let _permit = sem.acquire_owned().await.ok();
-                let s = timestamp_to_seconds(&seg.start_time);
-                let e = timestamp_to_seconds(&seg.end_time);
-                let title = seg.hook_title.clone().unwrap_or_else(|| format!("Clip {}", idx + 1));
+                let s = bp.src_start;
+                let e = bp.src_end;
+                let title = bp.title.clone();
                 let opts = ShortsRenderOptions {
                     clip_id: clip_id.clone(),
                     task_id: task_str.clone(),
                     start: s,
                     end: e,
                     title: title.clone(),
-                    score: seg.virality.total_score,
+                    score: bp.scores.overall,
                     clip_order: idx + 1,
                     ratio,
                     layout: if layout == "auto" { "full".into() } else { layout },
                     caption_style: tpl.clone(),
                     font_family: font_fam,
                     font_size: font_sz,
-                    hook_text: seg.hook_title.clone(),
+                    hook_text: Some(bp.hook.text.clone()),
                     trim_silences: false,
                     denoise_audio: false,
                     watermark_path: cfg.watermark_path.as_ref().map(PathBuf::from),
@@ -727,36 +819,47 @@ async fn process_standard_task(
                 let (draft_mp4, _) = render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &words, &opts, &pass).await?;
                 let fname = draft_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
                 let dur = (e - s).max(1.0);
+                let bp_json = serde_json::to_string(&bp).ok();
+                let flaws_json = serde_json::to_string(&bp.fatal_flaws).unwrap_or_else(|_| "[]".into());
                 sqlx::query(
                     r#"INSERT INTO generated_clips
                         (id, task_id, clip_order, filename, file_path, start_time, end_time, duration,
                          transcript_text, relevance_score, virality_score, hook_score, engagement_score,
                          value_score, shareability_score, hook_type, hook_title, reasoning,
-                         render_status, draft_file_path, template_id, qa_passed)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
+                         render_status, draft_file_path, template_id, qa_passed,
+                         blueprint_json, why_it_works, hook_technique, outro_type, sentence_start_id, sentence_end_id, critic_passed, fatal_flaws_json)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
                 )
                 .bind(&clip_id)
                 .bind(&task_str)
                 .bind(idx as i32)
                 .bind(&fname)
                 .bind(draft_mp4.to_str().unwrap_or_default())
-                .bind(&seg.start_time)
-                .bind(&seg.end_time)
+                .bind(&bp.start_time)
+                .bind(&bp.end_time)
                 .bind(dur)
-                .bind(&seg.text)
-                .bind(seg.relevance_score)
-                .bind(seg.virality.total_score)
-                .bind(seg.virality.hook_score)
-                .bind(seg.virality.engagement_score)
-                .bind(seg.virality.value_score)
-                .bind(seg.virality.shareability_score)
-                .bind(&seg.virality.hook_type)
-                .bind(seg.hook_title.as_deref())
-                .bind(&seg.reasoning)
+                .bind(&bp.transcript_text)
+                .bind((bp.scores.overall as f64) / 100.0)
+                .bind(bp.scores.overall)
+                .bind(bp.scores.hook / 4)
+                .bind(bp.scores.emotion / 4)
+                .bind(bp.scores.arc_completeness / 4)
+                .bind(bp.scores.shareability / 4)
+                .bind(&bp.hook.technique)
+                .bind(&bp.hook.text)
+                .bind(&bp.why_it_works)
                 .bind("draft")
                 .bind(draft_mp4.to_str().unwrap_or_default())
                 .bind(&tpl)
                 .bind(0i64)
+                .bind(&bp_json)
+                .bind(&bp.why_it_works)
+                .bind(&bp.hook.technique)
+                .bind(&bp.outro.outro_type)
+                .bind(&bp.sentence_start_id)
+                .bind(&bp.sentence_end_id)
+                .bind(if bp.critic_passed { 1i64 } else { 0i64 })
+                .bind(&flaws_json)
                 .execute(&db)
                 .await?;
 
@@ -800,8 +903,8 @@ async fn process_standard_task(
     let task_intensity = task_meta.as_ref().and_then(|r| r.1.clone()).unwrap_or_else(|| "balanced".into());
 
     let final_stream = stream::iter(draft_jobs)
-        .map(|(idx, clip_id, seg, src)| {
-            let words = Arc::clone(&words_arc);
+        .map(|(idx, clip_id, bp, src, clip_words)| {
+            let words = clip_words;
             let db = db.clone();
             let out_dir = output_dir.to_path_buf();
             let tmp_dir = temp_render_dir.clone();
@@ -821,14 +924,14 @@ async fn process_standard_task(
             async move {
                 let _permit = sem.acquire_owned().await.ok();
                 let c_t0 = std::time::Instant::now();
-                let s = timestamp_to_seconds(&seg.start_time);
-                let e = timestamp_to_seconds(&seg.end_time);
-                let title = seg.hook_title.clone().unwrap_or_else(|| format!("Clip {}", idx + 1));
+                let s = bp.src_start;
+                let e = bp.src_end;
+                let title = bp.title.clone();
                 let tpl_def = pipeline::templates::resolve_template_with_intensity(&tpl, &intensity);
                 let plan = pipeline::templates::EditPlan {
                     template_id: tpl_def.id.clone(),
                     intensity: intensity.clone(),
-                    hook_text: seg.hook_title.clone(),
+                    hook_text: Some(bp.hook.text.clone()),
                     lower_third_name: None,
                     emphasis_words: Vec::new(),
                     zoom_cues: Vec::new(),
@@ -849,14 +952,14 @@ async fn process_standard_task(
                     start: s,
                     end: e,
                     title,
-                    score: seg.virality.total_score,
+                    score: bp.scores.overall,
                     clip_order: idx + 1,
                     ratio,
                     layout: if layout == "auto" { tpl_def.default_layout.clone() } else { layout },
                     caption_style: tpl_def.id.clone(),
                     font_family: font_fam,
                     font_size: font_sz,
-                    hook_text: seg.hook_title.clone(),
+                    hook_text: Some(bp.hook.text.clone()),
                     trim_silences: tpl_def.trim_silences,
                     denoise_audio: true,
                     watermark_path: cfg.watermark_path.as_ref().map(PathBuf::from),

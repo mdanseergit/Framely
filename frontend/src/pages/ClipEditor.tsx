@@ -49,6 +49,8 @@ export default function ClipEditor() {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [exactFrameUrl, setExactFrameUrl] = useState<string | null>(null);
   const [renderingFrame, setRenderingFrame] = useState(false);
+  const [outroType, setOutroType] = useState<"natural" | "end_card" | "loop" | "part2">("natural");
+  const [savingStory, setSavingStory] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -202,23 +204,83 @@ export default function ClipEditor() {
         </div>
       )}
 
-      {tab === "hook" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <Input
-            label="Hook headline (1–3s cold open)"
-            value={hookText}
-            onChange={(e) => setHookText(e.target.value)}
-            placeholder="Why nobody tells you this..."
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setHookText(activeClip.hook_title || "Wait until you hear this part")}
-          >
-            Best line first
-          </Button>
-        </div>
-      )}
+      {tab === "hook" && (() => {
+        let hookAlts: string[] = [];
+        try {
+          const parsed = activeClip.blueprint_json ? JSON.parse(activeClip.blueprint_json) : null;
+          hookAlts = parsed?.hook?.alternatives || [];
+        } catch {}
+        return (
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <Input
+              label="Change hook (1–3s cold open / hook card)"
+              value={hookText}
+              onChange={(e) => setHookText(e.target.value)}
+              placeholder="Why nobody tells you this..."
+            />
+            {hookAlts.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                <span style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>3 AI / Story Hook Alternatives</span>
+                {hookAlts.map((alt, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setHookText(alt)}
+                    style={{
+                      textAlign: "left",
+                      padding: "8px 10px",
+                      border: "var(--fr-border-thin)",
+                      backgroundColor: hookText === alt ? "var(--fr-pink)" : "var(--fr-cream-2)",
+                      fontSize: "0.85rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {alt}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "6px" }}>
+              <span style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>Change ending (last 2–4s)</span>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                {(["natural", "end_card", "loop", "part2"] as const).map((ot) => (
+                  <button
+                    key={ot}
+                    type="button"
+                    onClick={() => setOutroType(ot)}
+                    className={`fr-brutal-btn ${outroType === ot ? "fr-btn-primary" : "fr-btn-secondary"}`}
+                    style={{ padding: "8px", fontSize: "0.75rem", minHeight: "34px" }}
+                  >
+                    {ot.replace("_", " ").toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={savingStory}
+              onClick={async () => {
+                setSavingStory(true);
+                try {
+                  await api.storyEditClip(id, activeClip.id, {
+                    hook_text: hookText,
+                    outro_type: outroType,
+                  });
+                  toast.success("Updated hook & ending cleanly");
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not update story hook/ending");
+                } finally {
+                  setSavingStory(false);
+                }
+              }}
+            >
+              {savingStory ? "Applying..." : "Apply hook & ending"}
+            </Button>
+          </div>
+        );
+      })()}
 
       {tab === "broll" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>

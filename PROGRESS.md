@@ -116,6 +116,12 @@
 - Implemented `build_video_digest` (`VideoDigest`, `ChapterDigest`, `ExclusionZone`, `SpeakerStat`) in [story.rs](file:///<project-path>/backend/crates/worker/src/pipeline/story.rs): TextTiling lexical chapter segmentation, bigram/unigram keyphrases, multi-speaker share stats, and sponsor-read/housekeeping/intro/outro/dead-air exclusion blocks.
 - Verified `cargo test -p novaclip-worker --no-default-features`: **13 passed, 0 failed**.
 
+### Step N4 & Step N5 (ShortBlueprint, Story Arc Selection, Rule-Based Critic & UI)
+- Implemented `ShortBlueprint` selection, dangling-pronoun backwards resolution, forward payoff completion, punchy clause title synthesis, and rule-based Critic (`generate_story_candidates`, `critique_blueprint`, `select_story_blueprints`, `validate_and_ground_agent_blueprints`) in [story.rs](file:///<project-path>/backend/crates/worker/src/pipeline/story.rs).
+- Removed raw-second edge truncation from [dedup.rs](file:///<project-path>/backend/crates/worker/src/pipeline/dedup.rs) so overlaps never slice mid-sentence, added `0.30s` outro audio fade in [shorts_render.rs](file:///<project-path>/backend/crates/worker/src/pipeline/shorts_render.rs), and wired per-clip Whisper + silence boundary refinement into [lib.rs](file:///<project-path>/backend/crates/worker/src/lib.rs).
+- Added Agent-Brain MCP tools (`framely_get_digest`, `framely_get_sentences`, `framely_story_prepare/commit`, `framely_critic_prepare/commit`), `framely eval-clips` CLI, API endpoints (`feedback`, `story-edit`, `show-relaxed`), `Hook | Body | Outro` bars + `"Why this works"` on [Task.tsx](file:///<project-path>/frontend/src/pages/Task.tsx), and `"Change hook"` / `"Change ending"` on [ClipEditor.tsx](file:///<project-path>/frontend/src/pages/ClipEditor.tsx).
+- Verified `cargo test -p novaclip-worker --no-default-features` (**15 passed, 0 failed**), `cargo build -p novaclip-api --bins`, and `frontend` `tsc -b && vite build` (`7.57s`).
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.

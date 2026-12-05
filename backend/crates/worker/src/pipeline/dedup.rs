@@ -79,7 +79,7 @@ pub fn select_diverse_segments(
     let mut bucket_counts = vec![0usize; num_buckets];
 
     let try_insert = |cand: &TranscriptSegment, kept_list: &mut Vec<TranscriptSegment>| -> bool {
-        let mut s = timestamp_to_seconds(&cand.start_time);
+        let s = timestamp_to_seconds(&cand.start_time);
         let e = timestamp_to_seconds(&cand.end_time);
         for existing in kept_list.iter() {
             let ks = timestamp_to_seconds(&existing.start_time);
@@ -87,19 +87,14 @@ pub fn select_diverse_segments(
             let inter = (e.min(ke) - s.max(ks)).max(0.0);
             if inter > 0.0 {
                 let min_len = (e - s).min(ke - ks).max(1.0);
-                if inter / min_len > 0.30 {
-                    return false;
-                }
-                if s >= ks && s < ke && (ke - s) <= 6.0 && (e - ke) >= 12.0 {
-                    s = ke;
-                } else {
+                // N4: Never subtract raw seconds from start_time (which cuts mid-sentence).
+                // Keep the higher-scoring clip intact and drop overlapping lower-scoring overlaps.
+                if inter / min_len > 0.15 || s >= ks && s < ke {
                     return false;
                 }
             }
         }
-        let mut adjusted = cand.clone();
-        adjusted.start_time = format_timestamp_mmss(s);
-        kept_list.push(adjusted);
+        kept_list.push(cand.clone());
         true
     };
 

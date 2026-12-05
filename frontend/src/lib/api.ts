@@ -538,4 +538,35 @@ export const api = {
     if (!r.ok) throw new Error("Failed to save AI settings");
     return r.json();
   },
+
+  async sendClipFeedback(taskId: string, clipId: string, thumb: 1 | -1, reason?: string) {
+    const r = await fetch(`${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/clips/${encodeURIComponent(clipId)}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ thumb, reason }),
+    });
+    if (!r.ok) throw new Error("Feedback failed");
+    return r.json();
+  },
+
+  async storyEditClip(
+    taskId: string,
+    clipId: string,
+    payload: { hook_text?: string; hook_technique?: string; outro_type?: string }
+  ) {
+    const r = await fetch(`${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/clips/${encodeURIComponent(clipId)}/story-edit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Story edit failed");
+    return data;
+  },
+
+  async showRelaxedClips(taskId: string) {
+    const r = await fetch(`${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/show-relaxed`, { method: "POST" });
+    if (!r.ok) throw new Error("Could not load relaxed candidates");
+    return r.json();
+  },
 };

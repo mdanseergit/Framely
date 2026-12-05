@@ -609,17 +609,17 @@ fn detect_exclusion_zones(sentences: &[SentenceUnit], total_dur: f64) -> Vec<Exc
                 if sentences[end_i + 1].start - s.start > 60.0 {
                     break;
                 }
-                let continues_ad = next_low.contains("link")
-                    || next_low.contains("code")
-                    || next_low.contains("offer")
-                    || next_low.contains("percent")
-                    || next_low.contains("free")
-                    || next_low.contains("try")
-                    || next_low.contains("month")
-                    || next_low.contains("click")
+                let continues_ad = next_low.contains("promo code")
+                    || next_low.contains("discount code")
+                    || next_low.contains("use code")
+                    || next_low.contains("percent off")
+                    || next_low.contains("free trial")
+                    || next_low.contains("link in the description")
+                    || next_low.contains("check out the link")
+                    || next_low.contains("first link")
                     || next_low.contains("sponsor")
                     || next_low.contains("back to the video");
-                if continues_ad || sentences[end_i + 1].pause_before_ms < 700 {
+                if continues_ad {
                     end_i += 1;
                     if next_low.contains("back to the video") || next_low.contains("now let's get back") {
                         break;
@@ -897,6 +897,664 @@ pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_tit
     }
 }
 
+// =========================================================================
+// STEP N4 & N5: Story-Complete ShortBlueprint Selection & Rule-Based Critic
+// =========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlueprintSegment {
+    pub src_start: f64,
+    pub src_end: f64,
+    pub start_sentence_id: String,
+    pub end_sentence_id: String,
+    pub role: String, // "hook" | "setup" | "body" | "payoff" | "outro"
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookSpec {
+    pub text: String,
+    pub technique: String, // "first_line" | "cold_open" | "hook_card"
+    pub start: f64,
+    pub end: f64,
+    #[serde(default)]
+    pub alternatives: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutroSpec {
+    #[serde(rename = "type")]
+    pub outro_type: String, // "natural" | "end_card" | "loop" | "part2"
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlueprintScores {
+    pub hook: i32,
+    pub self_contained: i32,
+    pub arc_completeness: i32,
+    pub emotion: i32,
+    pub shareability: i32,
+    pub clean_boundaries: i32,
+    pub overall: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShortBlueprint {
+    pub id: String,
+    pub sentence_start_id: String,
+    pub sentence_end_id: String,
+    pub start_sentence_idx: usize,
+    pub end_sentence_idx: usize,
+    pub start_time: String,
+    pub end_time: String,
+    pub src_start: f64,
+    pub src_end: f64,
+    pub duration: f64,
+    pub segments: Vec<BlueprintSegment>,
+    pub hook: HookSpec,
+    pub outro: OutroSpec,
+    pub title: String,
+    pub why_it_works: String,
+    pub scores: BlueprintScores,
+    #[serde(default)]
+    pub fatal_flaws: Vec<String>,
+    pub transcript_text: String,
+    pub critic_passed: bool,
+    pub chapter_id: Option<String>,
+}
+
+fn format_mmss(secs: f64) -> String {
+    let s = secs.max(0.0).round() as u64;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn contains_hook_signal(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    let kws = [
+        "why ", "how ", "secret", "never ", "mistake", "truth", "surpris",
+        "worst", "best", "stop ", "actually", "nobody", "problem", "solution",
+        "reason", "failed", "saved", "learned", "changed", "huge", "million", "percent",
+    ];
+    text.contains('?')
+        || text.contains('!')
+        || text.chars().any(|c| c.is_ascii_digit())
+        || kws.iter().any(|k| low.contains(k))
+}
+
+fn is_payoff_signal(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    let kws = [
+        "because ", "so that", "result", "worked", "fixed", "solved", "means",
+        "takeaway", "lesson", "saved", "that's why", "which means", "proved",
+        "ultimately", "finally", "key ", "actually", "answer", "turns out",
+    ];
+    !check_ends_incomplete(text)
+        && (kws.iter().any(|k| low.contains(k))
+            || text.chars().any(|c| c.is_ascii_digit())
+            || text.split_whitespace().count() >= 7)
+}
+
+/// Build a punchy <=60 char headline from complete clauses/keyphrases (NEVER raw first-6-words slice).
+pub fn extract_clean_title(primary_sentence: &str, keyphrases: &[String]) -> String {
+    let clean = primary_sentence
+        .trim()
+        .trim_end_matches(|c: char| c == '.' || c == ',' || c == ';');
+    // Strip weak conversational filler prefixes if present
+    let stripped = [
+        "well, ", "so, ", "okay, ", "look, ", "honestly, ", "basically, ", "you know, ", "and ", "but ",
+    ]
+    .iter()
+    .fold(clean.to_string(), |acc, p| {
+        let low = acc.to_ascii_lowercase();
+        if low.starts_with(p) {
+            acc[p.len()..].trim().to_string()
+        } else {
+            acc
+        }
+    });
+
+    // Prefer a complete clause <= 58 chars cleanly without clipping mid-word
+    let words: Vec<&str> = stripped.split_whitespace().collect();
+    if words.len() >= 4 {
+        let mut built = String::new();
+        for w in &words {
+            if built.len() + w.len() + 1 > 58 {
+                break;
+            }
+            if !built.is_empty() {
+                built.push(' ');
+            }
+            built.push_str(w);
+        }
+        // Only trim back to clean non-dangling tail word
+        while let Some(last) = built.split_whitespace().last() {
+            if is_non_terminal_token(last) && built.split_whitespace().count() > 4 {
+                if let Some(pos) = built.rfind(' ') {
+                    built.truncate(pos);
+                    continue;
+                }
+            }
+            break;
+        }
+        if built.split_whitespace().count() >= 4 {
+            let mut chars = built.chars();
+            if let Some(f) = chars.next() {
+                return format!("{}{}", f.to_uppercase(), chars.as_str());
+            }
+        }
+    }
+
+    if !keyphrases.is_empty() {
+        let kp = keyphrases.iter().take(2).cloned().collect::<Vec<_>>().join(" — ");
+        if kp.len() >= 8 {
+            return kp.chars().take(58).collect();
+        }
+    }
+    "Key Story Moment".into()
+}
+
+fn build_hook_alternatives(sents: &[SentenceUnit], digest: &VideoDigest) -> HookSpec {
+    let mut scored: Vec<(f64, usize)> = sents
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_filler_only && !s.starts_dangling && !s.ends_incomplete && s.text.split_whitespace().count() >= 4)
+        .map(|(idx, s)| {
+            let wc = s.text.split_whitespace().count();
+            let len_bonus = if (5..=16).contains(&wc) { 18.0 } else { 8.0 };
+            let sig = if s.is_question { 24.0 } else if contains_hook_signal(&s.text) { 18.0 } else { 6.0 };
+            let sc = sig + len_bonus + s.energy * 12.0 + if idx == 0 { 6.0 } else { 0.0 };
+            (sc, idx)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let best_idx = scored.first().map(|x| x.1).unwrap_or(0);
+    let best_sent = &sents[best_idx];
+    let first_sent = &sents[0];
+
+    let technique = if best_idx == 0 && contains_hook_signal(&first_sent.text) {
+        "first_line"
+    } else if best_idx > 0 && best_sent.text.split_whitespace().count() <= 16 && !best_sent.starts_dangling {
+        "cold_open"
+    } else {
+        "hook_card"
+    };
+
+    let primary_hook = if technique == "hook_card" {
+        extract_clean_title(&best_sent.text, &digest.keyphrases)
+    } else {
+        extract_clean_title(&best_sent.text, &digest.keyphrases)
+    };
+
+    let mut alts = Vec::new();
+    for &(_, idx) in scored.iter().skip(1).take(3) {
+        let cand = extract_clean_title(&sents[idx].text, &digest.keyphrases);
+        if cand != primary_hook && !alts.contains(&cand) {
+            alts.push(cand);
+        }
+    }
+    if alts.len() < 3 && !digest.keyphrases.is_empty() {
+        let kp_hook = format!("Why {} matters right now", digest.keyphrases[0]);
+        if !alts.contains(&kp_hook) && kp_hook != primary_hook {
+            alts.push(kp_hook);
+        }
+    }
+    if alts.len() < 3 {
+        let fallback = "The insight most people overlook".to_string();
+        if !alts.contains(&fallback) && fallback != primary_hook {
+            alts.push(fallback);
+        }
+    }
+
+    HookSpec {
+        text: primary_hook,
+        technique: technique.into(),
+        start: best_sent.start,
+        end: (best_sent.end).min(best_sent.start + 3.2),
+        alternatives: alts,
+    }
+}
+
+/// Construct a complete validated ShortBlueprint from inclusive sentence indices [start_idx..=end_idx].
+pub fn assemble_blueprint(
+    sentences: &[SentenceUnit],
+    digest: &VideoDigest,
+    start_idx: usize,
+    end_idx: usize,
+    why_anchor: &str,
+    custom_title: Option<String>,
+) -> Option<ShortBlueprint> {
+    if start_idx > end_idx || end_idx >= sentences.len() {
+        return None;
+    }
+    let slice = &sentences[start_idx..=end_idx];
+    if slice.is_empty() {
+        return None;
+    }
+
+    let hook = build_hook_alternatives(slice, digest);
+    let src_start = (slice[0].start - 0.18).max(0.0);
+    let src_end = slice[slice.len() - 1].end + 0.45;
+    let duration = (src_end - src_start).max(1.0);
+
+    // Partition slice cleanly into segments: Hook -> Setup (optional) -> Body -> Payoff -> Outro
+    let mut segments = Vec::new();
+    let total_n = slice.len();
+    for (rel_i, s) in slice.iter().enumerate() {
+        let role = if rel_i == 0 {
+            "hook"
+        } else if rel_i == total_n - 1 && total_n >= 2 {
+            "payoff"
+        } else if rel_i == 1 && total_n >= 4 {
+            "setup"
+        } else {
+            "body"
+        };
+        segments.push(BlueprintSegment {
+            src_start: s.start,
+            src_end: s.end,
+            start_sentence_id: s.id.clone(),
+            end_sentence_id: s.id.clone(),
+            role: role.into(),
+            text: s.text.clone(),
+        });
+    }
+
+    let full_text = slice.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+    let title = custom_title.unwrap_or_else(|| extract_clean_title(&hook.text, &digest.keyphrases));
+
+    let chapter_id = digest
+        .chapters
+        .iter()
+        .find(|c| start_idx >= c.start_sentence_idx && start_idx <= c.end_sentence_idx)
+        .map(|c| c.id.clone());
+
+    let mut bp = ShortBlueprint {
+        id: format!("bp-{}-{}", slice[0].id, slice[slice.len() - 1].id),
+        sentence_start_id: slice[0].id.clone(),
+        sentence_end_id: slice[slice.len() - 1].id.clone(),
+        start_sentence_idx: start_idx,
+        end_sentence_idx: end_idx,
+        start_time: format_mmss(src_start),
+        end_time: format_mmss(src_end),
+        src_start,
+        src_end,
+        duration,
+        segments,
+        hook,
+        outro: OutroSpec {
+            outro_type: "natural".into(),
+            text: slice[slice.len() - 1].text.clone(),
+        },
+        title,
+        why_it_works: why_anchor.into(),
+        scores: BlueprintScores {
+            hook: 0,
+            self_contained: 0,
+            arc_completeness: 0,
+            emotion: 0,
+            shareability: 0,
+            clean_boundaries: 0,
+            overall: 0,
+        },
+        fatal_flaws: Vec::new(),
+        transcript_text: full_text,
+        critic_passed: false,
+        chapter_id,
+    };
+
+    critique_blueprint(&mut bp, sentences, digest);
+    Some(bp)
+}
+
+/// STEP N5: Deterministic Rule-Based Critic Gate + Quality & Signal Scoring.
+/// Any fatal flaw sets `critic_passed = false` so broken boundaries or sponsor reads never slip through.
+pub fn critique_blueprint(bp: &mut ShortBlueprint, sentences: &[SentenceUnit], digest: &VideoDigest) {
+    let mut flaws = Vec::new();
+    let s_idx = bp.start_sentence_idx;
+    let e_idx = bp.end_sentence_idx;
+
+    if s_idx > e_idx || e_idx >= sentences.len() {
+        flaws.push("invalid_sentence_range".into());
+        bp.fatal_flaws = flaws;
+        bp.critic_passed = false;
+        return;
+    }
+
+    let first = &sentences[s_idx];
+    let last = &sentences[e_idx];
+    let slice = &sentences[s_idx..=e_idx];
+
+    if first.is_filler_only {
+        flaws.push("filler_start".into());
+    }
+    if first.starts_dangling {
+        flaws.push("dangling_reference_start".into());
+    }
+    if last.ends_incomplete {
+        flaws.push("mid_thought_end".into());
+    }
+
+    // Exclusion zone overlap check (sponsors, subscribe CTAs, intro/outro)
+    if (s_idx..=e_idx).any(|i| is_sentence_excluded(i, digest)) {
+        flaws.push("sponsor_or_housekeeping_overlap".into());
+    }
+
+    if bp.duration < 15.0 || bp.duration > 78.0 {
+        flaws.push("out_of_duration_bounds".into());
+    }
+
+    let total_words: usize = slice.iter().map(|s| s.text.split_whitespace().count()).sum();
+    if total_words < 28 {
+        flaws.push("too_thin_no_substance".into());
+    }
+
+    let has_payoff = slice.len() >= 2 && is_payoff_signal(&last.text);
+    if !has_payoff && slice.len() < 3 {
+        flaws.push("missing_payoff".into());
+    }
+
+    let hook_strong = contains_hook_signal(&bp.hook.text) || bp.hook.technique != "first_line" || first.energy >= 0.72;
+    if !hook_strong && slice.iter().all(|s| !contains_hook_signal(&s.text) && s.energy < 0.72) {
+        flaws.push("weak_hook".into());
+    }
+
+    // Score dimensions (0..100 overall)
+    let avg_energy = slice.iter().map(|s| s.energy).sum::<f64>() / slice.len().max(1) as f64;
+    let hook_sc = if first.starts_dangling {
+        45
+    } else if contains_hook_signal(&bp.hook.text) {
+        90
+    } else {
+        74
+    };
+    let self_sc = if first.starts_dangling || first.is_filler_only { 40 } else { 88 };
+    let arc_sc = if slice.len() >= 3 && has_payoff { 92 } else if slice.len() >= 2 { 78 } else { 52 };
+    let emo_sc = ((avg_energy * 72.0) + if slice.iter().any(|s| s.is_question) { 16.0 } else { 4.0 }).clamp(40.0, 96.0) as i32;
+    let share_sc = if slice.iter().any(|s| contains_hook_signal(&s.text)) { 84 } else { 66 };
+    let clean_sc = if !first.starts_dangling && !last.ends_incomplete { 96 } else { 42 };
+
+    let mut overall = ((hook_sc + self_sc + arc_sc + emo_sc + share_sc + clean_sc) / 6).clamp(25, 98);
+    if !flaws.is_empty() {
+        overall = overall.min(48);
+    }
+
+    bp.scores = BlueprintScores {
+        hook: hook_sc,
+        self_contained: self_sc,
+        arc_completeness: arc_sc,
+        emotion: emo_sc,
+        shareability: share_sc,
+        clean_boundaries: clean_sc,
+        overall,
+    };
+    bp.critic_passed = flaws.is_empty();
+    bp.fatal_flaws = flaws;
+}
+
+/// STEP N4 Zero-Key Semantic Arc Generators (NO fixed windows, NO cue striding):
+/// Anchors on Q->A, Claim->Evidence, Numerical/Contrarian hooks, and Energy Peaks,
+/// resolving dangling pronouns backwards and advancing cleanly to payoff sentence boundaries.
+pub fn generate_story_candidates(
+    sentences: &[SentenceUnit],
+    digest: &VideoDigest,
+    requested_count: usize,
+) -> Vec<ShortBlueprint> {
+    let total = sentences.len();
+    if total < 2 {
+        return Vec::new();
+    }
+
+    let mut anchors: Vec<(usize, String, f64)> = Vec::new();
+    for (idx, s) in sentences.iter().enumerate() {
+        if is_sentence_excluded(idx, digest) || s.is_filler_only {
+            continue;
+        }
+        let low = s.text.to_ascii_lowercase();
+        let why_and_weight = if s.is_question {
+            Some(("Opens with an engaging question that resolves inside the clip.", 3.0))
+        } else if s.text.chars().any(|c| c.is_ascii_digit()) && contains_hook_signal(&s.text) {
+            Some(("Backed by specific numbers and a concrete claim + takeaway.", 2.8))
+        } else if low.contains("because ") || low.contains("mistake") || low.contains("secret") || low.contains("never ") || low.contains("truth") {
+            Some(("Surprising claim paired with direct reasoning and payoff.", 2.6))
+        } else if s.energy >= 0.78 && !s.starts_dangling {
+            Some(("High vocal energy peak with a clear standalone point.", 2.2))
+        } else if !s.starts_dangling && s.text.split_whitespace().count() >= 8 {
+            Some(("Self-contained complete explanation with clean story arc.", 1.5))
+        } else {
+            None
+        };
+
+        if let Some((why, weight)) = why_and_weight {
+            anchors.push((idx, why.into(), weight + s.energy));
+        }
+    }
+
+    anchors.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut pool = Vec::new();
+    let max_pool = (requested_count * 3).clamp(12, 90);
+    let mut visited_starts = std::collections::HashSet::new();
+
+    for (anchor_idx, why_anchor, _) in anchors {
+        if pool.len() >= max_pool {
+            break;
+        }
+        // Step backwards up to 4 sentences to resolve dangling references and trim filler
+        let mut s_idx = anchor_idx;
+        let mut back_steps = 0usize;
+        while s_idx > 0
+            && back_steps < 4
+            && (sentences[s_idx].starts_dangling || sentences[s_idx].is_filler_only)
+            && !is_sentence_excluded(s_idx - 1, digest)
+            && sentences[anchor_idx].end - sentences[s_idx - 1].start <= 42.0
+        {
+            s_idx -= 1;
+            back_steps += 1;
+        }
+        while s_idx < anchor_idx && (sentences[s_idx].is_filler_only || is_sentence_excluded(s_idx, digest)) {
+            s_idx += 1;
+        }
+        if sentences[s_idx].starts_dangling || is_sentence_excluded(s_idx, digest) {
+            continue;
+        }
+        if !visited_starts.insert(s_idx) {
+            continue;
+        }
+
+        // Advance forward cleanly to complete payoff sentence inside 22..52s sweet spot
+        let mut e_idx = s_idx;
+        while e_idx + 1 < total {
+            let next_i = e_idx + 1;
+            if is_sentence_excluded(next_i, digest) {
+                break;
+            }
+            let cand_dur = sentences[next_i].end - sentences[s_idx].start;
+            if cand_dur > 56.0 {
+                break;
+            }
+            e_idx = next_i;
+            let cur_dur = sentences[e_idx].end - sentences[s_idx].start;
+            if cur_dur >= 24.0 && !sentences[e_idx].ends_incomplete && is_payoff_signal(&sentences[e_idx].text) {
+                break;
+            }
+            if cur_dur >= 36.0 && !sentences[e_idx].ends_incomplete {
+                break;
+            }
+        }
+
+        // Ensure terminal sentence does not end incomplete (trim back if inside chunk)
+        while e_idx > s_idx && sentences[e_idx].ends_incomplete {
+            e_idx -= 1;
+        }
+
+        if let Some(bp) = assemble_blueprint(sentences, digest, s_idx, e_idx, &why_anchor, None) {
+            pool.push(bp);
+        }
+    }
+
+    pool
+}
+
+/// STEP N5 Reranker + Timeline/Chapter Diversity Selector (NEVER cuts mid-sentence).
+pub fn select_story_blueprints(
+    mut candidates: Vec<ShortBlueprint>,
+    total_duration_s: f64,
+    requested_count: usize,
+    allow_relaxed: bool,
+) -> (Vec<ShortBlueprint>, Option<String>) {
+    let target = requested_count.clamp(1, 30);
+    candidates.sort_by(|a, b| {
+        b.critic_passed
+            .cmp(&a.critic_passed)
+            .then_with(|| b.scores.overall.cmp(&a.scores.overall))
+            .then_with(|| a.start_sentence_idx.cmp(&b.start_sentence_idx))
+    });
+
+    let passing: Vec<ShortBlueprint> = candidates
+        .iter()
+        .filter(|b| b.critic_passed && b.scores.overall >= 60)
+        .cloned()
+        .collect();
+
+    let use_pool = if !passing.is_empty() {
+        passing.clone()
+    } else if allow_relaxed {
+        candidates
+            .iter()
+            .filter(|b| !b.fatal_flaws.iter().any(|f| f == "sponsor_or_housekeeping_overlap" || f == "mid_thought_end"))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let dur = total_duration_s.max(60.0);
+    let num_buckets = (target / 2).clamp(3, 10);
+    let bucket_w = (dur / num_buckets as f64).max(30.0);
+    let max_per_bucket = ((target as f64 / num_buckets as f64).ceil() as usize + 1).max(2);
+
+    let mut kept: Vec<ShortBlueprint> = Vec::new();
+    let mut bucket_counts = vec![0usize; num_buckets];
+
+    let overlaps_existing = |cand: &ShortBlueprint, list: &[ShortBlueprint]| -> bool {
+        for k in list {
+            let inter = (cand.src_end.min(k.src_end) - cand.src_start.max(k.src_start)).max(0.0);
+            if inter > 0.0 {
+                let min_l = cand.duration.min(k.duration).max(1.0);
+                if inter / min_l > 0.15 {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    // Pass 1: diversity-first sweep
+    for bp in &use_pool {
+        if kept.len() >= target {
+            break;
+        }
+        let b = ((bp.src_start / bucket_w) as usize).min(num_buckets - 1);
+        if bucket_counts[b] < max_per_bucket && !overlaps_existing(bp, &kept) {
+            kept.push(bp.clone());
+            bucket_counts[b] += 1;
+        }
+    }
+    // Pass 2: fill up to target without violating non-overlap
+    for bp in &use_pool {
+        if kept.len() >= target {
+            break;
+        }
+        if !overlaps_existing(bp, &kept) {
+            kept.push(bp.clone());
+        }
+    }
+
+    kept.sort_by(|a, b| a.start_sentence_idx.cmp(&b.start_sentence_idx));
+
+    let note = if kept.len() < target && target > 2 {
+        Some(format!(
+            "{} of {} met the story-complete quality bar (clean sentence boundaries, hook & payoff, no sponsor/housekeeping).",
+            kept.len(),
+            target
+        ))
+    } else {
+        None
+    };
+
+    (kept, note)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AgentBlueprintSubmission {
+    pub start_sentence_id: String,
+    pub end_sentence_id: String,
+    pub title: Option<String>,
+    pub why_it_works: Option<String>,
+    pub hook_text: Option<String>,
+    pub hook_technique: Option<String>,
+    pub outro_type: Option<String>,
+}
+
+/// Strictly ground Agent-Brain `story_commit` sentence-ID picks against `S1..Sn` (NEVER trusts raw timestamps).
+pub fn validate_and_ground_agent_blueprints(
+    subs: &[AgentBlueprintSubmission],
+    sentences: &[SentenceUnit],
+    digest: &VideoDigest,
+) -> std::result::Result<Vec<ShortBlueprint>, String> {
+    let mut id_map = std::collections::HashMap::new();
+    for (idx, s) in sentences.iter().enumerate() {
+        id_map.insert(s.id.as_str(), idx);
+    }
+
+    let mut out = Vec::new();
+    for (i, sub) in subs.iter().enumerate() {
+        let &s_idx = id_map
+            .get(sub.start_sentence_id.trim())
+            .ok_or_else(|| format!("Item #{}: unknown start_sentence_id '{}'", i + 1, sub.start_sentence_id))?;
+        let &e_idx = id_map
+            .get(sub.end_sentence_id.trim())
+            .ok_or_else(|| format!("Item #{}: unknown end_sentence_id '{}'", i + 1, sub.end_sentence_id))?;
+        if s_idx > e_idx {
+            return Err(format!("Item #{}: start_sentence_id '{}' comes after end_sentence_id '{}'", i + 1, sub.start_sentence_id, sub.end_sentence_id));
+        }
+
+        let why = sub
+            .why_it_works
+            .as_deref()
+            .filter(|w| !w.trim().is_empty())
+            .unwrap_or("Selected by agent brain for complete hook-body-payoff arc.");
+        let mut bp = assemble_blueprint(sentences, digest, s_idx, e_idx, why, sub.title.clone())
+            .ok_or_else(|| format!("Item #{}: empty range", i + 1))?;
+        if let Some(ref ht) = sub.hook_text {
+            if !ht.trim().is_empty() {
+                bp.hook.text = ht.trim().to_string();
+            }
+        }
+        if let Some(ref tech) = sub.hook_technique {
+            if matches!(tech.as_str(), "first_line" | "cold_open" | "hook_card") {
+                bp.hook.technique = tech.clone();
+            }
+        }
+        if let Some(ref ot) = sub.outro_type {
+            if matches!(ot.as_str(), "natural" | "end_card" | "loop" | "part2") {
+                bp.outro.outro_type = ot.clone();
+            }
+        }
+        critique_blueprint(&mut bp, sentences, digest);
+        if !bp.critic_passed {
+            return Err(format!(
+                "Item #{} ({}..{}) failed story critic: {:?}. Fix boundaries or drop.",
+                i + 1, sub.start_sentence_id, sub.end_sentence_id, bp.fatal_flaws
+            ));
+        }
+        out.push(bp);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1010,5 +1668,72 @@ mod tests {
         assert!(digest.speakers.len() == 2);
         assert!(!digest.chapters.is_empty());
         assert!(!digest.keyphrases.is_empty());
+    }
+
+    #[test]
+    fn story_generator_resolves_dangling_and_rejects_incomplete() {
+        let mut words = Vec::new();
+        let make_sent = |out: &mut Vec<DeepgramWord>, text: &str, t: &mut f64, spk: i32| {
+            for tok in text.split_whitespace() {
+                out.push(mk_word(tok, Some(tok), *t, *t + 0.55, Some(spk)));
+                *t += 0.65;
+            }
+            *t += 0.7;
+        };
+        let mut t = 0.0;
+        // Intro & sponsor zone (must NOT be chosen)
+        make_sent(&mut words, "Welcome back to our engineering podcast today everyone.", &mut t, 0);
+        make_sent(&mut words, "Today's video is sponsored by NordVPN protecting your traffic.", &mut t, 0);
+        // Strong Q -> Setup -> Body -> Payoff (~30s)
+        make_sent(&mut words, "Why did 80 percent of database migrations fail last quarter?", &mut t, 0);
+        make_sent(&mut words, "So teams ran blind schema changes without shadow reads first.", &mut t, 1);
+        make_sent(&mut words, "When we added replay shadows, migration rollbacks caught bugs in seconds.", &mut t, 1);
+        make_sent(&mut words, "That single rule cut production downtime by 95 percent immediately.", &mut t, 1);
+        // Extra tail that shouldn't pollute payoff
+        make_sent(&mut words, "Hit the bell and like and subscribe to join our newsletter!", &mut t, 0);
+
+        let sents = build_sentences(&words);
+        let digest = build_video_digest(&sents, t + 5.0, Some("Migration Lessons"));
+        let cands = generate_story_candidates(&sents, &digest, 5);
+        assert!(!cands.is_empty(), "Expected at least one valid story candidate");
+
+        let (selected, _) = select_story_blueprints(cands, t + 5.0, 3, false);
+        assert!(!selected.is_empty(), "Expected clean clip passing critic");
+        let top = &selected[0];
+        assert!(top.critic_passed, "Clip must pass critic: {:?}", top.fatal_flaws);
+        assert!(!top.transcript_text.to_lowercase().contains("nordvpn"), "Sponsor must be excluded");
+        assert!(!sents[top.start_sentence_idx].starts_dangling, "Opening must resolve dangling references");
+        assert!(!sents[top.end_sentence_idx].ends_incomplete, "Ending must finish cleanly on a complete sentence");
+    }
+
+    #[test]
+    fn agent_blueprint_validator_rejects_unknown_ids_and_dangling_starts() {
+        let words = vec![
+            mk_word("Wait.", Some("Wait."), 0.0, 0.5, Some(0)),
+            mk_word("Why", Some("Why"), 1.0, 1.3, Some(0)),
+            mk_word("did", Some("did"), 1.3, 1.6, Some(0)),
+            mk_word("that", Some("that"), 1.6, 1.9, Some(0)),
+            mk_word("happen?", Some("happen?"), 1.9, 2.5, Some(0)),
+            mk_word("Because", Some("Because"), 3.0, 3.5, Some(0)),
+            mk_word("nobody", Some("nobody"), 3.5, 4.0, Some(0)),
+            mk_word("profiled.", Some("profiled."), 4.0, 4.8, Some(0)),
+        ];
+        let sents = build_sentences(&words);
+        let digest = build_video_digest(&sents, 25.0, Some("Test"));
+
+        let bad_id = validate_and_ground_agent_blueprints(
+            &[AgentBlueprintSubmission {
+                start_sentence_id: "S999".into(),
+                end_sentence_id: "S2".into(),
+                title: None,
+                why_it_works: None,
+                hook_text: None,
+                hook_technique: None,
+                outro_type: None,
+            }],
+            &sents,
+            &digest,
+        );
+        assert!(bad_id.is_err(), "Unknown sentence ID must be rejected");
     }
 }

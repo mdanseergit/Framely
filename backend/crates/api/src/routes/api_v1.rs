@@ -59,6 +59,9 @@ pub fn api_v1_router() -> Router<AppState> {
         .route("/api/v1/ai/providers/test", post(test_ai_provider_route))
         .route("/api/v1/ai/settings", get(get_ai_settings_route).put(save_ai_settings_route))
         .route("/api/v1/ai/complete", post(ai_complete_route))
+        .route("/api/v1/tasks/{id}/clips/{clip_id}/feedback", post(clip_feedback_route))
+        .route("/api/v1/tasks/{id}/clips/{clip_id}/story-edit", post(story_edit_clip_route))
+        .route("/api/v1/tasks/{id}/show-relaxed", post(show_relaxed_clips_route))
 }
 
 fn signing_key() -> Vec<u8> {
@@ -1515,4 +1518,134 @@ async fn ai_complete_route(
         .ok();
 
     Ok(Json(json!({ "ok": true, "cached": false, "provider_id": cfg.id, "model": cfg.model, "result": val })))
+}
+
+#[derive(Deserialize)]
+struct ClipFeedbackReq {
+    thumb: i32,
+    reason: Option<String>,
+}
+
+async fn clip_feedback_route(
+    State(state): State<AppState>,
+    Path((id, clip_id)): Path<(String, String)>,
+    Json(req): Json<ClipFeedbackReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let thumb_val = if req.thumb >= 0 { 1 } else { -1 };
+    sqlx::query("INSERT INTO clip_feedback (id, clip_id, task_id, thumb, reason) VALUES (?,?,?,?,?)")
+        .bind(Uuid::new_v4().to_string())
+        .bind(&clip_id)
+        .bind(&id)
+        .bind(thumb_val)
+        .bind(req.reason.as_deref())
+        .execute(&state.db)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    Ok(Json(json!({ "saved": true, "clip_id": clip_id, "thumb": thumb_val })))
+}
+
+#[derive(Deserialize)]
+struct StoryEditReq {
+    hook_text: Option<String>,
+    hook_technique: Option<String>,
+    outro_type: Option<String>,
+}
+
+async fn story_edit_clip_route(
+    State(state): State<AppState>,
+    Path((id, clip_id)): Path<(String, String)>,
+    Json(req): Json<StoryEditReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let clip: GeneratedClip = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+        .bind(&clip_id)
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await
+        .unwrap_or(None)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Clip not found"}))))?;
+
+    let mut bp_val: Value = clip
+        .blueprint_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let new_hook = req.hook_text.clone().or_else(|| clip.hook_title.clone()).unwrap_or_default();
+    let new_tech = req.hook_technique.clone().or_else(|| clip.hook_technique.clone()).unwrap_or_else(|| "hook_card".into());
+    let new_outro = req.outro_type.clone().or_else(|| clip.outro_type.clone()).unwrap_or_else(|| "natural".into());
+
+    if let Some(obj) = bp_val.as_object_mut() {
+        let mut h = obj.get("hook").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+        h.insert("text".into(), json!(new_hook));
+        h.insert("technique".into(), json!(new_tech));
+        obj.insert("hook".into(), Value::Object(h));
+        let mut o = obj.get("outro").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+        o.insert("type".into(), json!(new_outro));
+        obj.insert("outro".into(), Value::Object(o));
+    }
+    let bp_str = serde_json::to_string(&bp_val).unwrap_or_else(|_| "{}".into());
+
+    sqlx::query(
+        "UPDATE generated_clips SET hook_title = ?, hook_technique = ?, outro_type = ?, blueprint_json = ?, updated_at = datetime('now') WHERE id = ?",
+    )
+    .bind(&new_hook)
+    .bind(&new_tech)
+    .bind(&new_outro)
+    .bind(&bp_str)
+    .bind(&clip_id)
+    .execute(&state.db)
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+
+    // Re-render cleanly from cached source if available
+    let _ = bulk_edit_route(
+        State(state.clone()),
+        Path(id),
+        Json(BulkEditReq {
+            template_id: Some(clip.template_id.clone()),
+            intensity: Some("balanced".into()),
+            let_ai_choose: Some(false),
+            brand_kit: None,
+            clip_ids: Some(vec![clip_id.clone()]),
+        }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "updated": true,
+        "clip_id": clip_id,
+        "hook_title": new_hook,
+        "hook_technique": new_tech,
+        "outro_type": new_outro
+    })))
+}
+
+async fn show_relaxed_clips_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (task, tr) = crate::routes::brain_mcp::load_video_words(&state, &id)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
+    let sents = novaclip_worker::pipeline::story::build_sentences(&tr.words);
+    let dig = novaclip_worker::pipeline::story::build_video_digest(&sents, tr.duration, task.source_title.as_deref());
+    let cands = novaclip_worker::pipeline::story::generate_story_candidates(&sents, &dig, task.num_clips.max(6) as usize);
+    let (relaxed, _) = novaclip_worker::pipeline::story::select_story_blueprints(cands, tr.duration, task.num_clips.max(6) as usize, true);
+
+    let items: Vec<Value> = relaxed
+        .into_iter()
+        .map(|bp| json!({
+            "sentence_start_id": bp.sentence_start_id,
+            "sentence_end_id": bp.sentence_end_id,
+            "start_time": bp.start_time,
+            "end_time": bp.end_time,
+            "duration": bp.duration,
+            "title": bp.title,
+            "overall": bp.scores.overall,
+            "fatal_flaws": bp.fatal_flaws,
+            "why_it_works": bp.why_it_works,
+            "transcript_text": bp.transcript_text,
+        }))
+        .collect();
+    Ok(Json(json!({ "task_id": id, "relaxed_candidates": items })))
 }
