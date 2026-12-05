@@ -1,31 +1,48 @@
-name: 🐛 Bug report
-description: Report a bug to help us improve NovaClip
+name: Bug report
+description: Report a bug in Framely
 title: "[Bug]: "
 labels: ["bug", "triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug! Please fill out the form below.
-        First check that a similar issue doesn't already exist.
+        Thanks for reporting a bug in **Framely**! Please check existing issues first and redact all API keys, cookies, and private file paths.
   - type: dropdown
-    id: mode
+    id: os
     attributes:
-      label: Mode / feature involved
-      description: Which part of NovaClip is affected?
+      label: Operating system
       options:
-        - Nova Clipper (clip generation)
-        - Nova Studio - Stock B-Roll
-        - Nova Studio - AI B-Roll
-        - Nova Studio - AI Shorts
-        - Nova Edit (agentic editor)
-        - Nova Repurpose
-        - YouTube Studio (Thumbnails / Title Studio / Descriptions)
-        - History / Task pages
-        - MCP server (POST /mcp)
-        - Social publishing (Upload-Post)
-        - Settings / keys
-        - Build / packaging (Docker, Tauri)
+        - Windows 10 / 11
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (Ubuntu / Debian)
+        - Linux (Other)
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      options:
+        - Docker Compose (`docker compose up -d --build`)
+        - From source (Rust + Vite + Python)
+        - Desktop shell (Tauri)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area involved
+      options:
+        - URL Download / Ingest (yt-dlp / Deno / Cobalt)
+        - Transcription (Captions / faster-whisper / Vosk)
+        - Moment Selection & Story Packaging
+        - Clip Rendering & Templates
+        - MCP Server (`/open/mcp` / `framely-mcp`)
+        - Agent Installer (`packages/framely-agents`)
+        - Settings & LLM / STT Providers
+        - Labs (Studio / Nova Edit / Repurpose / YouTube Studio)
+        - Build / Packaging / CI
         - Other
     validations:
       required: true
@@ -33,52 +50,33 @@ body:
     id: describe
     attributes:
       label: Describe the bug
-      description: A clear and concise description of what the bug is.
+      description: Clear, concise summary of what went wrong.
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: Step-by-step instructions to trigger the bug.
       placeholder: |
-        1. Go to '...'
-        2. Click on '...'
-        3. Scroll down to '...'
-        4. See error
+        1. Run ...
+        2. Submit URL or upload ...
+        3. Observe error at stage ...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: Expected behavior
-      description: What did you expect to happen?
     validations:
       required: true
-  - type: input
-    id: browser
+  - type: textarea
+    id: doctor_output
     attributes:
-      label: Browser & OS
-      description: e.g. Chrome 123 on Windows 11, Safari 17 on macOS
-    validations:
-      required: true
-  - type: dropdown
-    id: runtime
-    attributes:
-      label: How is the backend running?
-      options:
-        - Natively (Rust + Node)
-        - Docker / Docker Compose
-        - Not sure
-    validations:
-      required: true
+      label: Doctor output (redacted)
+      description: |
+        Paste output from `node packages/framely-agents/dist/cli.js doctor --report` or `node scripts/framely-doctor.mjs` (plus `rustc --version`, `ffmpeg -version`, `yt-dlp --version` if running from source).
   - type: textarea
     id: logs
     attributes:
-      label: Relevant logs
-      description: Backend stderr output and/or frontend console errors. Remember to redact any API keys.
-  - type: textarea
-    id: context
-    attributes:
-      label: Additional context
-      description: Anything else that might help, such as screenshots or links.
+      label: Relevant logs (redacted)
+      description: Redact any API keys, auth headers, cookies, or personal local paths before posting.

@@ -1,50 +1,30 @@
 <!--
-Thank you for contributing to NovaClip! Before submitting, please review the
-contributing guide: CONTRIBUTING.md
+Thank you for contributing to Framely! See CONTRIBUTING.md for workflow details.
 -->
 
 ## What does this PR do?
 
-<!-- A concise description of the change, what and why. -->
+<!-- Concise summary of the change and why it is needed. -->
 
 ## Related issue(s)
 
-<!-- Link any related issues, e.g. Fixes #123. -->
+<!-- e.g. Fixes #123 -->
 
 ## Type of change
 
-<!-- Delete the options that do not apply. -->
-
-- [ ] Bug fix (non-breaking change that fixes an issue)
-- [ ] New feature (non-breaking change that adds functionality)
-- [ ] Refactor / performance
-- [ ] Documentation
+- [ ] Bug fix
+- [ ] New feature
+- [ ] Performance / pipeline refactor
+- [ ] Documentation / branding
 - [ ] Tests / CI
-- [ ] Other
 
-## Testing done
+## Verification
 
-<!--
-Before submitting, please verify the project still builds:
-  cd backend && cargo check -p novaclip-api -p novaclip-worker
-  cd frontend && npx tsc -b
-Describe any end-to-end scenarios you tested on a real task, if applicable.
--->
-
-- [ ] `cargo check -p novaclip-api -p novaclip-worker` passes
-- [ ] `npx tsc -b` passes
-- [ ] I described the manual/e2e testing performed below
-
-<!-- Describe testing here -->
-
-## Checklist
-
-- [ ] My code follows the project's coding conventions (see CONTRIBUTING.md)
-- [ ] I did NOT commit any secrets or API keys
-- [ ] I ran `cargo fmt` / `cargo clippy` for Rust changes
-- [ ] PR is small and focused (one feature/fix)
-- [ ] Branch name follows `feat/`, `fix/`, `refactor/`, `docs/`, or `chore/`
-
-## Screenshots / additional context
-
-<!-- Add any screenshots or extra context as needed. -->
+- [ ] `cd backend && cargo fmt --check`
+- [ ] `cd backend && cargo check -p novaclip-api -p novaclip-worker --no-default-features`
+- [ ] `cd backend && cargo test -p novaclip-worker -p novaclip-db -p novaclip-api --no-default-features`
+- [ ] `cd frontend && npm run lint && npx tsc -b && npm run build`
+- [ ] `node scripts/check-env-drift.mjs`
+- [ ] `node scripts/check-readme-facts.mjs`
+- [ ] `node scripts/check-privacy.mjs`
+- [ ] No secrets, API keys, third-party media, or personal paths committed

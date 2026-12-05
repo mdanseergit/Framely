@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: NovaClip (GitHub)
-    url: https://github.com/samolubukun/NovaClip
-    about: Project issues and discussions.
+  - name: Framely Discussions & Questions
+    url: https://github.com/mdanseergit/Framely/issues
+    about: Bug reports, feature requests, and setup questions.
+  - name: Security Policy
+    url: https://github.com/mdanseergit/Framely/blob/integrate/origin-main/SECURITY.md
+    about: Report security vulnerabilities privately via GitHub Security Advisories.
