@@ -186,7 +186,7 @@ jobs:
         working-directory: frontend
 
       - name: Tauri build
-        uses: tauri-apps/tauri-action@v0.5
+        uses: tauri-apps/tauri-action@v1.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # To enable auto-updater signing, generate a keypair (`tauri signer generate`) and set:
