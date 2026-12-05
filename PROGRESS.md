@@ -112,6 +112,10 @@
 - Added `SentenceUnit` builder (`build_sentences`), pause-aware punctuation restoration without mid-clause terminal dots ([story.rs](file:///<project-path>/backend/crates/worker/src/pipeline/story.rs), [captions.rs](file:///<project-path>/backend/crates/worker/src/pipeline/captions.rs)), FFmpeg `silencedetect` silence snapping (`snap_bounds_to_silence_and_words`), and `refine_clip_boundaries_on_audio` (`faster-whisper` over chosen clip slices `+- 3s`).
 - Verified `cargo test -p novaclip-worker --no-default-features`: **12 passed, 0 failed**.
 
+### Step N3 (Whole-Video Digest, TextTiling Chapters, Keyphrases & Exclusion Zones)
+- Implemented `build_video_digest` (`VideoDigest`, `ChapterDigest`, `ExclusionZone`, `SpeakerStat`) in [story.rs](file:///<project-path>/backend/crates/worker/src/pipeline/story.rs): TextTiling lexical chapter segmentation, bigram/unigram keyphrases, multi-speaker share stats, and sponsor-read/housekeeping/intro/outro/dead-air exclusion blocks.
+- Verified `cargo test -p novaclip-worker --no-default-features`: **13 passed, 0 failed**.
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.

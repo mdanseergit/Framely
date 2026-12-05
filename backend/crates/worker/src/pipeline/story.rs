@@ -498,6 +498,405 @@ pub async fn refine_clip_boundaries_on_audio(
     })
 }
 
+// =========================================================================
+// STEP N3: Whole-Video Digest, TextTiling Chapters, Keyphrases & Exclusion Zones
+// =========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeakerStat {
+    pub speaker_id: String,
+    pub sentence_count: usize,
+    pub talk_seconds: f64,
+    pub share_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChapterDigest {
+    pub id: String,
+    pub title: String,
+    pub start_sentence_idx: usize,
+    pub end_sentence_idx: usize,
+    pub start_sentence_id: String,
+    pub end_sentence_id: String,
+    pub start: f64,
+    pub end: f64,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusionZone {
+    pub start_sentence_idx: usize,
+    pub end_sentence_idx: usize,
+    pub start: f64,
+    pub end: f64,
+    pub kind: String, // "intro" | "outro" | "sponsor_read" | "housekeeping" | "dead_air" | "off_topic_banter"
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VideoDigest {
+    pub thesis: String,
+    pub tone: String,
+    pub keyphrases: Vec<String>,
+    pub speakers: Vec<SpeakerStat>,
+    pub chapters: Vec<ChapterDigest>,
+    pub exclusion_zones: Vec<ExclusionZone>,
+    pub key_claims: Vec<String>,
+    pub memorable_moments: Vec<String>,
+}
+
+fn is_stopword(w: &str) -> bool {
+    matches!(
+        w,
+        "the" | "and" | "for" | "that" | "this" | "with" | "you" | "are" | "was" | "were"
+            | "have" | "has" | "had" | "not" | "but" | "from" | "they" | "their" | "what"
+            | "when" | "where" | "which" | "who" | "will" | "would" | "could" | "should"
+            | "there" | "here" | "just" | "like" | "about" | "your" | "our" | "its" | "it's"
+            | "can" | "all" | "one" | "two" | "more" | "very" | "much" | "some" | "into"
+            | "than" | "then" | "now" | "how" | "why" | "going" | "gonna" | "really"
+            | "kind" | "thing" | "things" | "know" | "think" | "yeah" | "okay" | "well"
+            | "right" | "so" | "actually" | "basically" | "also" | "make" | "get"
+    )
+}
+
+fn content_tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|s| s.trim_matches('\'').to_ascii_lowercase())
+        .filter(|s| s.len() >= 3 && !is_stopword(s))
+        .collect()
+}
+
+fn detect_exclusion_zones(sentences: &[SentenceUnit], total_dur: f64) -> Vec<ExclusionZone> {
+    let mut zones: Vec<ExclusionZone> = Vec::new();
+    let total = sentences.len();
+    if total == 0 {
+        return zones;
+    }
+
+    let intro_phrases = [
+        "welcome back", "welcome to", "hello everyone", "hey guys", "hi everyone",
+        "in this video", "today we're going", "today i want to", "before we get started",
+        "before we start", "my name is", "good morning", "what's up guys",
+    ];
+    let sponsor_phrases = [
+        "sponsored by", "sponsor of today", "today's video is brought to you", "brought to you by",
+        "this video is sponsored", "promo code", "discount code", "use code", "check out the link",
+        "link in the description", "first link in", "free trial", "get 20% off", "get 10% off",
+        "nordvpn", "squarespace", "surfshark", "betterhelp", "brilliant.org", "incogni", "ridge wallet",
+        "quick word from our sponsor", "shoutout to today's sponsor",
+    ];
+    let housekeeping_phrases = [
+        "like and subscribe", "hit the subscribe", "smash that like", "hit the bell",
+        "turn on notifications", "comment down below", "leave a comment below",
+        "thanks for watching", "thank you so much for watching", "see you in the next",
+        "support us on patreon", "join our discord", "subscribe to the channel",
+    ];
+    let outro_phrases = [
+        "thanks for watching", "see you guys next time", "see you in the next video",
+        "until next time", "that's all for today", "catch you in the next", "bye everyone",
+    ];
+
+    let mut i = 0usize;
+    while i < total {
+        let s = &sentences[i];
+        let low = s.text.to_ascii_lowercase();
+
+        // 1. Sponsor reads (anywhere -> extend across adjacent pitch sentences up to ~55s / 6 sentences)
+        if sponsor_phrases.iter().any(|p| low.contains(p)) {
+            let mut end_i = i;
+            while end_i + 1 < total && end_i - i < 6 {
+                let next_low = sentences[end_i + 1].text.to_ascii_lowercase();
+                if sentences[end_i + 1].start - s.start > 60.0 {
+                    break;
+                }
+                let continues_ad = next_low.contains("link")
+                    || next_low.contains("code")
+                    || next_low.contains("offer")
+                    || next_low.contains("percent")
+                    || next_low.contains("free")
+                    || next_low.contains("try")
+                    || next_low.contains("month")
+                    || next_low.contains("click")
+                    || next_low.contains("sponsor")
+                    || next_low.contains("back to the video");
+                if continues_ad || sentences[end_i + 1].pause_before_ms < 700 {
+                    end_i += 1;
+                    if next_low.contains("back to the video") || next_low.contains("now let's get back") {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            zones.push(ExclusionZone {
+                start_sentence_idx: i,
+                end_sentence_idx: end_i,
+                start: s.start,
+                end: sentences[end_i].end,
+                kind: "sponsor_read".into(),
+                reason: "Matched sponsor read block".into(),
+            });
+            i = end_i + 1;
+            continue;
+        }
+
+        // 2. Subscribe / Housekeeping CTA
+        if housekeeping_phrases.iter().any(|p| low.contains(p)) {
+            zones.push(ExclusionZone {
+                start_sentence_idx: i,
+                end_sentence_idx: i,
+                start: s.start,
+                end: s.end,
+                kind: "housekeeping".into(),
+                reason: "Matched subscribe/CTA housekeeping".into(),
+            });
+            i += 1;
+            continue;
+        }
+
+        // 3. Position-prior Channel Intro (first 45s)
+        if (s.start <= 45.0 || i < 4) && (intro_phrases.iter().any(|p| low.contains(p)) || s.is_filler_only) {
+            zones.push(ExclusionZone {
+                start_sentence_idx: i,
+                end_sentence_idx: i,
+                start: s.start,
+                end: s.end,
+                kind: "intro".into(),
+                reason: "Channel greeting / opening housekeeping".into(),
+            });
+            i += 1;
+            continue;
+        }
+
+        // 4. Position-prior Sign-Off Outro (last 60s)
+        if (total_dur > 90.0 && s.end >= total_dur - 60.0) && outro_phrases.iter().any(|p| low.contains(p)) {
+            zones.push(ExclusionZone {
+                start_sentence_idx: i,
+                end_sentence_idx: total - 1,
+                start: s.start,
+                end: sentences[total - 1].end,
+                kind: "outro".into(),
+                reason: "Closing sign-off".into(),
+            });
+            break;
+        }
+
+        // 5. Dead air / filler-only banter clusters
+        if s.pause_after_ms >= 4000 && s.is_filler_only {
+            zones.push(ExclusionZone {
+                start_sentence_idx: i,
+                end_sentence_idx: i,
+                start: s.start,
+                end: s.end,
+                kind: "dead_air".into(),
+                reason: "Long silence + filler only".into(),
+            });
+        }
+        i += 1;
+    }
+
+    zones
+}
+
+pub fn is_sentence_excluded(idx: usize, digest: &VideoDigest) -> bool {
+    digest
+        .exclusion_zones
+        .iter()
+        .any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx)
+}
+
+fn cosine_sim_sets(a: &std::collections::HashMap<String, usize>, b: &std::collections::HashMap<String, usize>) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let mut dot = 0.0;
+    let mut na = 0.0;
+    let mut nb = 0.0;
+    for (k, &v) in a {
+        na += (v * v) as f64;
+        if let Some(&bv) = b.get(k) {
+            dot += (v * bv) as f64;
+        }
+    }
+    for &v in b.values() {
+        nb += (v * v) as f64;
+    }
+    if na == 0.0 || nb == 0.0 {
+        return 0.0;
+    }
+    dot / (na.sqrt() * nb.sqrt())
+}
+
+fn extract_top_keyphrases(sentences: &[SentenceUnit], digest_exclusions: &[ExclusionZone], max_k: usize) -> Vec<String> {
+    let mut freq: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (idx, s) in sentences.iter().enumerate() {
+        if digest_exclusions.iter().any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx) {
+            continue;
+        }
+        let toks = content_tokens(&s.text);
+        for t in &toks {
+            *freq.entry(t.clone()).or_insert(0) += 1;
+        }
+        for win in toks.windows(2) {
+            if win[0] != win[1] {
+                let bigram = format!("{} {}", win[0], win[1]);
+                *freq.entry(bigram).or_insert(0) += 2;
+            }
+        }
+    }
+    let mut pairs: Vec<(String, usize)> = freq.into_iter().filter(|(_, c)| *c >= 2).collect();
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    pairs.into_iter().take(max_k).map(|(k, _)| k).collect()
+}
+
+/// Build a structured Whole-Video Digest (Zero-Key deterministic: TextTiling chapters,
+/// keyphrases, speaker share stats, and sponsor/intro/outro exclusion zones).
+pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_title: Option<&str>) -> VideoDigest {
+    let dur = total_dur.max(sentences.last().map(|s| s.end).unwrap_or(60.0));
+    let exclusion_zones = detect_exclusion_zones(sentences, dur);
+    let keyphrases = extract_top_keyphrases(sentences, &exclusion_zones, 10);
+
+    // Speaker statistics
+    let mut spk_map: std::collections::HashMap<i32, (usize, f64)> = std::collections::HashMap::new();
+    let mut tot_talk = 0.0f64;
+    for s in sentences {
+        let d = (s.end - s.start).max(0.2);
+        tot_talk += d;
+        let entry = spk_map.entry(s.speaker.unwrap_or(0)).or_insert((0, 0.0));
+        entry.0 += 1;
+        entry.1 += d;
+    }
+    let mut speakers: Vec<SpeakerStat> = spk_map
+        .into_iter()
+        .map(|(id, (cnt, sec))| SpeakerStat {
+            speaker_id: format!("Speaker {}", id + 1),
+            sentence_count: cnt,
+            talk_seconds: (sec * 10.0).round() / 10.0,
+            share_pct: if tot_talk > 0.0 { ((sec / tot_talk) * 1000.0).round() / 10.0 } else { 100.0 },
+        })
+        .collect();
+    speakers.sort_by(|a, b| b.sentence_count.cmp(&a.sentence_count));
+
+    // TextTiling-style chapter breaks using lexical similarity between adjacent 6-sentence blocks
+    let block_sz = 6usize;
+    let mut split_indices = vec![0usize];
+    if sentences.len() > block_sz * 2 {
+        let mut last_split = 0usize;
+        for center in block_sz..(sentences.len() - block_sz) {
+            if sentences[center].start - sentences[last_split].start < 90.0 {
+                continue;
+            }
+            let mut left = std::collections::HashMap::new();
+            let mut right = std::collections::HashMap::new();
+            for s in &sentences[(center - block_sz)..center] {
+                for t in content_tokens(&s.text) {
+                    *left.entry(t).or_insert(0) += 1;
+                }
+            }
+            for s in &sentences[center..(center + block_sz)] {
+                for t in content_tokens(&s.text) {
+                    *right.entry(t).or_insert(0) += 1;
+                }
+            }
+            let sim = cosine_sim_sets(&left, &right);
+            if sim < 0.14 || (sentences[center].pause_before_ms >= 1500 && sim < 0.25) {
+                split_indices.push(center);
+                last_split = center;
+            }
+        }
+    }
+    if sentences.len() > 2 && split_indices.len() < 2 && dur >= 300.0 {
+        let step = (sentences.len() / 4).max(4);
+        let mut idx = step;
+        while idx < sentences.len().saturating_sub(3) {
+            if !split_indices.contains(&idx) {
+                split_indices.push(idx);
+            }
+            idx += step;
+        }
+        split_indices.sort_unstable();
+    }
+
+    let mut chapters = Vec::new();
+    for (ci, &start_idx) in split_indices.iter().enumerate() {
+        let end_idx = split_indices
+            .get(ci + 1)
+            .map(|x| x.saturating_sub(1))
+            .unwrap_or_else(|| sentences.len().saturating_sub(1));
+        if start_idx > end_idx || end_idx >= sentences.len() {
+            continue;
+        }
+        let ch_kp = extract_top_keyphrases(&sentences[start_idx..=end_idx], &[], 3);
+        let title = if !ch_kp.is_empty() {
+            ch_kp.join(" / ")
+        } else {
+            format!("Part {}", ci + 1)
+        };
+        let summary_sent = sentences[start_idx..=end_idx]
+            .iter()
+            .filter(|s| !s.is_filler_only && !s.starts_dangling)
+            .max_by(|a, b| a.energy.partial_cmp(&b.energy).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|s| s.text.clone())
+            .unwrap_or_else(|| sentences[start_idx].text.clone());
+
+        chapters.push(ChapterDigest {
+            id: format!("CH{}", ci + 1),
+            title,
+            start_sentence_idx: start_idx,
+            end_sentence_idx: end_idx,
+            start_sentence_id: sentences[start_idx].id.clone(),
+            end_sentence_id: sentences[end_idx].id.clone(),
+            start: sentences[start_idx].start,
+            end: sentences[end_idx].end,
+            summary: summary_sent,
+        });
+    }
+
+    // Tone inference
+    let q_ratio = sentences.iter().filter(|s| s.is_question).count() as f64 / sentences.len().max(1) as f64;
+    let avg_energy = sentences.iter().map(|s| s.energy).sum::<f64>() / sentences.len().max(1) as f64;
+    let tone = if avg_energy > 0.85 {
+        "high_energy"
+    } else if speakers.len() > 1 && q_ratio > 0.12 {
+        "conversational"
+    } else if keyphrases.len() >= 5 {
+        "informative"
+    } else {
+        "narrative"
+    }
+    .to_string();
+
+    let mut key_claims = Vec::new();
+    let mut memorable_moments = Vec::new();
+    for (idx, s) in sentences.iter().enumerate() {
+        if exclusion_zones.iter().any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx) {
+            continue;
+        }
+        if !s.starts_dangling && !s.ends_incomplete && s.text.chars().any(|c| c.is_ascii_digit()) && key_claims.len() < 5 {
+            key_claims.push(format!("[{}] {}", s.id, s.text));
+        }
+        if !s.starts_dangling && s.energy >= 0.78 && memorable_moments.len() < 5 {
+            memorable_moments.push(format!("[{}] {}", s.id, s.text));
+        }
+    }
+
+    let thesis = match source_title {
+        Some(t) if !t.trim().is_empty() => format!("{} — Focus: {}", t.trim(), keyphrases.iter().take(4).cloned().collect::<Vec<_>>().join(", ")),
+        _ => format!("Core topics: {}", keyphrases.iter().take(5).cloned().collect::<Vec<_>>().join(", ")),
+    };
+
+    VideoDigest {
+        thesis,
+        tone,
+        keyphrases,
+        speakers,
+        chapters,
+        exclusion_zones,
+        key_claims,
+        memorable_moments,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,5 +978,37 @@ mod tests {
             assert!(!(e > w.start + 0.02 && e < w.end - 0.02), "End {:.2} bisected word {:?}", e, w);
         }
         assert!(s <= 1.00 && e >= 2.00);
+    }
+
+    #[test]
+    fn digest_detects_sponsor_and_housekeeping_exclusion_zones() {
+        let mut words = Vec::new();
+        let make_sent = |out: &mut Vec<DeepgramWord>, text: &str, t: &mut f64, spk: i32| {
+            for tok in text.split_whitespace() {
+                out.push(mk_word(tok, Some(tok), *t, *t + 0.35, Some(spk)));
+                *t += 0.40;
+            }
+            *t += 0.8;
+        };
+        let mut t = 0.0;
+        make_sent(&mut words, "Welcome back to our engineering channel today!", &mut t, 0);
+        make_sent(&mut words, "Latency dropped by 40 percent when we switched databases.", &mut t, 0);
+        make_sent(&mut words, "Database indexing eliminated full table scans completely.", &mut t, 0);
+        make_sent(&mut words, "Today's video is sponsored by NordVPN protecting your network.", &mut t, 0);
+        make_sent(&mut words, "Use code FRAMELY for 20 percent off your free trial!", &mut t, 0);
+        make_sent(&mut words, "Now please hit the bell and like and subscribe!", &mut t, 0);
+        make_sent(&mut words, "Caching database queries saved us 12000 dollars per month.", &mut t, 1);
+
+        let sents = build_sentences(&words);
+        let digest = build_video_digest(&sents, t + 10.0, Some("Engineering Perf"));
+        assert!(is_sentence_excluded(0, &digest), "Greeting intro must be excluded");
+        assert!(!is_sentence_excluded(1, &digest), "Main technical claim must NOT be excluded");
+        assert!(is_sentence_excluded(3, &digest), "Sponsor start must be excluded");
+        assert!(is_sentence_excluded(4, &digest), "Sponsor continuation must be excluded");
+        assert!(is_sentence_excluded(5, &digest), "Subscribe CTA must be excluded");
+        assert!(!is_sentence_excluded(6, &digest), "Post-sponsor payoff must NOT be excluded");
+        assert!(digest.speakers.len() == 2);
+        assert!(!digest.chapters.is_empty());
+        assert!(!digest.keyphrases.is_empty());
     }
 }
