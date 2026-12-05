@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Framely — 20-Clip Human Review Checklist</title>
+  <style>
+    :root { --cream: #FBF3E4; --cream2: #F3E7CF; --black: #0B0D0B; --pink: #EB64B6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: var(--cream); color: var(--black); font-family: Inter, system-ui, sans-serif; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-bottom: 3px solid var(--black); padding-bottom: 16px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    .stats { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-weight: 700; }
+    .pill { padding: 6px 12px; border: 2px solid var(--black); background: var(--cream2); }
+    .pill.pink { background: var(--pink); }
+    button { border: 2px solid var(--black); background: var(--cream); color: var(--black); font-weight: 700; padding: 8px 14px; cursor: pointer; box-shadow: 3px 3px 0 var(--black); }
+    button.primary { background: var(--pink); }
+    button.active-good { background: #4ade80; }
+    button.active-bad { background: #f87171; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 20px; }
+    .card { border: 3px solid var(--black); background: var(--cream2); padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 4px 4px 0 var(--black); }
+    video { width: 100%; max-height: 360px; background: var(--black); border: 2px solid var(--black); }
+    textarea, input { width: 100%; border: 2px solid var(--black); padding: 8px; font-family: inherit; background: var(--cream); }
+    .meta { font-size: 0.8rem; color: #333; }
+    .whisper-box { font-size: 0.82rem; background: var(--cream); border: 2px solid var(--black); padding: 8px; max-height: 110px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Framely Clip Quality Review (20 Random Sample)</h1>
+      <div class="meta">Mark clips Good / Bad with a reason to measure automated vs human agreement, then export <code>tests/eval/human_labels.json</code>.</div>
+    </div>
+    <div class="stats">
+      <span class="pill" id="count-pill">Reviewed: 0 / 20</span>
+      <span class="pill pink" id="agree-pill">Agreement: —</span>
+      <button class="primary" id="export-btn">Export human_labels.json</button>
+    </div>
+  </header>
+  <div id="app" class="grid">Loading clips from <code>./measurements/clip_quality.json</code>...</div>
+
+  <script>
+    const labels = JSON.parse(localStorage.getItem("framely_human_labels_v1") || "{}");
+    let sample = [];
+
+    function autoVerdict(c) {
+      return Boolean(c.starts_clean && c.ends_clean && c.hook_present && c.payoff_present && !c.sponsor_overlap);
+    }
+
+    function updateSummary() {
+      const reviewed = sample.filter(c => labels[c.clip_id]?.verdict);
+      document.getElementById("count-pill").textContent = `Reviewed: ${reviewed.length} / ${sample.length}`;
+      if (reviewed.length === 0) {
+        document.getElementById("agree-pill").textContent = "Agreement: —";
+        return;
+      }
+      const matches = reviewed.filter(c => (labels[c.clip_id].verdict === "good") === autoVerdict(c)).length;
+      const pct = ((matches / reviewed.length) * 100).toFixed(1);
+      document.getElementById("agree-pill").textContent = `Auto vs Human Agreement: ${pct}% (${matches}/${reviewed.length})`;
+    }
+
+    function saveState() {
+      localStorage.setItem("framely_human_labels_v1", JSON.stringify(labels));
+      updateSummary();
+    }
+
+    function relVideoSrc(filePath) {
+      if (!filePath) return "";
+      const norm = filePath.replace(/\\/g, "/");
+      const idx = norm.indexOf("backend/exports/");
+      if (idx >= 0) return "../" + norm.slice(idx);
+      const exIdx = norm.indexOf("exports/");
+      if (exIdx >= 0) return "../backend/" + norm.slice(exIdx);
+      const outIdx = norm.indexOf("outputs/");
+      if (outIdx >= 0) return "../backend/" + norm.slice(outIdx);
+      return "file:///" + norm;
+    }
+
+    async function boot() {
+      const app = document.getElementById("app");
+      let data;
+      try {
+        const res = await fetch("./measurements/clip_quality.json");
+        data = await res.json();
+      } catch (e) {
+        app.innerHTML = `<div class="card"><strong>Serve via Vite / static HTTP server</strong> from repo root (<code>http://127.0.0.1:5173</code> or <code>npx serve .</code>) so <code>./measurements/clip_quality.json</code> loads cleanly.</div>`;
+        return;
+      }
+
+      const pool = [...(data.clips || [])];
+      // Deterministic shuffle-sample 20 clips across videos
+      pool.sort((a, b) => a.clip_id.localeCompare(b.clip_id));
+      sample = pool.slice(0, 20);
+      app.innerHTML = "";
+
+      sample.forEach((c, idx) => {
+        const cur = labels[c.clip_id] || { verdict: "", reason: "" };
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div><strong>#${idx + 1}: ${c.hook_title || "Clip"}</strong></div>
+          <div class="meta">${c.source_title || ""} · ${c.start_time}–${c.end_time} (${Number(c.duration).toFixed(1)}s) · Score ${c.virality_score}</div>
+          <video controls preload="metadata" src="${relVideoSrc(c.file_path)}"></video>
+          <div class="meta"><strong>Why this works:</strong> ${c.why_it_works || "—"}</div>
+          <div class="meta">Auto checks: start=${c.starts_clean ? "OK" : "FAIL"} · end=${c.ends_clean ? "OK" : "FAIL"} · hook=${c.hook_present ? "OK" : "FAIL"} · payoff=${c.payoff_present ? "OK" : "FAIL"} · sponsor=${c.sponsor_overlap ? "HIT" : "NONE"}</div>
+          <div class="whisper-box"><strong>Independent Whisper:</strong> ${c.whisper_text || "(empty)"}</div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn-good ${cur.verdict === "good" ? "active-good" : ""}">Good</button>
+            <button type="button" class="btn-bad ${cur.verdict === "bad" ? "active-bad" : ""}">Bad</button>
+          </div>
+          <input type="text" class="reason-in" placeholder="Reason (e.g. clean arc / cut early / weak hook)..." value="${(cur.reason || "").replace(/"/g, "&quot;")}" />
+        `;
+        const bGood = card.querySelector(".btn-good");
+        const bBad = card.querySelector(".btn-bad");
+        const rIn = card.querySelector(".reason-in");
+        bGood.onclick = () => {
+          labels[c.clip_id] = { clip_id: c.clip_id, task_id: c.task_id, verdict: "good", auto_verdict: autoVerdict(c) ? "good" : "bad", reason: rIn.value };
+          bGood.classList.add("active-good"); bBad.classList.remove("active-bad");
+          saveState();
+        };
+        bBad.onclick = () => {
+          labels[c.clip_id] = { clip_id: c.clip_id, task_id: c.task_id, verdict: "bad", auto_verdict: autoVerdict(c) ? "good" : "bad", reason: rIn.value };
+          bBad.classList.add("active-bad"); bGood.classList.remove("active-good");
+          saveState();
+        };
+        rIn.oninput = () => {
+          if (labels[c.clip_id]) {
+            labels[c.clip_id].reason = rIn.value;
+            saveState();
+          }
+        };
+        app.appendChild(card);
+      });
+      updateSummary();
+    }
+
+    document.getElementById("export-btn").onclick = () => {
+      const list = Object.values(labels).filter(x => x.verdict);
+      const agreed = list.filter(x => x.verdict === x.auto_verdict).length;
+      const payload = {
+        exported_at: new Date().toISOString(),
+        reviewed_count: list.length,
+        agreement_pct: list.length ? +((agreed / list.length) * 100).toFixed(1) : null,
+        labels: list,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "human_labels.json";
+      a.click();
+    };
+
+    boot();
+  </script>
+</body>
+</html>

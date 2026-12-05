@@ -1,0 +1,118 @@
+[
+  {
+    "id": "podcast_73m_metallic",
+    "genre": "Podcast / Technical Lecture (73m)",
+    "tags": [
+      "base5",
+      "auto_captions_only",
+      "long_60m_plus"
+    ],
+    "url": "https://www.youtube.com/watch?v=FLadXppbuE0",
+    "taskId": "6f815353-9a25-4a71-b30a-834fe6017cb1",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "interview_70m_dario",
+    "genre": "Interview (70m)",
+    "tags": [
+      "base5",
+      "interview",
+      "multi_speaker"
+    ],
+    "url": "https://www.youtube.com/watch?v=x2VHFgyawPE",
+    "taskId": "3af8458a-ea8f-465f-8cab-a1615ff141f2",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "lecture_116m_gpt",
+    "genre": "Lecture (1h56m)",
+    "tags": [
+      "base5",
+      "auto_captions_only",
+      "long_2h"
+    ],
+    "url": "https://www.youtube.com/watch?v=kCc8FmEb1nY",
+    "taskId": "c42cd9c6-1b3f-4c85-8bb2-7418ef433b20",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "vlog_50m_kolkata",
+    "genre": "Vlog (50m)",
+    "tags": [
+      "base5",
+      "vlog"
+    ],
+    "url": "https://www.youtube.com/watch?v=qVoXtlu7nS4",
+    "taskId": "5c4a9c57-8721-4980-8844-e08c6c87ab4e",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "gaming_35m_hermitcraft",
+    "genre": "Gaming (35m)",
+    "tags": [
+      "base5",
+      "gaming"
+    ],
+    "url": "https://www.youtube.com/watch?v=HIVv5TLrf8g",
+    "taskId": "12a8f9ff-abb4-408f-b07a-2b02bbf1df51",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "sponsor_creator_15m",
+    "genre": "Creator Tech Review (Sponsor + Housekeeping)",
+    "tags": [
+      "sponsor_housekeeping"
+    ],
+    "url": "https://www.youtube.com/watch?v=sjuisARFWn8",
+    "taskId": "a0370dbf-b564-4082-b5dc-baac5de1a416",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "non_english_es_tedx",
+    "genre": "Non-English Talk (Spanish 17m)",
+    "tags": [
+      "non_english"
+    ],
+    "url": "https://www.youtube.com/watch?v=WsJtUeyvBgk",
+    "taskId": "6e32b1ee-39d8-4587-9eda-3c04302880d1",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "auto_captions_only_17m",
+    "genre": "Auto-Captions Only Tutorial (17m)",
+    "tags": [
+      "auto_captions_only"
+    ],
+    "url": "https://www.youtube.com/watch?v=I72uD8ED73U",
+    "taskId": "43aa82f1-9f9e-4700-9fa1-393b813fe3e0",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  },
+  {
+    "id": "multi_speaker_yc_panel",
+    "genre": "Multi-Speaker Panel / Talk (32m)",
+    "tags": [
+      "multi_speaker"
+    ],
+    "url": "https://www.youtube.com/watch?v=Th8JoIan4dg",
+    "taskId": "1459f86f-816c-4964-9657-0c51db38313d",
+    "status": "completed",
+    "quality_bar_note": null,
+    "clipsCount": 6
+  }
+]

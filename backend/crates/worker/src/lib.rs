@@ -661,7 +661,7 @@ async fn process_standard_task(
         .map(|bp| (bp.src_start, bp.src_end))
         .collect();
     let adaptive_gap = (duration / 100.0).clamp(12.0, 90.0);
-    let (merged_ranges, covered_ratio) = merge_section_ranges(&clip_windows, duration, 3.0, adaptive_gap);
+    let (merged_ranges, covered_ratio) = merge_section_ranges(&clip_windows, duration, 7.5, adaptive_gap);
 
     emit_progress(
         db,

@@ -122,6 +122,21 @@
 - Added Agent-Brain MCP tools (`framely_get_digest`, `framely_get_sentences`, `framely_story_prepare/commit`, `framely_critic_prepare/commit`), `framely eval-clips` CLI, API endpoints (`feedback`, `story-edit`, `show-relaxed`), `Hook | Body | Outro` bars + `"Why this works"` on [Task.tsx](file:///<project-path>/frontend/src/pages/Task.tsx), and `"Change hook"` / `"Change ending"` on [ClipEditor.tsx](file:///<project-path>/frontend/src/pages/ClipEditor.tsx).
 - Verified `cargo test -p novaclip-worker --no-default-features` (**15 passed, 0 failed**), `cargo build -p novaclip-api --bins`, and `frontend` `tsc -b && vite build` (`7.57s`).
 
+### Step N6 (Independent Evaluation, UI Fix, Human Review Checklist & Stop Gate)
+- Fixed two concrete audio-refinement and UI bugs uncovered by the initial N6 run & screenshot inspection:
+  - Expanded section-download padding (`3.0s -> 7.5s` in [lib.rs](file:///<project-path>/backend/crates/worker/src/lib.rs)) and constrained [story.rs](file:///<project-path>/backend/crates/worker/src/pipeline/story.rs) `snap_bounds_with_neighbors` strictly within `[prev_word_end + 0.025, next_word_start - 0.025]` with clean start-sentence & EOF-safe ending selection (plus unit test `boundary_refinement_never_bleeds_into_adjacent_words_and_trims_so`).
+  - Wrapped the card action footer (`flexWrap: "wrap"`, `flex: "1 1 110px"`) in [Task.tsx](file:///<project-path>/frontend/src/pages/Task.tsx) so thumbs-up/down buttons never clip on the right card border.
+- **Measured `framely eval-clips` across 54 clips from 9 real public YouTube videos (`docs/measurements/clip_quality.json` & [CLIP_QUALITY.md](file:///<project-path>/docs/CLIP_QUALITY.md)):**
+  - `sentence_start_pct`: **88.9%** (48/54, vs **6.7%** OLD Zero-Key / **6.7%** OLD LLM — below 98% target on 6 rapid-panel/interview starts).
+  - `sentence_end_pct`: **87.0%** (47/54, vs **6.7%** OLD Zero-Key / **16.7%** OLD LLM — below 98% target; 5 of 7 misses in noisy Kolkata street vlog `qVoXtlu7nS4`).
+  - `hook_present_pct`: **100.0%** (target >= 95% **MET**).
+  - `weak_hook_pct`: **11.1%** (target < 15% **MET**, down from 70.0% / 83.3%).
+  - `payoff_present_pct`: **87.0%** (vs 3.3% / 10.0%; 5/9 videos achieved 6/6 clean pass rate across every check).
+  - `sponsor_overlap_count`: **0** across all 54 clips (`sjuisARFWn8` sponsor & housekeeping fixture **MET**); `duplicate_pairs`: **0**.
+- Verified all 6 Agent-Brain MCP tools live (`framely_get_digest`, `framely_get_sentences`, `framely_story_prepare`, `framely_story_commit` invalid-ID guard + valid `S1..S5` commit, `framely_critic_prepare`, `framely_critic_commit`), generated interactive 20-clip [clip-review.html](file:///<project-path>/docs/clip-review.html) and local side-by-side `docs/eval-report.html`.
+- Verified headless CDP UI screenshots (`docs/screens/{results-story-card-1440,results-story-card-390,clip-editor-story-1440,clip-review-1440}.png`), `cargo test -p novaclip-worker --no-default-features` (**16 passed, 0 failed**), `cargo test -p novaclip-db -p novaclip-api --no-default-features` (**passed**), and `frontend` `npm run build` (`5.41s`).
+- **Stopped after N6 for user review** before starting Steps O, P, Q, or R.
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.

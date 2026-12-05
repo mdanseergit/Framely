@@ -139,14 +139,14 @@ export default function TaskPage() {
         setTask((prev) =>
           prev
             ? {
-                ...prev,
-                progress: ev.percent,
-                progress_message: ev.message,
-                status: ev.status,
-                eta_low_seconds: ev.eta_low_seconds ?? prev.eta_low_seconds,
-                eta_high_seconds: ev.eta_high_seconds ?? prev.eta_high_seconds,
-                first_clip_eta_seconds: ev.first_clip_eta_seconds ?? prev.first_clip_eta_seconds,
-              }
+              ...prev,
+              progress: ev.percent,
+              progress_message: ev.message,
+              status: ev.status,
+              eta_low_seconds: ev.eta_low_seconds ?? prev.eta_low_seconds,
+              eta_high_seconds: ev.eta_high_seconds ?? prev.eta_high_seconds,
+              first_clip_eta_seconds: ev.first_clip_eta_seconds ?? prev.first_clip_eta_seconds,
+            }
             : prev
         );
         if (ev.message) {
@@ -399,7 +399,7 @@ export default function TaskPage() {
         const sep = rawErr.indexOf("::");
         let parsedErr: { code?: string; message?: string; action_label?: string; action_target?: string } | null = null;
         if (sep > 0 && rawErr.trim().startsWith("{")) {
-          try { parsedErr = JSON.parse(rawErr.slice(0, sep)); } catch {}
+          try { parsedErr = JSON.parse(rawErr.slice(0, sep)); } catch { }
         }
         return (
           <div className="fr-error-block" style={{ marginBottom: "32px" }} role="alert">
@@ -706,7 +706,7 @@ export default function TaskPage() {
                       loop
                       playsInline
                       preload="metadata"
-                      onMouseEnter={(e) => { e.currentTarget.play().catch(() => {}); }}
+                      onMouseEnter={(e) => { e.currentTarget.play().catch(() => { }); }}
                       onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }}
                       style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                     />
@@ -763,16 +763,16 @@ export default function TaskPage() {
                     <p style={{ fontSize: "0.85rem", color: "var(--fr-ink-muted)", flex: 1 }}>
                       {clip.why_it_works || clip.reasoning || `${clip.start_time} – ${clip.end_time}`}
                     </p>
-                    <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                    <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
                       {clip.render_status === "draft" ? (
-                        <Button variant="secondary" size="sm" fullWidth disabled title="Final 1080p HD render is finishing in background">
+                        <Button variant="secondary" size="sm" disabled title="Final 1080p HD render is finishing in background" style={{ flex: "1 1 110px", minWidth: 0 }}>
                           Finalizing HD...
                         </Button>
                       ) : (
                         <a
                           href={`${api.clipFileUrl(task.id, clip.id)}?download=1`}
                           download={clip.filename || `clip-${clip.clip_order + 1}.mp4`}
-                          style={{ flex: 1 }}
+                          style={{ flex: "1 1 110px", minWidth: 0 }}
                         >
                           <Button variant="primary" size="sm" fullWidth>
                             <Download size={15} /> Download
@@ -782,6 +782,7 @@ export default function TaskPage() {
                       <Button
                         variant="secondary"
                         size="sm"
+                        style={{ flexShrink: 0 }}
                         onClick={() => navigate(`/task/${task.id}/edit/${clip.id}`)}
                       >
                         <Edit3 size={15} /> Edit
@@ -791,7 +792,7 @@ export default function TaskPage() {
                         aria-label="Thumbs up"
                         title="Good clip"
                         onClick={() => api.sendClipFeedback(task.id, clip.id, 1).then(() => toast.success("Marked good"))}
-                        style={{ padding: "6px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)", cursor: "pointer" }}
+                        style={{ padding: "6px 7px", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)", cursor: "pointer" }}
                       >
                         <ThumbsUp size={14} />
                       </button>
@@ -800,7 +801,7 @@ export default function TaskPage() {
                         aria-label="Thumbs down"
                         title="Weak clip"
                         onClick={() => api.sendClipFeedback(task.id, clip.id, -1).then(() => toast.success("Feedback noted"))}
-                        style={{ padding: "6px", border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)", cursor: "pointer" }}
+                        style={{ padding: "6px 7px", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, border: "var(--fr-border-thin)", backgroundColor: "var(--fr-cream)", cursor: "pointer" }}
                       >
                         <ThumbsDown size={14} />
                       </button>

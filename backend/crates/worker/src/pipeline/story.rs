@@ -325,7 +325,8 @@ pub async fn detect_silence_intervals(media_path: &Path, noise_db: f64, min_dur:
 }
 
 /// Verify no spoken word is bisected (`[w.start + 0.02, w.end - 0.02]`), snapping bounds cleanly
-/// into nearby silence intervals while maintaining pre-speech (0.15s) & post-payoff breath (0.45s).
+/// Verify no spoken word is bisected (`[w.start + 0.02, w.end - 0.02]`) and NEVER bleed into
+/// preceding or following outside words (`prev_word_end..next_word_start`).
 pub fn snap_bounds_to_silence_and_words(
     proposed_start: f64,
     proposed_end: f64,
@@ -333,21 +334,65 @@ pub fn snap_bounds_to_silence_and_words(
     silences: &[SilenceSpan],
     media_duration: f64,
 ) -> (f64, f64) {
-    let mut s = (proposed_start - 0.18).max(0.0);
-    let mut e = (proposed_end + 0.48).min(media_duration.max(proposed_end + 0.48));
+    snap_bounds_with_neighbors(
+        proposed_start,
+        proposed_end,
+        None,
+        None,
+        words,
+        silences,
+        media_duration,
+    )
+}
 
-    // Snap start into a silence valley ending right before the opening word (within 0.6s)
+fn snap_bounds_with_neighbors(
+    proposed_start: f64,
+    proposed_end: f64,
+    prev_word_end: Option<f64>,
+    next_word_start: Option<f64>,
+    words: &[DeepgramWord],
+    silences: &[SilenceSpan],
+    media_duration: f64,
+) -> (f64, f64) {
+    let min_allowed_s = prev_word_end.map(|pe| pe + 0.025).unwrap_or(0.0);
+    let max_allowed_e = next_word_start
+        .map(|ns| (ns - 0.025).min(media_duration))
+        .unwrap_or(media_duration);
+
+    let mut s = if min_allowed_s < proposed_start {
+        (proposed_start - 0.14).max(min_allowed_s)
+    } else if let Some(pe) = prev_word_end {
+        ((pe + proposed_start) * 0.5).max(0.0)
+    } else {
+        (proposed_start - 0.14).max(0.0)
+    };
+
+    let mut e = if max_allowed_e > proposed_end {
+        (proposed_end + 0.40).min(max_allowed_e)
+    } else if let Some(ns) = next_word_start {
+        ((proposed_end + ns) * 0.5).min(media_duration)
+    } else {
+        (proposed_end + 0.40).min(media_duration)
+    };
+
+    // Snap start into a silence valley ending right before the opening word without crossing prev_word_end
     for sp in silences {
-        if sp.end >= proposed_start - 0.55 && sp.end <= proposed_start + 0.05 {
-            s = (sp.end - 0.15).max(sp.start).max(0.0);
-            break;
+        if sp.end >= proposed_start - 0.55 && sp.end <= proposed_start + 0.04 {
+            let cand_s = (sp.end - 0.12).max(sp.start).max(min_allowed_s);
+            if cand_s <= proposed_start && cand_s >= min_allowed_s {
+                s = cand_s;
+                break;
+            }
         }
     }
-    // Snap end into a silence valley beginning near the final word (leaving a 0.4-0.6s breath)
+    // Snap end into a silence valley beginning near the final word without crossing next_word_start
     for sp in silences {
-        if sp.start >= proposed_end - 0.05 && sp.start <= proposed_end + 0.65 {
-            e = (sp.start + 0.45).min(sp.end).min(media_duration);
-            break;
+        if sp.start >= proposed_end - 0.04 && sp.start <= proposed_end + 0.65 {
+            let cand_e = (sp.start + 0.40).min(sp.end).min(max_allowed_e);
+            if cand_e >= proposed_end && cand_e <= max_allowed_e {
+                e = cand_e;
+                break;
+            }
         }
     }
 
@@ -357,15 +402,27 @@ pub fn snap_bounds_to_silence_and_words(
             continue;
         }
         if s > w.start + 0.02 && s < w.end - 0.02 {
-            s = (w.start - 0.12).max(0.0);
+            let shifted = (w.start - 0.08).max(min_allowed_s);
+            s = if shifted < w.end - 0.02 { shifted } else { w.end + 0.02 };
         }
         if e > w.start + 0.02 && e < w.end - 0.02 {
-            e = (w.end + 0.35).min(media_duration);
+            let shifted = (w.end + 0.25).min(max_allowed_e);
+            e = if shifted > w.start + 0.02 { shifted } else { w.start - 0.02 };
         }
     }
 
+    // Re-enforce hard neighbor bounds so downstream adjustments never bleed across sentence edges
+    if prev_word_end.is_some() && min_allowed_s <= proposed_start {
+        s = s.max(min_allowed_s).min(proposed_start);
+    }
+    if next_word_start.is_some() && max_allowed_e >= proposed_end {
+        e = e.min(max_allowed_e).max(proposed_end);
+    }
+
     if e <= s + 2.0 {
-        e = (s + (proposed_end - proposed_start).max(15.0)).min(media_duration);
+        e = (s + (proposed_end - proposed_start).max(15.0))
+            .min(max_allowed_e)
+            .min(media_duration);
     }
     (s, e)
 }
@@ -379,8 +436,16 @@ pub struct RefinedClipAudio {
     pub used_whisper: bool,
 }
 
-/// Re-transcribe ONLY the chosen `[start - 3s, end + 3s]` audio slice with `faster-whisper`
-/// (recovering true punctuation and exact word timestamps) and snap cut points to real silence/VAD edges.
+fn is_leading_verbal_conjunction(tok: &str) -> bool {
+    let clean = tok
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+        .to_ascii_lowercase();
+    matches!(clean.as_str(), "so" | "and" | "but" | "or")
+}
+
+/// Re-transcribe ONLY the chosen `[start - 3s, end + 6s]` audio slice with `faster-whisper`
+/// (recovering true punctuation and exact word timestamps) and snap cut points to real silence/VAD edges
+/// strictly between neighboring spoken words so neither opening nor closing sentences bleed.
 pub async fn refine_clip_boundaries_on_audio(
     media_path: &Path,
     pad_slice_start: f64,
@@ -390,10 +455,11 @@ pub async fn refine_clip_boundaries_on_audio(
     language: &str,
 ) -> Result<RefinedClipAudio> {
     tokio::fs::create_dir_all(temp_dir).await.ok();
-    let pad = 3.0;
-    let slice_abs_start = (proposed_start - pad).max(0.0);
+    let pad_before = 4.0;
+    let pad_after = 6.5;
+    let slice_abs_start = (proposed_start - pad_before).max(0.0);
     let local_ss = (slice_abs_start - pad_slice_start).max(0.0);
-    let slice_dur = (proposed_end - proposed_start) + pad * 2.0;
+    let slice_dur = (proposed_start - slice_abs_start) + (proposed_end - proposed_start) + pad_after;
 
     let wav_path = temp_dir.join(format!("refine_{}.wav", uuid::Uuid::new_v4().simple()));
     let extract = tokio::process::Command::new("ffmpeg")
@@ -449,37 +515,14 @@ pub async fn refine_clip_boundaries_on_audio(
     }
 
     let sentences = build_sentences(&words);
-    // Align start/end to sentence bounds inside the refined Whisper output if available
-    let mut best_start = proposed_start;
-    let mut best_end = proposed_end;
-    if !sentences.is_empty() {
-        if let Some(first_sent) = sentences.iter().min_by(|a, b| {
-            (a.start - proposed_start)
-                .abs()
-                .partial_cmp(&(b.start - proposed_start).abs())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }) {
-            if !first_sent.starts_dangling {
-                best_start = first_sent.start;
-            }
-        }
-        if let Some(last_sent) = sentences
-            .iter()
-            .filter(|s| !s.ends_incomplete && s.end > best_start + 12.0)
-            .min_by(|a, b| {
-                (a.end - proposed_end)
-                    .abs()
-                    .partial_cmp(&(b.end - proposed_end).abs())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-        {
-            best_end = last_sent.end;
-        }
-    }
+    let (best_start, best_end, prev_word_end, next_word_start) =
+        select_refined_sentence_bounds(proposed_start, proposed_end, &words, &sentences);
 
-    let (snapped_s, snapped_e) = snap_bounds_to_silence_and_words(
+    let (snapped_s, snapped_e) = snap_bounds_with_neighbors(
         best_start,
         best_end,
+        prev_word_end,
+        next_word_start,
         &words,
         &silences,
         slice_abs_start + slice_dur,
@@ -496,6 +539,137 @@ pub async fn refine_clip_boundaries_on_audio(
         sentences,
         used_whisper,
     })
+}
+
+fn select_refined_sentence_bounds(
+    proposed_start: f64,
+    proposed_end: f64,
+    words: &[DeepgramWord],
+    sentences: &[SentenceUnit],
+) -> (f64, f64, Option<f64>, Option<f64>) {
+    if sentences.is_empty() || words.is_empty() {
+        return (proposed_start, proposed_end, None, None);
+    }
+
+    let mut best_start = proposed_start;
+    let mut start_word_idx: Option<usize> = None;
+
+    // 1. Prefer a clean non-dangling, non-filler sentence near `proposed_start` leaving >= 14s
+    let clean_start_sent = sentences
+        .iter()
+        .filter(|s| {
+            !s.starts_dangling
+                && !s.is_filler_only
+                && s.start <= proposed_start + 8.5
+                && proposed_end + 6.0 - s.start >= 13.5
+        })
+        .min_by(|a, b| {
+            let da = (a.start - proposed_start).abs();
+            let db = (b.start - proposed_start).abs();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+    if let Some(fs) = clean_start_sent {
+        best_start = fs.start;
+        start_word_idx = Some(fs.word_start_idx);
+    } else if let Some(nearest) = sentences.iter().min_by(|a, b| {
+        (a.start - proposed_start)
+            .abs()
+            .partial_cmp(&(b.start - proposed_start).abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    }) {
+        // Fallback: if Whisper added a single verbal discourse marker ("So,", "And,", "But,")
+        // right before an otherwise self-contained sentence, advance cleanly past word 0.
+        let tok0 = words
+            .get(nearest.word_start_idx)
+            .map(|w| w.punctuated_word.as_deref().unwrap_or(&w.word))
+            .unwrap_or("");
+        let sent_word_count = nearest.word_end_idx.saturating_sub(nearest.word_start_idx);
+        if is_leading_verbal_conjunction(tok0) && sent_word_count >= 5 {
+            let rest_words: Vec<&str> = words[nearest.word_start_idx + 1..nearest.word_end_idx]
+                .iter()
+                .map(|w| w.punctuated_word.as_deref().unwrap_or(&w.word).trim())
+                .collect();
+            let rest_text = rest_words.join(" ");
+            if !check_starts_dangling(&rest_text) {
+                let new_idx = nearest.word_start_idx + 1;
+                best_start = words[new_idx].start;
+                start_word_idx = Some(new_idx);
+            } else {
+                best_start = nearest.start;
+                start_word_idx = Some(nearest.word_start_idx);
+            }
+        } else {
+            best_start = nearest.start;
+            start_word_idx = Some(nearest.word_start_idx);
+        }
+    }
+
+    // 2. Pick a clean ending sentence (`!ends_incomplete` & not sliced at WAV EOF)
+    let mut best_end = proposed_end;
+    let mut end_word_idx: Option<usize> = None;
+    let last_word_non_terminal = |s: &SentenceUnit| -> bool {
+        let raw = words
+            .get(s.word_end_idx.saturating_sub(1))
+            .map(|w| w.punctuated_word.as_deref().unwrap_or(&w.word))
+            .unwrap_or("");
+        let stripped = raw.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+        is_non_terminal_token(stripped)
+    };
+    let clean_end_sent = sentences
+        .iter()
+        .filter(|s| {
+            !s.ends_incomplete
+                && !s.is_filler_only
+                && s.end >= best_start + 12.5
+                && s.end <= best_start + 68.0
+                && !last_word_non_terminal(s)
+        })
+        .min_by(|a, b| {
+            let a_eof_pen = if a.word_end_idx >= words.len() { 4.0 } else { 0.0 };
+            let b_eof_pen = if b.word_end_idx >= words.len() { 4.0 } else { 0.0 };
+            ((a.end - proposed_end).abs() + a_eof_pen)
+                .partial_cmp(&((b.end - proposed_end).abs() + b_eof_pen))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+    if let Some(ls) = clean_end_sent {
+        best_end = ls.end;
+        end_word_idx = Some(ls.word_end_idx);
+    } else if let Some(ls) = sentences
+        .iter()
+        .filter(|s| {
+            s.end >= best_start + 12.0
+                && s.word_end_idx < words.len()
+                && !last_word_non_terminal(s)
+        })
+        .min_by(|a, b| {
+            (a.end - proposed_end)
+                .abs()
+                .partial_cmp(&(b.end - proposed_end).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    {
+        best_end = ls.end;
+        end_word_idx = Some(ls.word_end_idx);
+    }
+
+    let prev_word_end = start_word_idx.and_then(|idx| {
+        if idx > 0 {
+            Some(words[idx - 1].end)
+        } else {
+            None
+        }
+    });
+    let next_word_start = end_word_idx.and_then(|idx| {
+        if idx < words.len() {
+            Some(words[idx].start)
+        } else {
+            None
+        }
+    });
+
+    (best_start, best_end, prev_word_end, next_word_start)
 }
 
 // =========================================================================
@@ -1735,5 +1909,56 @@ mod tests {
             &digest,
         );
         assert!(bad_id.is_err(), "Unknown sentence ID must be rejected");
+    }
+
+    #[test]
+    fn boundary_refinement_never_bleeds_into_adjacent_words_and_trims_so() {
+        let mut words = Vec::new();
+        let push_w = |out: &mut Vec<DeepgramWord>, w: &str, s: f64, e: f64| {
+            out.push(mk_word(w, Some(w), s, e, Some(0)));
+        };
+        push_w(&mut words, "So,", 0.10, 0.35);
+        let mut t = 0.50;
+        for tok in [
+            "why", "did", "90", "percent", "of", "teams", "fail?", "Because", "they", "never",
+            "profiled", "cold", "starts.", "When", "they", "measured", "trace", "latency,",
+            "throughput", "tripled", "inside", "two", "weeks.",
+        ] {
+            push_w(&mut words, tok, t, t + 0.65);
+            t += 0.72;
+        }
+        let prev_end_ref = 0.35;
+        let last_end_ref = words.last().unwrap().end;
+        let next_start_ref = last_end_ref + 0.18;
+        push_w(&mut words, "And", next_start_ref, next_start_ref + 0.22);
+        push_w(&mut words, "created", next_start_ref + 0.25, next_start_ref + 0.70);
+
+        let sents = build_sentences(&words);
+        let (bs, be, pe, ns) =
+            select_refined_sentence_bounds(0.20, last_end_ref + 0.05, &words, &sents);
+        assert!(bs >= 0.45, "Expected leading 'So,' trimmed; got bs={}", bs);
+        assert!(
+            (be - last_end_ref).abs() < 0.05,
+            "Expected clean end at last sentence '{}', got {}",
+            last_end_ref,
+            be
+        );
+        assert_eq!(pe, Some(prev_end_ref));
+        assert_eq!(ns, Some(next_start_ref));
+
+        let (ss, se) =
+            snap_bounds_with_neighbors(bs, be, pe, ns, &words, &[], next_start_ref + 2.0);
+        assert!(
+            ss > prev_end_ref,
+            "Clip start {} must not bleed into 'So,' ending at {}",
+            ss,
+            prev_end_ref
+        );
+        assert!(
+            se < next_start_ref,
+            "Clip end {} must not bleed into 'And' starting at {}",
+            se,
+            next_start_ref
+        );
     }
 }
