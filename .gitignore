@@ -1,4 +1,4 @@
-﻿# Rust / Cargo
+# Rust / Cargo
 target/
 **/*.rs.bk
 # Cargo.lock  (workspace lockfiles may be committed intentionally; keep existing policy)
@@ -24,6 +24,7 @@ npm-debug.log*
 /downloads/
 /data/
 /backend/data/
+/backend/temp/
 /.framely/
 /framely-exports/
 
