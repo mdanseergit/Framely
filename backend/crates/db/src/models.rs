@@ -105,6 +105,22 @@ pub struct GeneratedClip {
     pub edit_plan_json: Option<String>,
     pub template_id: String,
     pub qa_passed: i64,
+    #[sqlx(default)]
+    pub blueprint_json: Option<String>,
+    #[sqlx(default)]
+    pub why_it_works: Option<String>,
+    #[sqlx(default)]
+    pub hook_technique: Option<String>,
+    #[sqlx(default)]
+    pub outro_type: Option<String>,
+    #[sqlx(default)]
+    pub sentence_start_id: Option<String>,
+    #[sqlx(default)]
+    pub sentence_end_id: Option<String>,
+    #[sqlx(default)]
+    pub critic_passed: i64,
+    #[sqlx(default)]
+    pub fatal_flaws_json: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

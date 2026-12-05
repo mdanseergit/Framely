@@ -76,7 +76,28 @@ pub fn resegment_punctuation(words: &mut [DeepgramWord]) {
             sentence_start = false;
         }
         since_break += 1;
-        if (gap >= 0.7 && since_break >= 4) || since_break >= 16 || i == len - 1 {
+        let clean_low = pw
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        let is_non_terminal_pos = matches!(
+            clean_low.as_str(),
+            "a" | "an" | "the" | "to" | "of" | "in" | "for" | "with" | "on" | "at" | "by"
+                | "from" | "and" | "but" | "or" | "so" | "because" | "if" | "when" | "while"
+                | "that" | "which" | "who" | "whose" | "where" | "is" | "are" | "was" | "were"
+                | "will" | "can" | "could" | "would" | "should" | "may" | "might" | "have"
+                | "has" | "had" | "we're" | "they're" | "you're" | "it's" | "very" | "quite"
+        );
+        let next_is_opener = words.get(i + 1).map(|nw| {
+            let nl = nw.word.to_lowercase();
+            matches!(
+                nl.as_str(),
+                "so" | "now" | "okay" | "well" | "actually" | "look" | "first" | "second"
+                    | "however" | "because" | "here's" | "why" | "how" | "what"
+            )
+        }).unwrap_or(false);
+        let should_break = ((gap >= 0.35 && since_break >= 5) || (next_is_opener && gap >= 0.18 && since_break >= 8) || since_break >= 24 || i == len - 1)
+            && !is_non_terminal_pos;
+        if should_break || i == len - 1 {
             if !pw.ends_with('.') && !pw.ends_with('?') && !pw.ends_with('!') {
                 pw.push('.');
             }

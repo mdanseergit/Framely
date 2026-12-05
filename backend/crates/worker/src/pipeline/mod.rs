@@ -23,6 +23,7 @@ pub mod shorts_render;
 pub mod perf;
 pub mod templates;
 pub mod llm_gateway;
+pub mod story;
 
 use serde::{Deserialize, Serialize};
 

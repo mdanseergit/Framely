@@ -107,6 +107,11 @@
 - Added 4 missing fixtures (sponsor/housekeeping, non-English, auto-captions-only, multi-speaker panel) into [tests/eval/fixtures.json](file:///<project-path>/tests/eval/fixtures.json) (10 public videos total).
 - Measured **OLD zero-key** (`93.3%` mid-start, `93.3%` mid-end, `70.0%` weak hook, `96.7%` no payoff) AND **OLD LLM raw-chunk contract** (`93.3%` mid-start, `83.3%` mid-end, `83.3%` weak hook, `90.0%` no payoff -> `docs/measurements/n1_old_llm_baseline.json`).
 
+### Step N2 (Real Sentence Layer S1..Sn & Audio-Grounded Refinement)
+- Added migration [018_story_sentences_digest_blueprint.sql](file:///<project-path>/backend/migrations/018_story_sentences_digest_blueprint.sql) (`video_sentences` keyed by `(video_id, transcript_hash)`, `clip_feedback`, and StoryBlueprint columns on `generated_clips`).
+- Added `SentenceUnit` builder (`build_sentences`), pause-aware punctuation restoration without mid-clause terminal dots ([story.rs](file:///<project-path>/backend/crates/worker/src/pipeline/story.rs), [captions.rs](file:///<project-path>/backend/crates/worker/src/pipeline/captions.rs)), FFmpeg `silencedetect` silence snapping (`snap_bounds_to_silence_and_words`), and `refine_clip_boundaries_on_audio` (`faster-whisper` over chosen clip slices `+- 3s`).
+- Verified `cargo test -p novaclip-worker --no-default-features`: **12 passed, 0 failed**.
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.
