@@ -1,0 +1,13 @@
+Framely Attribution Notice
+==========================
+
+Framely is a fork and extension of NovaClip (MIT License):
+- Upstream project: https://github.com/samolubukun/NovaClip
+- Upstream copyright: Copyright (c) 2026 Samuel Olubukun
+
+Extensions, StoryBlueprint selection, editorial templates, MCP/agent-brain
+surfaces, and cream/black/pink brutalist UI:
+- Copyright (c) 2026 Mdz (https://github.com/mdanseergit/Framely)
+
+Third-party bundled fonts, synthetic sample assets, and external runtime tools
+/ ML models fetched at build or setup time are documented in LICENSES/ASSETS.md.
