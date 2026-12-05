@@ -125,7 +125,25 @@ export default function GetStarted() {
   };
 
   useEffect(() => {
-    void checkHealth();
+    let active = true;
+    (async () => {
+      try {
+        const r = await fetch("/healthz");
+        if (active) setServerOnline(r.ok);
+        const mcp = await fetch("/open/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+        });
+        if (mcp.ok) {
+          const d = await mcp.json();
+          if (active) setMcpTools(Array.isArray(d?.result?.tools) ? d.result.tools.length : 0);
+        }
+      } catch {
+        if (active) setServerOnline(false);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   const selected = CLIENTS.find((c) => c.id === selectedId) || CLIENTS[0];

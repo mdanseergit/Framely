@@ -15,12 +15,14 @@ export default function Nav() {
   const location = useLocation();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [prevPathname, setPrevPathname] = useState(location.pathname);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  if (location.pathname !== prevPathname) {
+    setPrevPathname(location.pathname);
     setToolsOpen(false);
     setMobileOpen(false);
-  }, [location.pathname]);
+  }
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {

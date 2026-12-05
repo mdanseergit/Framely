@@ -32,11 +32,11 @@ export function createTaskSSE(
       if (data.status === "completed") { onComplete(); es.close(); }
       if (data.status === "error") { onError(data.message); es.close(); }
       if (data.status === "cancelled") { es.close(); }
-    } catch {}
+    } catch { /* ignore malformed SSE payload */ }
   });
 
   es.addEventListener("clip_ready", (e: MessageEvent) => {
-    try { onClipReady(JSON.parse(e.data)); } catch {}
+    try { onClipReady(JSON.parse(e.data)); } catch { /* ignore malformed SSE payload */ }
   });
 
   es.addEventListener("completed", () => { onComplete(); es.close(); });

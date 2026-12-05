@@ -59,7 +59,12 @@ export default function Studio() {
   const [llmProvider, setLlmProvider] = useState<LlmProvider>("gemini");
   const [llmModel, setLlmModel] = useState("gemini-3.1-flash-lite");
   const [customLlmModel, setCustomLlmModel] = useState("");
-  const [ttsProvider, setTtsProvider] = useState("edge-tts");
+  const [ttsProvider, setTtsProvider] = useState(() => {
+    const m = sessionStorage.getItem("nova_studio_mode");
+    if (m === "ai-shorts") return "elevenlabs";
+    if (m === "ai") return "deepgram-aura";
+    return "edge-tts";
+  });
   const [voiceName, setVoiceName] = useState("en-US-ChristopherNeural");
   const [elevenVoiceId, setElevenVoiceId] = useState("");
   const [deepgramVoice, setDeepgramVoice] = useState("aura-asteria-en");
@@ -101,15 +106,7 @@ export default function Studio() {
     window.dispatchEvent(new Event("nova-studio-mode-change"));
   };
 
-  // AI Shorts runs on WaveSpeed + ElevenLabs only — keep the TTS provider in
-  // sync with the mode (also covers reloading the page straight into a mode).
-  useEffect(() => {
-    if (mode === "ai-shorts") {
-      setTtsProvider("elevenlabs");
-    } else if (mode === "ai") {
-      setTtsProvider(p => (p === "edge-tts" ? "deepgram-aura" : p));
-    }
-  }, [mode]);
+  // AI Shorts runs on WaveSpeed + ElevenLabs only (synced via initial state + handleModeChange).
 
   const [watermarkFile, setWatermarkFile] = useState<File | null>(null);
   const [watermarkPreviewUrl, setWatermarkPreviewUrl] = useState<string | null>(null);

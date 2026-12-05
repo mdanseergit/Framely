@@ -110,7 +110,7 @@ export default function Settings() {
       if (la) setLinkAccess(la);
       if (doc) setDoctor(doc);
       if (sup?.platforms) setSupportRows(sup.platforms);
-    } catch {}
+    } catch { /* diagnostics optional offline */ }
   };
 
   const refreshAgents = async () => {
@@ -121,7 +121,7 @@ export default function Settings() {
       ]);
       setAgentsList(aRes.agents || []);
       setAgentLogs(lRes.logs || []);
-    } catch {}
+    } catch { /* agents list optional */ }
   };
 
   const refreshAiProviders = async () => {
@@ -132,17 +132,22 @@ export default function Settings() {
       if (res.settings?.brain_provider_id) setBrainProviderId(res.settings.brain_provider_id);
       if (res.settings?.vision_provider_id) setVisionProviderId(res.settings.vision_provider_id);
       if (res.settings?.speech_provider) setDefaultStt(res.settings.speech_provider);
-    } catch {}
+    } catch { /* providers optional */ }
   };
 
   useEffect(() => {
-    if (tab === "providers" || tab === "ai") {
-      refreshAiProviders();
-    } else if (tab === "link-access") {
-      refreshDiagnostics();
-    } else if (tab === "agents") {
-      refreshAgents();
-    }
+    let active = true;
+    (async () => {
+      if (!active) return;
+      if (tab === "providers" || tab === "ai") {
+        await refreshAiProviders();
+      } else if (tab === "link-access") {
+        await refreshDiagnostics();
+      } else if (tab === "agents") {
+        await refreshAgents();
+      }
+    })();
+    return () => { active = false; };
   }, [tab]);
 
   const saveProviders = async (e: React.FormEvent) => {

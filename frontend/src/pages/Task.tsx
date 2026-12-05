@@ -110,7 +110,7 @@ export default function TaskPage() {
   const [brandLowerThird, setBrandLowerThird] = useState("");
   const [applyingBulk, setApplyingBulk] = useState(false);
   const [relaxedClips, setRelaxedClips] = useState<Array<{ title: string; start_time: string; end_time: string; overall: number; why_it_works: string; transcript_text: string }>>([]);
-  const startedAtRef = useRef<number>(Date.now());
+  const [elapsedSec, setElapsedSec] = useState(0);
 
   const fetchTask = async () => {
     if (!id) return;
@@ -125,8 +125,29 @@ export default function TaskPage() {
   };
 
   useEffect(() => {
-    startedAtRef.current = Date.now();
-    fetchTask();
+    let active = true;
+    const t0 = Date.now();
+    (async () => {
+      if (!id) return;
+      try {
+        const data = await api.getTask(id);
+        if (active) setTask(data);
+      } catch {
+        if (active) setTask(null);
+      } finally {
+        if (active) {
+          setElapsedSec((Date.now() - t0) / 1000);
+          setLoading(false);
+        }
+      }
+    })();
+    const tick = window.setInterval(() => {
+      if (active) setElapsedSec((Date.now() - t0) / 1000);
+    }, 1000);
+    return () => {
+      active = false;
+      window.clearInterval(tick);
+    };
   }, [id]);
 
   useEffect(() => {
@@ -263,7 +284,6 @@ export default function TaskPage() {
 
   const isRunning = task.status === "queued" || task.status === "processing";
   const stageIdx = currentStageIndex(task.progress || 0);
-  const elapsedSec = (Date.now() - startedAtRef.current) / 1000;
   const remainingSec =
     task.progress > 5 && task.progress < 100
       ? Math.round((elapsedSec * (100 - task.progress)) / task.progress)
@@ -399,7 +419,7 @@ export default function TaskPage() {
         const sep = rawErr.indexOf("::");
         let parsedErr: { code?: string; message?: string; action_label?: string; action_target?: string } | null = null;
         if (sep > 0 && rawErr.trim().startsWith("{")) {
-          try { parsedErr = JSON.parse(rawErr.slice(0, sep)); } catch { }
+          try { parsedErr = JSON.parse(rawErr.slice(0, sep)); } catch { /* ignore plain error string */ }
         }
         return (
           <div className="fr-error-block" style={{ marginBottom: "32px" }} role="alert">

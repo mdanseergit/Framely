@@ -209,7 +209,7 @@ export default function ClipEditor() {
         try {
           const parsed = activeClip.blueprint_json ? JSON.parse(activeClip.blueprint_json) : null;
           hookAlts = parsed?.hook?.alternatives || [];
-        } catch {}
+        } catch { /* ignore invalid blueprint JSON */ }
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
             <Input
