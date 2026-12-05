@@ -2,10 +2,9 @@
 /**
  * Verifies:
  * 1. `docs/README_FACTS.json` schema integrity & evidence paths.
- * 2. When `--check-readme` (default unless `--facts-only`), ensures every relative link
- *    in `README.md` resolves and rejects banned stale numbers (`46` tools, `1000000000`),
- *    fake npm package claims (`npx framely-agents` without from-source note), and
- *    unknown port/count claims not backed by `README_FACTS.json`.
+ * 2. When checking docs (default unless `--facts-only`), ensures every relative link
+ *    and `#anchor` in `README.md`, top-level policy docs, and `docs/*.md` resolves on disk,
+ *    and rejects banned stale numbers (`46` tools, `1000000000`) or unbacked claims.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -28,24 +27,65 @@ for (const f of factsDoc.facts) {
 console.log(`[PASS] README_FACTS.json validated (${factsDoc.facts.length} verified/unverified entries)`);
 if (factsOnly) process.exit(0);
 
+function slugify(heading) {
+  return heading
+    .toLowerCase()
+    .trim()
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[^\w\s-]/g, "")
+    .replace(/\s/g, "-");
+}
+
+function getAnchors(mdText) {
+  const anchors = new Set();
+  const counts = {};
+  for (const line of mdText.split(/\r?\n/)) {
+    const m = /^#{1,6}\s+(.+)$/.exec(line);
+    if (!m) continue;
+    const base = slugify(m[1]);
+    counts[base] = (counts[base] || 0) + 1;
+    anchors.add(counts[base] > 1 ? `${base}-${counts[base] - 1}` : base);
+  }
+  return anchors;
+}
+
 const readmePath = path.join(ROOT, "README.md");
 const md = fs.readFileSync(readmePath, "utf8");
-
-// Strip code fences and links before scanning standalone claims cleanly
 const envText = fs.readFileSync(path.join(ROOT, ".env.example"), "utf8");
 const envKeys = new Set(envText.split(/\r?\n/).filter((l) => /^[A-Z0-9_]+=/.test(l)).map((l) => l.split("=")[0]));
 
-// Verify relative markdown links `[...](...)` & HTML `src="..."` / `href="..."` resolve on disk
-for (const m of md.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-  const target = m[1].split("#")[0].trim();
-  if (!target || /^(https?:|mailto:)/i.test(target)) continue;
-  assert.ok(fs.existsSync(path.join(ROOT, target)), `Broken relative README link: ${target}`);
+const docsToCheck = [
+  "README.md",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+  "CODE_OF_CONDUCT.md",
+  ...fs.readdirSync(path.join(ROOT, "docs")).filter((f) => f.endsWith(".md")).map((f) => path.posix.join("docs", f)),
+];
+
+const broken = [];
+for (const rel of docsToCheck) {
+  const text = fs.readFileSync(path.join(ROOT, rel), "utf8");
+  const baseDir = path.dirname(rel);
+  const selfAnchors = getAnchors(text);
+  const stripped = text.replace(/```[\s\S]*?```/g, "");
+  for (const m of stripped.matchAll(/(?:\[[^\]]*\]\(([^)]+)\)|\b(?:src|href)="([^"]+)")/g)) {
+    const raw = (m[1] || m[2]).trim();
+    if (!raw || /^(https?:|mailto:|#?$)/i.test(raw)) continue;
+    const [target, anchor] = raw.split("#");
+    if (!target && anchor) {
+      if (!selfAnchors.has(anchor)) broken.push(`${rel}: missing anchor #${anchor}`);
+      continue;
+    }
+    const resolved = path.join(ROOT, baseDir, target);
+    if (!fs.existsSync(resolved)) {
+      broken.push(`${rel}: broken relative link ${raw}`);
+    } else if (anchor && resolved.endsWith(".md")) {
+      const targetAnchors = getAnchors(fs.readFileSync(resolved, "utf8"));
+      if (!targetAnchors.has(anchor)) broken.push(`${rel}: missing anchor #${anchor} in ${target}`);
+    }
+  }
 }
-for (const m of md.matchAll(/\b(?:src|href)="([^"]+)"/g)) {
-  const target = m[1].split("#")[0].trim();
-  if (!target || /^(https?:|mailto:)/i.test(target)) continue;
-  assert.ok(fs.existsSync(path.join(ROOT, target)), `Broken HTML src/href in README: ${target}`);
-}
+assert.deepEqual(broken, [], `Broken links/anchors found:\n${broken.join("\n")}`);
 
 // Reject known stale numbers or unbacked npm claims
 assert.ok(!md.includes("1000000000"), "README contains stale 1000000000 upload limit instead of 5000000000");
@@ -62,4 +102,4 @@ for (const m of configSec.matchAll(/\|\s*`([A-Z][A-Z0-9_]{2,})`\s*\|/g)) {
   assert.ok(envKeys.has(key) || knownRuntimeFlags.has(key), `README Configuration table lists unknown env var: ${key}`);
 }
 
-console.log("[PASS] README.md facts, links, counts, and env-var table check passed!");
+console.log(`[PASS] README & ${docsToCheck.length} Markdown docs links, anchors, facts, counts, and env-var table passed!`);

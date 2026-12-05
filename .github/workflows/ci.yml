@@ -1,4 +1,4 @@
-﻿name: CI
+name: CI
 
 on:
   push:
@@ -34,9 +34,17 @@ jobs:
           npm run build
         working-directory: frontend
 
-      - name: Env drift & MCP contract checks
+      - name: Agent CLI build & tests
+        run: |
+          npm --prefix packages/framely-agents ci
+          npm --prefix packages/framely-agents run build
+          node packages/framely-agents/dist/cli.js clients --json > /dev/null
+
+      - name: Env drift, README facts, privacy & MCP contract checks
         run: |
           node scripts/check-env-drift.mjs
+          node scripts/check-readme-facts.mjs
+          node scripts/check-privacy.mjs
           node tests/mcp/run_step_e_tests.mjs
 
       - name: Install Linux deps & fetch Vosk library
@@ -63,6 +71,99 @@ jobs:
           cargo test -p novaclip-worker --no-default-features --features vosk,whisper
           cargo test -p novaclip-db -p novaclip-api --features vosk,whisper
         working-directory: backend
+
+  windows-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Frontend & agent CLI build (Windows)
+        shell: pwsh
+        env:
+          VITE_API_URL: http://127.0.0.1:8000
+        run: |
+          Set-Location frontend
+          npm ci
+          npm run lint
+          npx tsc -b
+          npm run build
+          Set-Location ../packages/framely-agents
+          npm ci
+          npm run build
+
+      - name: Repo checks (Windows)
+        shell: pwsh
+        run: |
+          node scripts/check-env-drift.mjs
+          node scripts/check-readme-facts.mjs
+          node scripts/check-privacy.mjs
+          node tests/mcp/run_step_e_tests.mjs
+
+      - name: Backend MSVC check & test (Windows)
+        shell: pwsh
+        working-directory: backend
+        run: |
+          cargo fmt --check
+          cargo check -p novaclip-api --bins --no-default-features
+          cargo test -p novaclip-worker -p novaclip-db -p novaclip-api --no-default-features
+
+  readme-quickstart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy default env files (Quick Start A)
+        run: |
+          cp .env.example .env
+          cp backend/.env.example backend/.env
+          docker compose up -d --build
+      - name: Wait for health & web UI
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz >/dev/null 2>&1; then
+              echo "API healthy after $i checks"
+              break
+            fi
+            sleep 5
+          done
+          curl -fsS http://127.0.0.1:8000/healthz
+          curl -fsS -I http://127.0.0.1:3000 | head -n 5
+      - name: Submit bundled sample & download clip
+        run: |
+          UPLOAD_JSON=$(curl -fsS -F "video=@examples/framely-sample-talk.mp4" http://127.0.0.1:8000/media/upload)
+          VIDEO_PATH=$(node -e "const d = JSON.parse(process.argv[1]); if (!d.video_path) process.exit(1); console.log(d.video_path);" "$UPLOAD_JSON")
+          TASK_JSON=$(curl -fsS -X POST http://127.0.0.1:8000/tasks \
+            -H "Content-Type: application/json" \
+            -d "{\"url\":\"$VIDEO_PATH\",\"num_clips\":4,\"aspect_ratio\":\"9:16\",\"quality_mode\":\"fast\"}")
+          TASK_ID=$(node -e "const d = JSON.parse(process.argv[1]); if (!d.task_id) process.exit(1); console.log(d.task_id);" "$TASK_JSON")
+          echo "Created sample task $TASK_ID"
+          CLIP_ID=""
+          for i in $(seq 1 60); do
+            STATUS_JSON=$(curl -fsS "http://127.0.0.1:8000/tasks/$TASK_ID")
+            STATE=$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.status || '');" "$STATUS_JSON")
+            if [ "$STATE" = "completed" ]; then
+              CLIP_ID=$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.clips?.[0]?.id || '');" "$STATUS_JSON")
+              break
+            elif [ "$STATE" = "error" ]; then
+              echo "$STATUS_JSON"
+              exit 1
+            fi
+            sleep 4
+          done
+          test -n "$CLIP_ID"
+          curl -fsS -o /tmp/sample-clip.mp4 "http://127.0.0.1:8000/tasks/$TASK_ID/clips/$CLIP_ID/file"
+          test -s /tmp/sample-clip.mp4
+          docker compose down -v
 
   secrets-scan:
     runs-on: ubuntu-latest
