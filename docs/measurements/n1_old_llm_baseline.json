@@ -1,0 +1,57 @@
+{
+  "mode": "old_llm_raw_chunks",
+  "total": 30,
+  "midStartPct": 93.3,
+  "midEndPct": 83.3,
+  "danglingPct": 26.7,
+  "sponsorPct": 0,
+  "weakHookPct": 83.3,
+  "noPayoffPct": 90,
+  "perGenre": {
+    "podcast": {
+      "count": 6,
+      "midStartPct": 83,
+      "midEndPct": 100,
+      "danglingPct": 33,
+      "sponsorPct": 0,
+      "weakHookPct": 67,
+      "noPayoffPct": 100
+    },
+    "interview": {
+      "count": 6,
+      "midStartPct": 100,
+      "midEndPct": 100,
+      "danglingPct": 33,
+      "sponsorPct": 0,
+      "weakHookPct": 100,
+      "noPayoffPct": 100
+    },
+    "lecture": {
+      "count": 6,
+      "midStartPct": 100,
+      "midEndPct": 83,
+      "danglingPct": 17,
+      "sponsorPct": 0,
+      "weakHookPct": 100,
+      "noPayoffPct": 83
+    },
+    "vlog": {
+      "count": 6,
+      "midStartPct": 83,
+      "midEndPct": 50,
+      "danglingPct": 33,
+      "sponsorPct": 0,
+      "weakHookPct": 83,
+      "noPayoffPct": 67
+    },
+    "gaming": {
+      "count": 6,
+      "midStartPct": 100,
+      "midEndPct": 83,
+      "danglingPct": 17,
+      "sponsorPct": 0,
+      "weakHookPct": 67,
+      "noPayoffPct": 100
+    }
+  }
+}

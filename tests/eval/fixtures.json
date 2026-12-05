@@ -1,0 +1,112 @@
+[
+  {
+    "id": "podcast_73m_metallic",
+    "genre": "Podcast / Technical Lecture (73m)",
+    "url": "https://www.youtube.com/watch?v=FLadXppbuE0",
+    "video_id": "FLadXppbuE0",
+    "duration_seconds": 4424,
+    "language": "en",
+    "has_manual_subs": false,
+    "auto_captions_only": true,
+    "tags": ["base5", "auto_captions_only", "long_60m_plus"]
+  },
+  {
+    "id": "interview_70m_dario",
+    "genre": "Interview (70m)",
+    "url": "https://www.youtube.com/watch?v=x2VHFgyawPE",
+    "video_id": "x2VHFgyawPE",
+    "duration_seconds": 4204,
+    "language": "en",
+    "has_manual_subs": true,
+    "auto_captions_only": false,
+    "tags": ["base5", "interview", "multi_speaker"]
+  },
+  {
+    "id": "lecture_116m_gpt",
+    "genre": "Lecture (1h56m)",
+    "url": "https://www.youtube.com/watch?v=kCc8FmEb1nY",
+    "video_id": "kCc8FmEb1nY",
+    "duration_seconds": 6980,
+    "language": "en",
+    "has_manual_subs": false,
+    "auto_captions_only": true,
+    "tags": ["base5", "auto_captions_only", "long_2h"]
+  },
+  {
+    "id": "vlog_50m_kolkata",
+    "genre": "Vlog (50m)",
+    "url": "https://www.youtube.com/watch?v=qVoXtlu7nS4",
+    "video_id": "qVoXtlu7nS4",
+    "duration_seconds": 3021,
+    "language": "en",
+    "has_manual_subs": true,
+    "auto_captions_only": false,
+    "tags": ["base5", "vlog"]
+  },
+  {
+    "id": "gaming_35m_hermitcraft",
+    "genre": "Gaming (35m)",
+    "url": "https://www.youtube.com/watch?v=HIVv5TLrf8g",
+    "video_id": "HIVv5TLrf8g",
+    "duration_seconds": 2118,
+    "language": "en",
+    "has_manual_subs": true,
+    "auto_captions_only": false,
+    "tags": ["base5", "gaming"]
+  },
+  {
+    "id": "sponsor_creator_15m",
+    "genre": "Creator Tech Review (Sponsor + Housekeeping)",
+    "url": "https://www.youtube.com/watch?v=sjuisARFWn8",
+    "video_id": "sjuisARFWn8",
+    "duration_seconds": 876,
+    "language": "en",
+    "has_manual_subs": true,
+    "auto_captions_only": false,
+    "tags": ["sponsor_housekeeping"]
+  },
+  {
+    "id": "non_english_es_tedx",
+    "genre": "Non-English Talk (Spanish 17m)",
+    "url": "https://www.youtube.com/watch?v=WsJtUeyvBgk",
+    "video_id": "WsJtUeyvBgk",
+    "duration_seconds": 1016,
+    "language": "es",
+    "has_manual_subs": true,
+    "auto_captions_only": false,
+    "tags": ["non_english"]
+  },
+  {
+    "id": "auto_captions_only_17m",
+    "genre": "Auto-Captions Only Tutorial (17m)",
+    "url": "https://www.youtube.com/watch?v=I72uD8ED73U",
+    "video_id": "I72uD8ED73U",
+    "duration_seconds": 1054,
+    "language": "en",
+    "has_manual_subs": false,
+    "auto_captions_only": true,
+    "tags": ["auto_captions_only"]
+  },
+  {
+    "id": "multi_speaker_yc_panel",
+    "genre": "Multi-Speaker Panel / Talk (32m)",
+    "url": "https://www.youtube.com/watch?v=Th8JoIan4dg",
+    "video_id": "Th8JoIan4dg",
+    "duration_seconds": 1920,
+    "language": "en",
+    "has_manual_subs": true,
+    "auto_captions_only": false,
+    "tags": ["multi_speaker"]
+  },
+  {
+    "id": "podcast_lex_3h40m",
+    "genre": "Podcast (Lex Fridman #506, Intro + Sponsor)",
+    "url": "https://www.youtube.com/watch?v=69lmLakvDdE",
+    "video_id": "69lmLakvDdE",
+    "duration_seconds": 13201,
+    "language": "en",
+    "has_manual_subs": true,
+    "auto_captions_only": false,
+    "tags": ["sponsor_housekeeping", "long_3h_plus"]
+  }
+]

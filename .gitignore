@@ -1,7 +1,7 @@
-# Rust / Cargo
+﻿# Rust / Cargo
 target/
 **/*.rs.bk
-Cargo.lock
+# Cargo.lock  (workspace lockfiles may be committed intentionally; keep existing policy)
 
 # Node / Vite
 node_modules/
@@ -14,21 +14,95 @@ npm-debug.log*
 *.db-journal
 *.db-shm
 *.db-wal
-output/
-temp/
-downloads/
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+/output/
+/temp/
+/downloads/
+/data/
+/backend/data/
+/.framely/
+/framely-exports/
+
+# Local secrets / env
+.env
+.env.*
+!.env.example
+!.env.sample
+*.user
+opencode.json
+backend/data/.framely_secret
 
 # Generated video outputs
-backend/outputs/
+/backend/outputs/
 
-# Python venv for AI vertical reframe & local STT
-backend/novaclip_reframe/venv/
-backend/.venv-stt/
+# Python venv / caches
+/backend/novaclip_reframe/venv/
+/backend/.venv-stt/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
 
-# Downloaded models and binaries
+# Downloaded models and binaries / caches
 backend/yolo11n-seg.pt
 backend/yt-dlp.exe
-backend/models/ggml-base.bin
+/backend/models/*.bin
+/backend/models/*.onnx
+/backend/models/*/
+.cache/
+cache/
+
+# Local media in scratch/runtime folders only (do NOT blanket-ignore repo media)
+# Large eval/sample media should live in docs/examples, assets, tests/fixtures, or be fetched by script.
+/data/**/*.mp4
+/data/**/*.mov
+/data/**/*.mkv
+/data/**/*.webm
+/data/**/*.avi
+/data/**/*.wav
+/data/**/*.mp3
+/data/**/*.m4a
+/data/**/*.flac
+/backend/outputs/**/*.mp4
+/backend/outputs/**/*.mov
+/backend/outputs/**/*.mkv
+/backend/outputs/**/*.webm
+/backend/outputs/**/*.avi
+/backend/outputs/**/*.wav
+/backend/outputs/**/*.mp3
+/backend/outputs/**/*.m4a
+/backend/outputs/**/*.flac
+/backend/temp/**/*.mp4
+/backend/temp/**/*.mov
+/backend/temp/**/*.mkv
+/backend/temp/**/*.webm
+/backend/temp/**/*.avi
+/backend/temp/**/*.wav
+/backend/temp/**/*.mp3
+/backend/temp/**/*.m4a
+/backend/temp/**/*.flac
+/framely-exports/**/*.mp4
+/framely-exports/**/*.mov
+/framely-exports/**/*.mkv
+/framely-exports/**/*.webm
+/framely-exports/**/*.avi
+/framely-exports/**/*.wav
+/framely-exports/**/*.mp3
+/framely-exports/**/*.m4a
+/framely-exports/**/*.flac
+/.framely/**/*.mp4
+/.framely/**/*.mov
+/.framely/**/*.mkv
+/.framely/**/*.webm
+/.framely/**/*.avi
+/.framely/**/*.wav
+/.framely/**/*.mp3
+/.framely/**/*.m4a
+/.framely/**/*.flac
 
 # Build artifacts
 *.tsbuildinfo
@@ -42,12 +116,6 @@ src-tauri/binaries/ffmpeg*
 src-tauri/resources/python/
 !src-tauri/binaries/.gitkeep
 
-# Environment & Local Configuration
-.env
-.env.local
-*.user
-opencode.json
-
 # Antigravity IDE / Brain
 .gemini/
 .agents/
@@ -56,4 +124,11 @@ opencode.json
 .DS_Store
 Thumbs.db
 *.log
-__pycache__/
+
+# Evaluation third-party media & generated local HTML reports
+data/eval-media/
+docs/examples/n1_worst/*.mp4
+docs/eval-report*.html
+docs/measurements/*.mp4
+
+

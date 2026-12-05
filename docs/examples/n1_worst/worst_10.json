@@ -1,0 +1,205 @@
+[
+  {
+    "rank": 1,
+    "videoId": "kCc8FmEb1nY",
+    "genre": "Lecture (1h56m)",
+    "taskId": "bfa86c62-2697-4105-a8e9-970883ea9965",
+    "clipId": "3dd88df5-7108-4b19-ac82-2e9cd4ee4503",
+    "startTime": "49:50",
+    "endTime": "50:25",
+    "duration": 35,
+    "viralityScore": 82,
+    "hookTitle": "we got. here have 110. here",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "dangling_start",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "we got. here have 110. here dot product with these ... doing sums because are ones, but we can also do",
+    "localFile": "data/eval-media/n1_worst/01-lecture-3dd88df5.mp4"
+  },
+  {
+    "rank": 2,
+    "videoId": "FLadXppbuE0",
+    "genre": "Podcast (73m)",
+    "taskId": "ad5c71dd-80fd-4687-b686-09c8060d4632",
+    "clipId": "6ed50ee0-007b-421b-bf5c-6d2f6ba79e6f",
+    "startTime": "44:19",
+    "endTime": "44:57",
+    "duration": 38,
+    "viralityScore": 85,
+    "hookTitle": "it, stay there. Right? that's the",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "dangling_start",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "it, stay there. Right? that's the the definition of similar ... Okay? So for neurons, you give it a stimuli, in",
+    "localFile": "data/eval-media/n1_worst/02-podcast-6ed50ee0.mp4"
+  },
+  {
+    "rank": 3,
+    "videoId": "x2VHFgyawPE",
+    "genre": "Interview (70m)",
+    "taskId": "da1b2249-2722-42ce-89df-012f4f2f0b23",
+    "clipId": "686c4411-bfda-4983-8eb0-b97365057479",
+    "startTime": "14:20",
+    "endTime": "14:48",
+    "duration": 28,
+    "viralityScore": 86,
+    "hookTitle": "we see the growth rates haven't",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "dangling_start",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "we see the growth rates haven't inflected at all. If ... traditional software gets replaced and how fast? Yeah. So, you",
+    "localFile": "data/eval-media/n1_worst/03-interview-686c4411.mp4"
+  },
+  {
+    "rank": 4,
+    "videoId": "kCc8FmEb1nY",
+    "genre": "Lecture (1h56m)",
+    "taskId": "bfa86c62-2697-4105-a8e9-970883ea9965",
+    "clipId": "8abc7732-8e48-4194-81d7-492be01a5fff",
+    "startTime": "15:41",
+    "endTime": "16:16",
+    "duration": 35,
+    "viralityScore": 82,
+    "hookTitle": "all of these follow each other.",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "all of these follow each other. so what this is ... context of 18 47 56, 57 can come and so",
+    "localFile": "data/eval-media/n1_worst/04-lecture-8abc7732.mp4"
+  },
+  {
+    "rank": 5,
+    "videoId": "kCc8FmEb1nY",
+    "genre": "Lecture (1h56m)",
+    "taskId": "bfa86c62-2697-4105-a8e9-970883ea9965",
+    "clipId": "14484799-5950-49c0-8e5d-3fe6013c3fda",
+    "startTime": "58:27",
+    "endTime": "59:10",
+    "duration": 43,
+    "viralityScore": 84,
+    "hookTitle": "first, let's get some quick out",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "first, let's get some quick out of the way. the ... here be say 32. that was a suggestion from GitHub",
+    "localFile": "data/eval-media/n1_worst/05-lecture-14484799.mp4"
+  },
+  {
+    "rank": 6,
+    "videoId": "FLadXppbuE0",
+    "genre": "Podcast (73m)",
+    "taskId": "ad5c71dd-80fd-4687-b686-09c8060d4632",
+    "clipId": "471a02f0-438d-407e-9992-e67ec1d41c1b",
+    "startTime": "33:28",
+    "endTime": "34:04",
+    "duration": 36,
+    "viralityScore": 88,
+    "hookTitle": "also increases. you go to very",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "also increases. you go to very high frequency here, then ... the absorb how how the glass actually to incident infrared",
+    "localFile": "data/eval-media/n1_worst/06-podcast-471a02f0.mp4"
+  },
+  {
+    "rank": 7,
+    "videoId": "FLadXppbuE0",
+    "genre": "Podcast (73m)",
+    "taskId": "ad5c71dd-80fd-4687-b686-09c8060d4632",
+    "clipId": "4db847d1-eb74-4303-9065-7920c773c6fc",
+    "startTime": "64:19",
+    "endTime": "64:49",
+    "duration": 30,
+    "viralityScore": 85,
+    "hookTitle": "be well defined in solids. You",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "be well defined in solids. You can define density states. ... of state grows as you move away from edge. a",
+    "localFile": "data/eval-media/n1_worst/07-podcast-4db847d1.mp4"
+  },
+  {
+    "rank": 8,
+    "videoId": "x2VHFgyawPE",
+    "genre": "Interview (70m)",
+    "taskId": "da1b2249-2722-42ce-89df-012f4f2f0b23",
+    "clipId": "69ff6b0d-6c0e-4d80-8699-68d81afffba3",
+    "startTime": "30:43",
+    "endTime": "31:10",
+    "duration": 27,
+    "viralityScore": 90,
+    "hookTitle": "one-to-one. That gives you a flavor",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "one-to-one. That gives you a flavor of, there's gonna be ... say things that people don't believe we'll actually do. We",
+    "localFile": "data/eval-media/n1_worst/08-interview-69ff6b0d.mp4"
+  },
+  {
+    "rank": 9,
+    "videoId": "x2VHFgyawPE",
+    "genre": "Interview (70m)",
+    "taskId": "da1b2249-2722-42ce-89df-012f4f2f0b23",
+    "clipId": "836684b0-9994-45dd-948b-b2915284d1cd",
+    "startTime": "41:30",
+    "endTime": "42:02",
+    "duration": 32,
+    "viralityScore": 88,
+    "hookTitle": "call me or anthropic whatever they",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "call me or anthropic whatever they want. The two things ... more quickly. Are you comfortable with that? I think there's",
+    "localFile": "data/eval-media/n1_worst/09-interview-836684b0.mp4"
+  },
+  {
+    "rank": 10,
+    "videoId": "x2VHFgyawPE",
+    "genre": "Interview (70m)",
+    "taskId": "da1b2249-2722-42ce-89df-012f4f2f0b23",
+    "clipId": "0da254ca-6bf4-4eef-9696-df23a6b42e6e",
+    "startTime": "63:20",
+    "endTime": "63:56",
+    "duration": 36,
+    "viralityScore": 87,
+    "hookTitle": "all of us. And so I",
+    "flaws": [
+      "mid_sentence_start",
+      "mid_sentence_end",
+      "no_clear_payoff",
+      "weak_hook"
+    ],
+    "snippet_lt_25w": "all of us. And so I see us as having ... due to AI. Like that's probably up to 20 or",
+    "localFile": "data/eval-media/n1_worst/10-interview-0da254ca.mp4"
+  }
+]

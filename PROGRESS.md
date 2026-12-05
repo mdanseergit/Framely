@@ -101,6 +101,12 @@
   - `node scripts/check-contrast.mjs` & `node tests/e2e/capture_j_k_l_m.mjs`: **passed** (1440px & 390px viewports captured in `docs/screens/{settings-ai,results-bulk-bar,template-gallery}-*.png`, zero overflow, zero console/runtime errors).
   - **Live third-party paid provider keys:** Not exercised against paid remote APIs (verified via local HTTP contract servers + local Ollama/free-first zero-key defaults).
 
+### Step N1 (Baseline Moment-Selection Diagnosis & Corrections — Zero Code Edits)
+- Removed all 10 third-party `.mp4` files from git tracking and history (reset local N1 commit, moved clips to gitignored `data/eval-media/n1_worst/`, committed only metadata `docs/examples/n1_worst/worst_10.json` with `<= 21`-word excerpts + local regenerator [regen_n1_worst.mjs](file:///<project-path>/tests/eval/regen_n1_worst.mjs)). Note: pre-existing upstream binaries (`backend/models/vosk-*` 15–26 MB, `yolo11n-seg.pt` 6 MB, `yt-dlp.exe` 23 MB, synthetic `examples/framely-sample-talk.mp4` 2.6 MB) remain in older commits.
+- Documented exact metric algorithms & unpunctuated-caption sensitivity flags in [SELECTION_DEBUG.md](file:///<project-path>/docs/SELECTION_DEBUG.md).
+- Added 4 missing fixtures (sponsor/housekeeping, non-English, auto-captions-only, multi-speaker panel) into [tests/eval/fixtures.json](file:///<project-path>/tests/eval/fixtures.json) (10 public videos total).
+- Measured **OLD zero-key** (`93.3%` mid-start, `93.3%` mid-end, `70.0%` weak hook, `96.7%` no payoff) AND **OLD LLM raw-chunk contract** (`93.3%` mid-start, `83.3%` mid-end, `83.3%` weak hook, `90.0%` no payoff -> `docs/measurements/n1_old_llm_baseline.json`).
+
 ## UNVERIFIED (Environment Blockers)
 - **Optional `ort-sys` (`diarize` feature on Windows GNU):** `cargo check --workspace` hit `ort-sys@2.0.0-rc.15: no prebuilt binaries available for target x86_64-pc-windows-gnu`; running `novaclip-api` uses `default-features = false` cleanly.
 - **`docker compose up` (`UNVERIFIED`):** Docker Desktop is not installed and WSL has no installed distributions.
