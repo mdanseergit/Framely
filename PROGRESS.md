@@ -133,8 +133,8 @@
   - `weak_hook_pct`: **11.1%** (target < 15% **MET**, down from 70.0% / 83.3%).
   - `payoff_present_pct`: **87.0%** (vs 3.3% / 10.0%; 5/9 videos achieved 6/6 clean pass rate across every check).
   - `sponsor_overlap_count`: **0** across all 54 clips (`sjuisARFWn8` sponsor & housekeeping fixture **MET**); `duplicate_pairs`: **0**.
-- Verified all 6 Agent-Brain MCP tools live (`framely_get_digest`, `framely_get_sentences`, `framely_story_prepare`, `framely_story_commit` invalid-ID guard + valid `S1..S5` commit, `framely_critic_prepare`, `framely_critic_commit`), generated interactive 20-clip [clip-review.html](file:///<project-path>/docs/clip-review.html) and local side-by-side `docs/eval-report.html`.
-- Verified headless CDP UI screenshots (`docs/screens/{results-story-card-1440,results-story-card-390,clip-editor-story-1440,clip-review-1440}.png`), `cargo test -p novaclip-worker --no-default-features` (**16 passed, 0 failed**), `cargo test -p novaclip-db -p novaclip-api --no-default-features` (**passed**), and `frontend` `npm run build` (`5.41s`).
+- Verified all 6 Agent-Brain MCP tools live (`framely_get_digest`, `framely_get_sentences`, `framely_story_prepare`, `framely_story_commit` invalid-ID guard + valid `S1..S5` commit, `framely_critic_prepare`, `framely_critic_commit`), generated interactive 20-clip [clip-review.html](docs/clip-review.html) and local side-by-side `docs/eval-report.html`.
+- Verified headless CDP UI screenshots (subsequently stripped in Step 3 because those N6 captures contained third-party YouTube frames; clean screenshots to be regenerated from `examples/framely-sample-talk.mp4`), `cargo test -p novaclip-worker --no-default-features` (**16 passed, 0 failed**), `cargo test -p novaclip-db -p novaclip-api --no-default-features` (**passed**), and `frontend` `npm run build` (`5.41s`).
 - **Stopped after N6 for user review** before starting Steps O, P, Q, or R.
 
 ## UNVERIFIED (Environment Blockers)
