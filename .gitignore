@@ -50,10 +50,10 @@ __pycache__/
 
 # Downloaded models and binaries / caches
 backend/yolo11n-seg.pt
+backend/novaclip_reframe/*.pt
+backend/yt-dlp
 backend/yt-dlp.exe
-/backend/models/*.bin
-/backend/models/*.onnx
-/backend/models/*/
+/backend/models/
 .cache/
 cache/
 

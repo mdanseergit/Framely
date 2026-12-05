@@ -1,86 +1,79 @@
-# Running Framely (Phase 0 Baseline)
+# Running Framely
 
-This document records exact setup and run commands for Docker and native local development, plus any fixes applied to the upstream NovaClip setup.
-
----
-
-## Fixes Applied to Upstream Run Configuration
-
-1. **`docker-compose.yml`**:
-   - Removed deprecated `version: "3.9"` key.
-   - Added `:-` empty defaults for `GEMINI_API_KEY`, `DEEPGRAM_API_KEY`, `OPENROUTER_API_KEY`, `GIPHY_API_KEY` so `docker compose up` starts cleanly with zero paid keys.
-   - Added `STT_PROVIDER=${STT_PROVIDER:-whisper}` / `VOSK_MODEL_PATH` / `WHISPER_MODEL_PATH` passthrough.
-2. **`backend/Dockerfile`**:
-   - Added `cmake`, `build-essential`, `libclang-dev` in the `builder` stage (required by `whisper-rs` / `bindgen`) and copied `models/vosk-linux-x86_64-0.3.45` with `VOSK_LIB_DIR=/build/models/vosk-linux-x86_64-0.3.45`.
-   - Built `novaclip-api` with `--features vosk,whisper` (or `full` when diarization models are present) so local offline STT works out-of-the-box in Docker instead of failing with `"not compiled in this build"`.
-   - Installed `libvosk.so` into `/usr/local/lib` + `ldconfig` in runtime stages.
-3. **`frontend/nginx.conf`**:
-   - Added `client_max_body_size 5G;` so large video uploads pass through the Nginx reverse proxy without `413 Request Entity Too Large`.
-4. **`frontend/vite.config.ts`**:
-   - Added `/youtube` to the Vite dev proxy alongside `/tasks`, `/media`, `/health`, `/studio`, `/mcp`.
+This document records verified setup and run commands for Docker and native local development in an ASCII workspace path (such as `C:\dev\Framely` or `~/framely`).
 
 ---
 
-## Option A: Docker Compose (Recommended Production/Full Stack)
+## Step 4 Tool & Model Bootstrap (Required After Clean Clone)
 
-> **Note:** Requires Docker Engine / Docker Desktop with Compose v2. (Docker was not installed on the Phase 0 Windows build host; verified configuration statically and prepared fixes above.)
+Large binaries and ML models are not stored in git history. Run the bootstrap script matching your OS before compiling or running the backend:
+
+- **Windows (PowerShell):**
+  ```powershell
+  .\scripts\fetch-tools.ps1
+  # Optional: include -WithYolo (downloads Ultralytics yolo11n-seg.pt under AGPL-3.0 with license notice)
+  ```
+- **Linux / macOS (Bash):**
+  ```bash
+  ./scripts/fetch-tools.sh
+  # Optional CI / Vosk-only: ./scripts/fetch-tools.sh --vosk-only
+  ```
+
+Both scripts verify official SHA-256 checksums for Vosk (`0.3.45` + `vosk-model-small-en-us-0.15`), `yt-dlp`, and optional `yolo11n-seg.pt`, and cache `faster-whisper` (`base`) into `~/.framely/models/`.
+
+---
+
+## Option A: Docker Compose
+
+> **Status on Windows build host:** `UNVERIFIED` locally (Docker Desktop is not installed on this Windows host; verified via Ubuntu CI `readme-quickstart` job).
 
 ```bash
 cp .env.example .env
-# Optional: add API keys in .env (core local mode works without paid keys once local models are present)
+# PowerShell: Copy-Item .env.example .env
 docker compose up -d --build
 ```
+
+Build arg `INSTALL_VOSK=1` (default) downloads and SHA-256-verifies Vosk Linux libraries and `vosk-model-small-en-us-0.15` at image build time; pass `--build-arg INSTALL_VOSK=0` to build Whisper-only.
 
 - **Frontend:** `http://localhost:3000`
 - **Backend API:** `http://localhost:8000`
 - **Health check:** `curl http://localhost:8000/health`
 
-Stop stack:
-```bash
-docker compose down
-```
+Stop stack: `docker compose down`
 
 ---
 
 ## Option B: Native Local Development
 
 ### Prerequisites
-- **Rust** 1.80+ (`cargo`, `rustc`) — *required to compile `backend/`*
-- **Node.js** 18+ (`node`, `npm`) — *verified on host: Node v24.13.0*
-- **Deno** 2.3+ (`deno`) — *recommended JS runtime for `yt-dlp` YouTube EJS challenge solving (verified on host: Deno 2.9.8)*
+- **Rust** `stable` (`cargo`, `rustc`)
+  - **Windows MSVC toolchain status (`UNVERIFIED` locally):** Running `rustup default stable-x86_64-pc-windows-msvc` on this Windows host failed linking with `error: linker link.exe not found`, and non-interactive Visual Studio 2022 Build Tools install exited `1602` (UAC elevation prompt required). Windows **GNU** toolchain (`stable-x86_64-pc-windows-gnu`, `rustc 1.100.1` + WinLibs MinGW-w64) is **verified** compiling and linking cleanly directly inside an ASCII clone (`C:\dev\Framely\backend`) with `cargo check -p novaclip-api --bins` and `cargo test -p novaclip-worker --no-default-features` (`16 passed`). MSVC compilation is covered in GitHub Actions (`windows-latest`).
+- **Node.js** `20+` (`npm`) — *verified on host: Node v24.13.0*
+- **Deno** `2.3+` (`deno`) — *recommended JS runtime for `yt-dlp` YouTube EJS challenge solving (verified on host: Deno 2.9.8)*
   - Windows: `winget install --id DenoLand.Deno -e`
-  - macOS: `brew install deno`
-  - Linux: `curl -fsSL https://deno.land/install.sh | sh`
-- **Python** 3.11+ — *verified on host: Python 3.11.6 & 3.13.7*
+  - macOS / Linux: `curl -fsSL https://deno.land/install.sh | sh`
+- **Python** `3.11+` — *verified on host: Python 3.11.6 / 3.13.7*
 - **FFmpeg** & **ffprobe** in `PATH` — *verified on host: FFmpeg 8.1.2*
-- **yt-dlp** in `PATH` or `backend/yt-dlp.exe` — *verified on host: `backend/yt-dlp.exe` 2026.11.23*
 
-Optional PO-Token sidecar (for flagged IPs in Docker):
-```bash
-BGUTIL_POT_PROVIDER_URL=http://bgutil-provider:4416 docker compose --profile pot up -d --build
-```
-
-### 1. Frontend (verified working in Phase 0)
+### 1. Frontend
 ```powershell
 cd frontend
-npm install
+npm ci
 npx tsc -b
 npm run build
-npm run dev   # starts Vite dev server on http://localhost:5173
+npm run dev   # http://127.0.0.1:5173
 ```
 
 ### 2. Backend
 ```powershell
 cd backend
-cp .env.example .env
+Copy-Item .env.example .env
 
-# Optional: Python venv for AI vertical reframe & Edge-TTS
-python -m venv novaclip_reframe/venv
-novaclip_reframe/venv\Scripts\pip install --extra-index-url https://download.pytorch.org/whl/cpu `
-  yt-dlp edge-tts gtts "ultralytics>=8.3.0" "mediapipe==0.10.14" `
-  "opencv-python>=4.10.0.84" "scenedetect>=0.6.4" "lap>=0.5.12"
+# Python STT sidecar venv
+python -m venv .venv-stt
+.\.venv-stt\Scripts\python.exe -m pip install faster-whisper numpy edge-tts
 
-# Run API + in-process worker on :8000
-cargo run --bin novaclip-api
+# Compile & run API + worker on :8000
+cargo run -p novaclip-api --bin novaclip-api
 ```
-*(Note: On Linux/macOS where `libvosk` is absent or in `models/vosk-linux-x86_64-0.3.45`, pass `VOSK_LIB_DIR=$(pwd)/models/vosk-linux-x86_64-0.3.45` or `--features whisper`.)*
+*(Note: On Linux/macOS with Vosk downloaded via `./scripts/fetch-tools.sh`, pass `VOSK_LIB_DIR=$(pwd)/models/vosk-linux-x86_64-0.3.45` and `--features vosk,whisper`.)*
