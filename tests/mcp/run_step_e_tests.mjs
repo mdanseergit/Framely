@@ -44,13 +44,31 @@ function testOpenMcpCatalogAndOAuth() {
     path.join(ROOT, "backend/crates/api/src/routes/open_mcp.rs"),
     "utf8"
   );
-  const matches = [...mcpSrc.matchAll(/"name":"(framely_[a-z0-9_]+)","description":"([^"]+)"/g)];
-  assert.ok(matches.length >= 25, `Expected >=25 framely_* MCP tools, found ${matches.length}`);
+  const brainSrc = fs.readFileSync(
+    path.join(ROOT, "backend/crates/api/src/routes/brain_mcp.rs"),
+    "utf8"
+  );
+  const openMatches = [...mcpSrc.matchAll(/"name":"(framely_[a-z0-9_]+)","description":"([^"]+)"/g)];
+  const brainMatches = [...brainSrc.matchAll(/"name":"(framely_[a-z0-9_]+)","description":"([^"]+)"/g)];
+  assert.ok(openMatches.length >= 25, `Expected >=25 open_mcp framely_* tools, found ${openMatches.length}`);
+  assert.ok(brainMatches.length >= 20, `Expected >=20 brain_mcp framely_* tools, found ${brainMatches.length}`);
+
+  const matches = [...openMatches, ...brainMatches];
   const names = new Set();
   for (const [, name, desc] of matches) {
     assert.ok(!names.has(name), `Duplicate tool name: ${name}`);
     names.add(name);
     assert.ok(desc.length <= 220, `Description too long (${desc.length} chars) for ${name}`);
+  }
+  for (const n4Tool of [
+    "framely_get_digest",
+    "framely_get_sentences",
+    "framely_story_prepare",
+    "framely_story_commit",
+    "framely_critic_prepare",
+    "framely_critic_commit",
+  ]) {
+    assert.ok(names.has(n4Tool), `Missing Step N4 MCP tool in brain_mcp.rs: ${n4Tool}`);
   }
   assert.ok(mcpSrc.includes('"annotations":ro') && mcpSrc.includes('"annotations":wr') && mcpSrc.includes('"annotations":del'));
   assert.ok(mcpSrc.includes("confirm_token") && mcpSrc.includes("publish_confirmations"));
@@ -94,7 +112,7 @@ function testOpenMcpCatalogAndOAuth() {
   ]) {
     assert.ok(apiSrc.includes(needle), `api_v1.rs missing ${needle}`);
   }
-  console.log(`[PASS] Open MCP contract (${matches.length} tools), OAuth 2.1/PKCE, /api/v1 routes`);
+  console.log(`[PASS] Open MCP contract (${matches.length} tools: ${openMatches.length} open + ${brainMatches.length} agent-brain), OAuth 2.1/PKCE, /api/v1 routes`);
 }
 
 async function testStdioBridgeAndSdks() {

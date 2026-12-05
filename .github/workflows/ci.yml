@@ -2,7 +2,7 @@
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, "integrate/*"]
   pull_request:
     branches: [main, master]
   workflow_dispatch:
@@ -18,25 +18,39 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend -> target
 
-      - name: Frontend typecheck
+      - name: Frontend lint, typecheck & build
+        env:
+          VITE_API_URL: http://127.0.0.1:8000
         run: |
           npm ci
+          npm run lint
           npx tsc -b
+          npm run build
         working-directory: frontend
 
-      - name: Install Linux deps for Rust crates (whisper/vosk)
+      - name: Env drift & MCP contract checks
+        run: |
+          node scripts/check-env-drift.mjs
+          node tests/mcp/run_step_e_tests.mjs
+
+      - name: Install Linux deps & fetch Vosk library
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential libclang-dev pkg-config libssl-dev
+          sudo apt-get install -y cmake build-essential libclang-dev pkg-config libssl-dev curl unzip
+          chmod +x scripts/fetch-tools.sh
+          ./scripts/fetch-tools.sh --vosk-only
 
-      - name: Backend cargo check
+      - name: Backend format & compile check
         env:
           VOSK_LIB_DIR: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
         run: |
+          cargo fmt --check
           cargo check -p novaclip-api --features vosk,whisper
           cargo check -p novaclip-worker --no-default-features --features vosk,whisper
         working-directory: backend
@@ -45,14 +59,10 @@ jobs:
         env:
           VOSK_LIB_DIR: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
           LD_LIBRARY_PATH: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
-        run: cargo test -p novaclip-db -p novaclip-api --features vosk,whisper
+        run: |
+          cargo test -p novaclip-worker --no-default-features --features vosk,whisper
+          cargo test -p novaclip-db -p novaclip-api --features vosk,whisper
         working-directory: backend
-
-      - name: Frontend build (smoke)
-        env:
-          VITE_API_URL: http://127.0.0.1:8000
-        run: npm run build
-        working-directory: frontend
 
   secrets-scan:
     runs-on: ubuntu-latest
