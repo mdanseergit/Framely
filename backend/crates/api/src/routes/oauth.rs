@@ -15,10 +15,19 @@ use crate::state::AppState;
 
 pub fn oauth_router() -> Router<AppState> {
     Router::new()
-        .route("/.well-known/oauth-authorization-server", get(oauth_metadata))
-        .route("/.well-known/oauth-protected-resource", get(protected_resource_metadata))
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(oauth_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(protected_resource_metadata),
+        )
         .route("/oauth/register", post(dynamic_register))
-        .route("/oauth/authorize", get(authorize_page).post(authorize_submit))
+        .route(
+            "/oauth/authorize",
+            get(authorize_page).post(authorize_submit),
+        )
         .route("/oauth/token", post(token_exchange))
         .route("/oauth/device/code", post(device_code))
 }
@@ -88,7 +97,9 @@ async fn dynamic_register(
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let client_id = format!("framely_cli_{}", Uuid::new_v4().simple());
     let name = req.client_name.unwrap_or_else(|| "MCP Client".to_string());
-    let redirects = req.redirect_uris.unwrap_or_else(|| vec!["http://127.0.0.1/callback".into()]);
+    let redirects = req
+        .redirect_uris
+        .unwrap_or_else(|| vec!["http://127.0.0.1/callback".into()]);
     let redirects_json = serde_json::to_string(&redirects).unwrap_or_else(|_| "[]".into());
 
     sqlx::query("INSERT INTO oauth_clients (client_id, client_name, redirect_uris) VALUES (?,?,?)")
@@ -97,7 +108,12 @@ async fn dynamic_register(
         .bind(&redirects_json)
         .execute(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     Ok((
         StatusCode::CREATED,
@@ -210,7 +226,11 @@ async fn authorize_submit(
     .await
     .ok();
 
-    let sep = if form.redirect_uri.contains('?') { "&" } else { "?" };
+    let sep = if form.redirect_uri.contains('?') {
+        "&"
+    } else {
+        "?"
+    };
     let mut loc = format!("{}{}code={}", form.redirect_uri, sep, code);
     if let Some(st) = form.state.filter(|s| !s.is_empty()) {
         loc.push_str(&format!("&state={}", st));
@@ -244,7 +264,10 @@ async fn token_exchange(
         .ok()
         .flatten();
         let Some((client_id, client_name, scope)) = row else {
-            return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "invalid_grant"})),
+            ));
         };
         let access_token = format!("fr_tok_{}", Uuid::new_v4().simple());
         let new_refresh = format!("fr_ref_{}", Uuid::new_v4().simple());
@@ -278,7 +301,10 @@ async fn token_exchange(
     .flatten();
 
     let Some((client_id, redirect_uri, challenge, method, scope)) = row else {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid_grant"})),
+        ));
     };
     sqlx::query("DELETE FROM oauth_codes WHERE code = ?")
         .bind(&code)
@@ -288,7 +314,12 @@ async fn token_exchange(
 
     if let Some(req_redir) = &form.redirect_uri {
         if req_redir != &redirect_uri {
-            return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant", "error_description": "redirect_uri mismatch"}))));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(
+                    json!({"error": "invalid_grant", "error_description": "redirect_uri mismatch"}),
+                ),
+            ));
         }
     }
 
@@ -296,7 +327,12 @@ async fn token_exchange(
         let verifier = form.code_verifier.unwrap_or_default();
         let computed = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         if computed != challenge {
-            return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant", "error_description": "PKCE verification failed"}))));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(
+                    json!({"error": "invalid_grant", "error_description": "PKCE verification failed"}),
+                ),
+            ));
         }
     }
 
@@ -340,7 +376,10 @@ async fn device_code(
 ) -> Json<Value> {
     let base = base_host(&headers);
     let device_code = format!("fr_dev_{}", Uuid::new_v4().simple());
-    let user_code = format!("FR-{}", &Uuid::new_v4().simple().to_string()[..6].to_uppercase());
+    let user_code = format!(
+        "FR-{}",
+        &Uuid::new_v4().simple().to_string()[..6].to_uppercase()
+    );
     let expires = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
     let cid = req.client_id.unwrap_or_else(|| "local-cli".into());
     let scope = req.scope.unwrap_or_else(|| "read clip".into());
@@ -375,9 +414,15 @@ pub struct AgentAuthContext {
     pub scope: String,
 }
 
-pub async fn resolve_bearer_auth(state: &AppState, headers: &HeaderMap) -> Option<AgentAuthContext> {
+pub async fn resolve_bearer_auth(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Option<AgentAuthContext> {
     let auth = headers.get("authorization").and_then(|v| v.to_str().ok())?;
-    let token = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))?.trim();
+    let token = auth
+        .strip_prefix("Bearer ")
+        .or_else(|| auth.strip_prefix("bearer "))?
+        .trim();
     if token.is_empty() {
         return None;
     }

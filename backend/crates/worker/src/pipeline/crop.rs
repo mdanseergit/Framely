@@ -3,7 +3,9 @@
 
 pub fn parse_aspect_ratio(ar: &str) -> Option<(u32, u32)> {
     let parts: Vec<&str> = ar.split(':').collect();
-    if parts.len() != 2 { return None; }
+    if parts.len() != 2 {
+        return None;
+    }
     let w: u32 = parts[0].parse().ok()?;
     let h: u32 = parts[1].parse().ok()?;
     Some((w, h))
@@ -12,11 +14,11 @@ pub fn parse_aspect_ratio(ar: &str) -> Option<(u32, u32)> {
 pub fn output_dimensions(aspect_ratio: &str) -> (u32, u32) {
     match aspect_ratio {
         "9:16" => (1080, 1920),
-        "1:1"  => (1080, 1080),
-        "4:5"  => (1080, 1350),
-        "3:4"  => (1080, 1440),
+        "1:1" => (1080, 1080),
+        "4:5" => (1080, 1350),
+        "3:4" => (1080, 1440),
         "16:9" => (1920, 1080),
-        "4:3"  => (1440, 1080),
-        _      => (1920, 1080), // original - use source dims
+        "4:3" => (1440, 1080),
+        _ => (1920, 1080), // original - use source dims
     }
 }

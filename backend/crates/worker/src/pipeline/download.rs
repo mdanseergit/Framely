@@ -1,14 +1,14 @@
-use anyhow::Result;
-use std::path::{Path, PathBuf};
-use tracing::info;
 use crate::pipeline::ingest::{
     apply_common_ytdlp_args, detect_js_runtime, download_link, find_ytdlp_cmd, probe_link,
     write_temp_cookies, LinkAccessOptions,
 };
 use crate::pipeline::perf::{cache_lookup, cache_store};
+use anyhow::Result;
 use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use tokio::process::Command;
+use tracing::info;
 use tracing::warn;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,9 +34,13 @@ pub async fn download_youtube(url: &str, temp_dir: &str) -> Result<PathBuf> {
 /// Download any supported video URL with explicit LinkAccessOptions (cookies, PO token, proxy, quality cap).
 pub async fn download_with_options(url: &str, opts: &LinkAccessOptions) -> Result<PathBuf> {
     info!("Downloading media URL via resolver chain: {}", url);
-    download_link(url, opts)
-        .await
-        .map_err(|e| anyhow::anyhow!("{}::{}", serde_json::to_string(&e).unwrap_or_default(), e.message))
+    download_link(url, opts).await.map_err(|e| {
+        anyhow::anyhow!(
+            "{}::{}",
+            serde_json::to_string(&e).unwrap_or_default(),
+            e.message
+        )
+    })
 }
 
 /// Resolve an uploaded video path (upload://filename -> actual path)
@@ -77,19 +81,32 @@ pub async fn extract_audio(video_path: &Path, temp_dir: &str) -> Result<PathBuf>
     let audio_path = PathBuf::from(format!("{}/{}_audio.wav", temp_dir, stem));
 
     if audio_path.exists() && audio_path.metadata()?.len() > 0 {
-        info!("Using cached 16kHz mono WAV audio: {}", audio_path.display());
+        info!(
+            "Using cached 16kHz mono WAV audio: {}",
+            audio_path.display()
+        );
         return Ok(audio_path);
     }
 
     info!("Extracting 16kHz mono WAV audio for transcription...");
     let status = tokio::process::Command::new("ffmpeg")
         .args([
-            "-y", "-i", video_path.to_str().unwrap(),
-            "-vn", "-ac", "1", "-ar", "16000",
-            "-c:a", "pcm_s16le", "-f", "wav",
+            "-y",
+            "-i",
+            video_path.to_str().unwrap(),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
             audio_path.to_str().unwrap(),
         ])
-        .status().await?;
+        .status()
+        .await?;
 
     if !status.success() {
         anyhow::bail!("AUDIO_EXTRACT_FAILED::ffmpeg failed to extract 16kHz mono audio.");
@@ -107,10 +124,21 @@ pub async fn create_proxy_video(video_path: &Path, temp_dir: &str) -> Result<Pat
     info!("Creating 360p analysis proxy for {}", video_path.display());
     let status = tokio::process::Command::new("ffmpeg")
         .args([
-            "-y", "-i", video_path.to_str().unwrap_or_default(),
-            "-vf", "scale=-2:360",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
-            "-c:a", "aac", "-b:a", "96k",
+            "-y",
+            "-i",
+            video_path.to_str().unwrap_or_default(),
+            "-vf",
+            "scale=-2:360",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "28",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
             proxy_path.to_str().unwrap_or_default(),
         ])
         .status()
@@ -125,18 +153,25 @@ pub async fn create_proxy_video(video_path: &Path, temp_dir: &str) -> Result<Pat
 pub async fn get_video_duration(video_path: &Path) -> Result<f64> {
     let output = tokio::process::Command::new("ffprobe")
         .args([
-            "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
             video_path.to_str().unwrap(),
         ])
-        .output().await?;
+        .output()
+        .await?;
     let s = String::from_utf8_lossy(&output.stdout);
     Ok(s.trim().parse::<f64>().unwrap_or(0.0))
 }
 
 /// Fast URL metadata probe (~2-4s, zero media bytes downloaded).
-pub async fn probe_url_fast(url: &str, opts: &LinkAccessOptions) -> Option<crate::pipeline::ingest::ProbeResult> {
+pub async fn probe_url_fast(
+    url: &str,
+    opts: &LinkAccessOptions,
+) -> Option<crate::pipeline::ingest::ProbeResult> {
     probe_link(url, opts).await.ok()
 }
 
@@ -161,7 +196,11 @@ async fn run_ytdlp_targeted(
     let js_runtime = detect_js_runtime().await;
     tokio::fs::create_dir_all(&opts.temp_dir).await.ok();
 
-    let cookies_path = if let Some(ct) = opts.cookies_text.as_deref().filter(|s| !s.trim().is_empty()) {
+    let cookies_path = if let Some(ct) = opts
+        .cookies_text
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         write_temp_cookies(&opts.temp_dir, ct).await.ok()
     } else {
         None
@@ -198,14 +237,26 @@ async fn run_ytdlp_targeted(
         if let Some((s, e)) = section {
             args.extend(["--download-sections".into(), format!("*{:.2}-{:.2}", s, e)]);
         }
-        apply_common_ytdlp_args(&mut args, opts, js_runtime.as_ref(), client_ea, cookies_path.as_deref()).await;
+        apply_common_ytdlp_args(
+            &mut args,
+            opts,
+            js_runtime.as_ref(),
+            client_ea,
+            cookies_path.as_deref(),
+        )
+        .await;
         args.push(url.to_string());
 
-        let abs_ytdlp = if Path::new(&ytdlp).is_relative() && (ytdlp.contains('/') || ytdlp.contains('\\')) {
-            std::env::current_dir().unwrap_or_default().join(&ytdlp).to_string_lossy().to_string()
-        } else {
-            ytdlp.clone()
-        };
+        let abs_ytdlp =
+            if Path::new(&ytdlp).is_relative() && (ytdlp.contains('/') || ytdlp.contains('\\')) {
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .join(&ytdlp)
+                    .to_string_lossy()
+                    .to_string()
+            } else {
+                ytdlp.clone()
+            };
         let mut cmd = Command::new(&abs_ytdlp);
         cmd.current_dir(&opts.temp_dir)
             .args(&args)
@@ -213,11 +264,7 @@ async fn run_ytdlp_targeted(
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUTF8", "1");
 
-        let out = tokio::time::timeout(
-            std::time::Duration::from_secs(45),
-            cmd.output(),
-        )
-        .await;
+        let out = tokio::time::timeout(std::time::Duration::from_secs(45), cmd.output()).await;
 
         match out {
             Ok(Ok(o)) if o.status.success() => {
@@ -226,7 +273,9 @@ async fn run_ytdlp_targeted(
                         let p = entry.path();
                         if p.file_stem().and_then(|s| s.to_str()) == Some(id.as_str())
                             && !p.to_string_lossy().ends_with(".part")
-                            && std::fs::metadata(&p).map(|m| m.len() > 2048).unwrap_or(false)
+                            && std::fs::metadata(&p)
+                                .map(|m| m.len() > 2048)
+                                .unwrap_or(false)
                         {
                             if let Some(cp) = &cookies_path {
                                 tokio::fs::remove_file(cp).await.ok();
@@ -239,7 +288,10 @@ async fn run_ytdlp_targeted(
             Ok(Ok(o)) => {
                 last_err = anyhow::anyhow!(
                     "{}",
-                    String::from_utf8_lossy(&o.stderr).chars().take(240).collect::<String>()
+                    String::from_utf8_lossy(&o.stderr)
+                        .chars()
+                        .take(240)
+                        .collect::<String>()
                 );
             }
             Ok(Err(e)) => last_err = e.into(),
@@ -264,7 +316,8 @@ pub async fn download_audio_only_cached(url: &str, opts: &LinkAccessOptions) -> 
         }
     }
     info!("Downloading audio-only stream (-N 4) for {}", url);
-    let path = run_ytdlp_targeted(url, opts, "bestaudio[ext=m4a]/bestaudio/best", None, false).await?;
+    let path =
+        run_ytdlp_targeted(url, opts, "bestaudio[ext=m4a]/bestaudio/best", None, false).await?;
     Ok(cache_store(url, "audio", None, &path).unwrap_or(path))
 }
 
@@ -288,8 +341,15 @@ pub async fn acquire_clip_sources(
         }]);
     }
 
-    let h = if opts.source_height > 0 { opts.source_height } else { 1080 };
-    let fmt = format!("bestvideo[height<={}]+bestaudio/best[height<={}]/best", h, h);
+    let h = if opts.source_height > 0 {
+        opts.source_height
+    } else {
+        1080
+    };
+    let fmt = format!(
+        "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
+        h, h
+    );
 
     info!(
         "Parallel section download: {} ranges ({:.0}% of {:.0}s video), conc={}",
@@ -330,7 +390,10 @@ pub async fn acquire_clip_sources(
         match res {
             Ok(sec) => ok_sources.push(sec),
             Err(err) => {
-                warn!("Section download failed ({}); falling back to single cached full source", err);
+                warn!(
+                    "Section download failed ({}); falling back to single cached full source",
+                    err
+                );
                 let full = download_full_cached(url, opts).await?;
                 return Ok(vec![SectionSource {
                     range_start: 0.0,

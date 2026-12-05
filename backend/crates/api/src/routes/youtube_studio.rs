@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crate::state::AppState;
 use axum::{
     extract::{DefaultBodyLimit, Multipart, State},
     http::StatusCode,
@@ -10,7 +11,6 @@ use axum::{
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use crate::state::AppState;
 
 pub fn youtube_router() -> Router<AppState> {
     Router::new()
@@ -42,30 +42,62 @@ struct MultiForm {
 
 impl MultiForm {
     fn text(&self, name: &str) -> Option<&str> {
-        self.fields.get(name).map(|s| s.as_str()).filter(|s| !s.is_empty())
+        self.fields
+            .get(name)
+            .map(|s| s.as_str())
+            .filter(|s| !s.is_empty())
     }
     fn file(&self, name: &str) -> Option<&FilePart> {
-        self.files.iter().find(|f| f.name == name && !f.bytes.is_empty())
+        self.files
+            .iter()
+            .find(|f| f.name == name && !f.bytes.is_empty())
     }
 }
 
 async fn read_multipart(mut mp: Multipart) -> Result<MultiForm, (StatusCode, Json<Value>)> {
     let mut fields = HashMap::new();
     let mut files = Vec::new();
-    while let Some(field) = mp.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))? {
+    while let Some(field) = mp.next_field().await.map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": e.to_string()})),
+        )
+    })? {
         let name = field.name().unwrap_or("").to_string();
         let mime = field.content_type().unwrap_or("").to_string();
         // Text fields have no content type (or text/plain); everything else is a file.
         let is_file = !mime.is_empty() && mime != "text/plain";
         if is_file {
             let filename = field.file_name().unwrap_or("file").to_string();
-            let bytes = field.bytes().await.map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?.to_vec();
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error": e.to_string()})),
+                    )
+                })?
+                .to_vec();
             if bytes.len() > 150 * 1024 * 1024 {
-                return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "Uploaded file exceeds the 150MB limit"}))));
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    Json(json!({"error": "Uploaded file exceeds the 150MB limit"})),
+                ));
             }
-            files.push(FilePart { name, filename, mime, bytes });
+            files.push(FilePart {
+                name,
+                filename,
+                mime,
+                bytes,
+            });
         } else {
-            let text = field.text().await.map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+            let text = field.text().await.map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
             fields.insert(name, text);
         }
     }
@@ -76,8 +108,17 @@ fn resolve_gemini_key(api_key: Option<&str>) -> Result<String, (StatusCode, Json
     api_key
         .filter(|k| !k.trim().is_empty())
         .map(String::from)
-        .or_else(|| std::env::var("GEMINI_API_KEY").ok().filter(|k| !k.trim().is_empty()))
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "Gemini API key required"}))))
+        .or_else(|| {
+            std::env::var("GEMINI_API_KEY")
+                .ok()
+                .filter(|k| !k.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "Gemini API key required"})),
+            )
+        })
 }
 
 fn resolve_text_model(llm_provider: Option<&str>) -> String {
@@ -89,56 +130,88 @@ fn resolve_text_model(llm_provider: Option<&str>) -> String {
 
 fn mime_for_filename(filename: &str) -> String {
     let lower = filename.to_lowercase();
-    if lower.ends_with(".mov") { "video/quicktime".into() }
-    else if lower.ends_with(".webm") { "video/webm".into() }
-    else if lower.ends_with(".mkv") { "video/x-matroska".into() }
-    else if lower.ends_with(".mpg") || lower.ends_with(".mpeg") { "video/mpeg".into() }
-    else if lower.ends_with(".avi") { "video/x-msvideo".into() }
-    else { "video/mp4".into() }
+    if lower.ends_with(".mov") {
+        "video/quicktime".into()
+    } else if lower.ends_with(".webm") {
+        "video/webm".into()
+    } else if lower.ends_with(".mkv") {
+        "video/x-matroska".into()
+    } else if lower.ends_with(".mpg") || lower.ends_with(".mpeg") {
+        "video/mpeg".into()
+    } else if lower.ends_with(".avi") {
+        "video/x-msvideo".into()
+    } else {
+        "video/mp4".into()
+    }
 }
 
 /// Extract a JSON object from a model response that may be wrapped in code fences
 /// or surrounded by prose.
 pub(crate) fn parse_json_block(text: &str) -> Result<Value, String> {
-    let clean = text.trim().trim_start_matches("```json").trim_start_matches("```")
-        .trim_end_matches("```").trim();
-    let start = clean.find('{').ok_or_else(|| "No JSON object found in model response".to_string())?;
-    let end = clean.rfind('}').ok_or_else(|| "No JSON object found in model response".to_string())?;
+    let clean = text
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let start = clean
+        .find('{')
+        .ok_or_else(|| "No JSON object found in model response".to_string())?;
+    let end = clean
+        .rfind('}')
+        .ok_or_else(|| "No JSON object found in model response".to_string())?;
     serde_json::from_str(&clean[start..=end]).map_err(|e| e.to_string())
 }
 
 /// Upload a video to the Gemini Files API (resumable upload) and wait until it
 /// is ACTIVE, returning (file_uri, file_name) for use as a content part.
-async fn gemini_upload_video(api_key: &str, display_name: &str, mime: &str, bytes: Vec<u8>) -> Result<(String, String), String> {
+async fn gemini_upload_video(
+    api_key: &str,
+    display_name: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+) -> Result<(String, String), String> {
     let client = reqwest::Client::new();
     let total = bytes.len();
 
     let init = client
-        .post(format!("https://generativelanguage.googleapis.com/upload/v1beta/files?key={}", api_key))
+        .post(format!(
+            "https://generativelanguage.googleapis.com/upload/v1beta/files?key={}",
+            api_key
+        ))
         .header("X-Goog-Upload-Protocol", "resumable")
         .header("X-Goog-Upload-Command", "start")
         .header("X-Goog-Upload-Header-Content-Length", total.to_string())
         .header("X-Goog-Upload-Header-Content-Type", mime)
         .json(&json!({"file": {"display_name": display_name}}))
-        .send().await
+        .send()
+        .await
         .map_err(|e| format!("Gemini upload init failed: {}", e))?;
 
-    let upload_url = init.headers().get("X-Goog-Upload-URL")
+    let upload_url = init
+        .headers()
+        .get("X-Goog-Upload-URL")
         .and_then(|v| v.to_str().ok())
         .map(String::from)
         .ok_or_else(|| format!("Gemini upload init failed (status {})", init.status()))?;
 
-    let up = client.put(&upload_url)
+    let up = client
+        .put(&upload_url)
         .header("Content-Length", total.to_string())
         .header("Content-Type", mime)
         .header("X-Goog-Upload-Protocol", "resumable")
         .header("X-Goog-Upload-Command", "upload, finalize")
         .body(bytes)
-        .send().await
+        .send()
+        .await
         .map_err(|e| format!("Gemini upload failed: {}", e))?;
 
-    let body: Value = up.json().await.map_err(|e| format!("Gemini upload parse failed: {}", e))?;
-    let name = body.get("file")
+    let body: Value = up
+        .json()
+        .await
+        .map_err(|e| format!("Gemini upload parse failed: {}", e))?;
+    let name = body
+        .get("file")
         .and_then(|f| f.get("name"))
         .and_then(|n| n.as_str())
         .map(String::from)
@@ -147,8 +220,12 @@ async fn gemini_upload_video(api_key: &str, display_name: &str, mime: &str, byte
 
     for _ in 0..30 {
         let info = client
-            .get(format!("https://generativelanguage.googleapis.com/v1beta/{}?key={}", name, api_key))
-            .send().await
+            .get(format!(
+                "https://generativelanguage.googleapis.com/v1beta/{}?key={}",
+                name, api_key
+            ))
+            .send()
+            .await
             .map_err(|e| e.to_string())?;
         let body: Value = info.json().await.unwrap_or_else(|_| json!({}));
         match body.get("state").and_then(|s| s.as_str()) {
@@ -171,9 +248,16 @@ async fn generate_thumbnail(
     let form = read_multipart(multipart).await?;
     let gemini_key = resolve_gemini_key(form.text("api_key"))?;
 
-    let title = form.text("title").or_else(|| form.text("topic")).unwrap_or("").to_string();
+    let title = form
+        .text("title")
+        .or_else(|| form.text("topic"))
+        .unwrap_or("")
+        .to_string();
     if title.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "A video title or topic is required"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "A video title or topic is required"})),
+        ));
     }
 
     // Text models (e.g. flash-lite) cannot generate images — the thumbnail needs
@@ -183,7 +267,8 @@ async fn generate_thumbnail(
         Some(m) if !m.trim().is_empty() => m.to_string(),
         _ => match form.text("llm_provider") {
             Some(m) if !m.trim().is_empty() => m.to_string(),
-            _ => std::env::var("GEMINI_THUMBNAIL_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-image-preview".into()),
+            _ => std::env::var("GEMINI_THUMBNAIL_MODEL")
+                .unwrap_or_else(|_| "gemini-3.1-flash-image-preview".into()),
         },
     };
 
@@ -195,7 +280,11 @@ async fn generate_thumbnail(
         _ => "viral YouTube reaction-style thumbnail with face and bold text",
     };
 
-    let count = form.text("count").and_then(|c| c.parse::<usize>().ok()).unwrap_or(3).clamp(1, 4);
+    let count = form
+        .text("count")
+        .and_then(|c| c.parse::<usize>().ok())
+        .unwrap_or(3)
+        .clamp(1, 4);
     let video_context = form.text("video_context").unwrap_or("");
     let extra_prompt = form.text("extra_prompt").unwrap_or("");
 
@@ -266,14 +355,34 @@ async fn generate_thumbnail(
             "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
             image_model, gemini_key
         );
-        let resp = client.post(&url).json(&body)
+        let resp = client
+            .post(&url)
+            .json(&body)
             .timeout(Duration::from_secs(90))
-            .send().await
-            .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error: {}", e)}))))?;
+            .send()
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({"error": format!("Gemini error: {}", e)})),
+                )
+            })?;
 
-        let response_parts = resp.json::<Value>().await
-            .ok().and_then(|r| r.pointer("/candidates/0/content/parts").and_then(|v| v.as_array()).cloned())
-            .ok_or_else(|| (StatusCode::BAD_GATEWAY, Json(json!({"error": "Empty Gemini response"}))))?;
+        let response_parts = resp
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|r| {
+                r.pointer("/candidates/0/content/parts")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+            })
+            .ok_or_else(|| {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({"error": "Empty Gemini response"})),
+                )
+            })?;
 
         let mut text_out = String::new();
         let mut image_b64 = String::new();
@@ -293,14 +402,24 @@ async fn generate_thumbnail(
         }
 
         if image_b64.is_empty() {
-            return Err((StatusCode::BAD_GATEWAY, Json(json!({
-                "error": format!("Gemini returned no image for variant {} — the model '{}' cannot generate images. Use a Gemini image model (e.g. gemini-3.1-flash-image-preview).", i + 1, image_model)
-            }))));
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "error": format!("Gemini returned no image for variant {} — the model '{}' cannot generate images. Use a Gemini image model (e.g. gemini-3.1-flash-image-preview).", i + 1, image_model)
+                })),
+            ));
         }
 
-        let doc = parse_json_block(&text_out).unwrap_or_else(|_| json!({"prompt": text_out, "design_notes": ""}));
-        let prompt_text = doc.get("prompt").and_then(|v| v.as_str()).unwrap_or(text_out.as_str());
-        let design_notes = doc.get("design_notes").and_then(|v| v.as_str()).unwrap_or("");
+        let doc = parse_json_block(&text_out)
+            .unwrap_or_else(|_| json!({"prompt": text_out, "design_notes": ""}));
+        let prompt_text = doc
+            .get("prompt")
+            .and_then(|v| v.as_str())
+            .unwrap_or(text_out.as_str());
+        let design_notes = doc
+            .get("design_notes")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
 
         thumbnails.push(json!({
             "index": i,
@@ -335,7 +454,10 @@ async fn generate_titles(
     let video_file = form.file("video_file");
 
     if topic.trim().is_empty() && transcript.trim().is_empty() && video_file.is_none() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Provide a topic, a transcript, or a video file"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Provide a topic, a transcript, or a video file"})),
+        ));
     }
 
     let tone_desc = match form.text("tone").unwrap_or("viral") {
@@ -345,7 +467,11 @@ async fn generate_titles(
         "listicle" => "listicle top-N style",
         _ => "viral clickbaity style",
     };
-    let count = form.text("count").and_then(|c| c.parse::<usize>().ok()).unwrap_or(10).clamp(5, 20);
+    let count = form
+        .text("count")
+        .and_then(|c| c.parse::<usize>().ok())
+        .unwrap_or(10)
+        .clamp(5, 20);
 
     let mut context_block = String::new();
     if !transcript.trim().is_empty() {
@@ -392,23 +518,53 @@ async fn generate_titles(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
         text_model, gemini_key
     );
-    let resp = client.post(&url).json(&body)
+    let resp = client
+        .post(&url)
+        .json(&body)
         .timeout(Duration::from_secs(120))
-        .send().await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error: {}", e)}))))?;
+        .send()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Gemini error: {}", e)})),
+            )
+        })?;
 
-    let text = resp.json::<Value>().await
-        .ok().and_then(|r| r.pointer("/candidates/0/content/parts/0/text").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .ok_or_else(|| (StatusCode::BAD_GATEWAY, Json(json!({"error": "Empty Gemini response"}))))?;
+    let text = resp
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|r| {
+            r.pointer("/candidates/0/content/parts/0/text")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "Empty Gemini response"})),
+            )
+        })?;
 
-    let mut result = parse_json_block(&text)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Parse error: {}", e)}))))?;
+    let mut result = parse_json_block(&text).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Parse error: {}", e)})),
+        )
+    })?;
 
     if let Some(titles) = result.get_mut("titles").and_then(|t| t.as_array_mut()) {
         titles.truncate(count);
     }
-    result["language"] = json!(result.get("language").and_then(|v| v.as_str()).unwrap_or("en"));
-    result["transcript_summary"] = json!(result.get("transcript_summary").and_then(|v| v.as_str()).unwrap_or(""));
+    result["language"] = json!(result
+        .get("language")
+        .and_then(|v| v.as_str())
+        .unwrap_or("en"));
+    result["transcript_summary"] = json!(result
+        .get("transcript_summary")
+        .and_then(|v| v.as_str())
+        .unwrap_or(""));
     result["segments"] = json!([]);
     result["video_duration"] = json!(null);
 
@@ -435,7 +591,9 @@ async fn refine_titles(
     let gemini_key = resolve_gemini_key(req.api_key.as_deref())?;
     let text_model = resolve_text_model(req.llm_provider.as_deref());
 
-    let titles_str = req.current_titles.iter()
+    let titles_str = req
+        .current_titles
+        .iter()
         .enumerate()
         .map(|(i, t)| format!("{}. {}", i + 1, t))
         .collect::<Vec<_>>()
@@ -460,17 +618,41 @@ async fn refine_titles(
     );
 
     let client = reqwest::Client::new();
-    let resp = client.post(&url).json(&body)
+    let resp = client
+        .post(&url)
+        .json(&body)
         .timeout(Duration::from_secs(30))
-        .send().await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error: {}", e)}))))?;
+        .send()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Gemini error: {}", e)})),
+            )
+        })?;
 
-    let text = resp.json::<Value>().await
-        .ok().and_then(|r| r.pointer("/candidates/0/content/parts/0/text").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .ok_or_else(|| (StatusCode::BAD_GATEWAY, Json(json!({"error": "Empty Gemini response"}))))?;
+    let text = resp
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|r| {
+            r.pointer("/candidates/0/content/parts/0/text")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "Empty Gemini response"})),
+            )
+        })?;
 
-    let result = parse_json_block(&text)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Parse error: {}", e)}))))?;
+    let result = parse_json_block(&text).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Parse error: {}", e)})),
+        )
+    })?;
 
     Ok(Json(result))
 }
@@ -492,8 +674,15 @@ async fn generate_description(
     let video_url = form.text("video_url").unwrap_or("").to_string();
     let video_file = form.file("video_file");
 
-    if topic.trim().is_empty() && transcript.trim().is_empty() && video_url.trim().is_empty() && video_file.is_none() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Provide a topic, transcript, video URL, or video file"}))));
+    if topic.trim().is_empty()
+        && transcript.trim().is_empty()
+        && video_url.trim().is_empty()
+        && video_file.is_none()
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Provide a topic, transcript, video URL, or video file"})),
+        ));
     }
 
     let mut context_block = String::new();
@@ -542,17 +731,41 @@ async fn generate_description(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
         text_model, gemini_key
     );
-    let resp = client.post(&url).json(&body)
+    let resp = client
+        .post(&url)
+        .json(&body)
         .timeout(Duration::from_secs(120))
-        .send().await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error: {}", e)}))))?;
+        .send()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Gemini error: {}", e)})),
+            )
+        })?;
 
-    let text = resp.json::<Value>().await
-        .ok().and_then(|r| r.pointer("/candidates/0/content/parts/0/text").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .ok_or_else(|| (StatusCode::BAD_GATEWAY, Json(json!({"error": "Empty Gemini response"}))))?;
+    let text = resp
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|r| {
+            r.pointer("/candidates/0/content/parts/0/text")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "Empty Gemini response"})),
+            )
+        })?;
 
-    let result = parse_json_block(&text)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Parse error: {}", e)}))))?;
+    let result = parse_json_block(&text).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Parse error: {}", e)})),
+        )
+    })?;
 
     Ok(Json(result))
 }

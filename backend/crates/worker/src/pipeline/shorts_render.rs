@@ -133,8 +133,17 @@ pub fn build_clip_srt(words: &[DeepgramWord], start: f64, end: f64) -> String {
     for (i, &w) in slice.iter().enumerate() {
         chunk.push(w);
         let pw = w.punctuated_word.as_deref().unwrap_or(&w.word);
-        let pause = slice.get(i + 1).map(|nx| nx.start - w.end >= 0.45).unwrap_or(true);
-        if chunk.len() >= 5 || (pause && chunk.len() >= 2) || pw.ends_with('.') || pw.ends_with('?') || pw.ends_with('!') || i == slice.len() - 1 {
+        let pause = slice
+            .get(i + 1)
+            .map(|nx| nx.start - w.end >= 0.45)
+            .unwrap_or(true);
+        if chunk.len() >= 5
+            || (pause && chunk.len() >= 2)
+            || pw.ends_with('.')
+            || pw.ends_with('?')
+            || pw.ends_with('!')
+            || i == slice.len() - 1
+        {
             let cs = (chunk.first().unwrap().start - start).max(0.0);
             let ce = (chunk.last().unwrap().end - start).max(cs + 0.25);
             let line = chunk
@@ -142,7 +151,13 @@ pub fn build_clip_srt(words: &[DeepgramWord], start: f64, end: f64) -> String {
                 .map(|x| x.punctuated_word.as_deref().unwrap_or(&x.word))
                 .collect::<Vec<_>>()
                 .join(" ");
-            cues.push(format!("{}\n{} --> {}\n{}\n", idx, format_srt_ts(cs), format_srt_ts(ce), line));
+            cues.push(format!(
+                "{}\n{} --> {}\n{}\n",
+                idx,
+                format_srt_ts(cs),
+                format_srt_ts(ce),
+                line
+            ));
             idx += 1;
             chunk.clear();
         }
@@ -235,7 +250,11 @@ pub async fn render_edited_short(
     let src_h: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1080);
 
     let (dim_w, dim_h) = output_dimensions(&opts.ratio);
-    let (target_w, target_h) = if dim_w > 0 && dim_h > 0 { (dim_w, dim_h) } else { (target_w, target_h) };
+    let (target_w, target_h) = if dim_w > 0 && dim_h > 0 {
+        (dim_w, dim_h)
+    } else {
+        (target_w, target_h)
+    };
     let effective_layout = if opts.layout == "auto" {
         if src_w > src_h && opts.ratio == "9:16" {
             "fit"
@@ -287,7 +306,10 @@ pub async fn render_edited_short(
     if ass_ok && ass_path.exists() {
         // Use relative filename from current_dir(temp_dir) so libass never breaks on Windows ':' or non-ASCII paths.
         if Path::new("C:\\Windows\\Fonts").exists() {
-            vf_chain.push_str(&format!(",ass='{}':fontsdir='C\\:/Windows/Fonts'", ass_filename));
+            vf_chain.push_str(&format!(
+                ",ass='{}':fontsdir='C\\:/Windows/Fonts'",
+                ass_filename
+            ));
         } else {
             vf_chain.push_str(&format!(",ass='{}'", ass_filename));
         }
@@ -311,7 +333,8 @@ pub async fn render_edited_short(
         effective_layout
     );
 
-    let abs_source = std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
+    let abs_source =
+        std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
     let abs_out = if out_mp4.is_absolute() {
         out_mp4.clone()
     } else {
@@ -338,7 +361,12 @@ pub async fn render_edited_short(
         "yuv420p".into(),
     ];
     if encoder == "libx264" {
-        args.extend(["-preset".into(), "veryfast".into(), "-crf".into(), "21".into()]);
+        args.extend([
+            "-preset".into(),
+            "veryfast".into(),
+            "-crf".into(),
+            "21".into(),
+        ]);
     }
     args.extend([
         "-c:a".into(),
@@ -364,7 +392,15 @@ pub async fn render_edited_short(
 
     if !out.status.success() || !out_mp4.exists() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let tail: String = err.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+        let tail: String = err
+            .lines()
+            .rev()
+            .take(6)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
         anyhow::bail!("Short render failed for {}: {}", out_mp4.display(), tail);
     }
 
@@ -380,8 +416,16 @@ pub async fn render_edited_short(
     )
     .await?;
 
-    if !qa.passed || qa.loudness_lufs.map(|l| l.is_finite() && (l - (-14.0)).abs() > 2.5).unwrap_or(false) {
-        if auto_fix_clip_if_needed(&out_mp4, &qa, target_w, target_h).await.unwrap_or(false) {
+    if !qa.passed
+        || qa
+            .loudness_lufs
+            .map(|l| l.is_finite() && (l - (-14.0)).abs() > 2.5)
+            .unwrap_or(false)
+    {
+        if auto_fix_clip_if_needed(&out_mp4, &qa, target_w, target_h)
+            .await
+            .unwrap_or(false)
+        {
             qa = run_clip_qa_gate(
                 &opts.clip_id,
                 &out_mp4,
@@ -393,7 +437,10 @@ pub async fn render_edited_short(
             )
             .await?;
         } else {
-            warn!("Auto-fix did not clear QA warnings on {}", out_mp4.display());
+            warn!(
+                "Auto-fix did not clear QA warnings on {}",
+                out_mp4.display()
+            );
         }
     }
 
@@ -430,7 +477,13 @@ pub async fn render_single_pass_clip(
 
     let slug = slugify_title(&opts.title);
     let suffix = if pass.draft { "_draft" } else { "" };
-    let stem = format!("{:02}-{}-{}{}", opts.clip_order.max(1), slug, opts.score, suffix);
+    let stem = format!(
+        "{:02}-{}-{}{}",
+        opts.clip_order.max(1),
+        slug,
+        opts.score,
+        suffix
+    );
     let out_mp4 = export_dir.join(format!("{}.mp4", stem));
     let dur = (opts.end - opts.start).max(1.0);
 
@@ -439,13 +492,22 @@ pub async fn render_single_pass_clip(
     let pre_seek = (rel_start - 1.5).max(0.0);
     let post_seek = (rel_start - pre_seek).max(0.0);
 
-    let ass_filename = format!("sp_{}_{}_{}.ass", opts.clip_id, if pass.draft { "d" } else { "f" }, opts.clip_order);
+    let ass_filename = format!(
+        "sp_{}_{}_{}.ass",
+        opts.clip_id,
+        if pass.draft { "d" } else { "f" },
+        opts.clip_order
+    );
     let ass_path = temp_dir.join(&ass_filename);
     let clip_word_refs: Vec<&DeepgramWord> = words
         .iter()
         .filter(|w| w.end >= opts.start && w.start <= opts.end)
         .collect();
-    let base_fs = if pass.draft { (opts.font_size / 2).max(20) } else { opts.font_size.max(42) };
+    let base_fs = if pass.draft {
+        (opts.font_size / 2).max(20)
+    } else {
+        opts.font_size.max(42)
+    };
     let resolved_tpl = pass
         .edit_plan
         .as_ref()
@@ -464,12 +526,17 @@ pub async fn render_single_pass_clip(
                 if pass.draft { Some(base_fs) } else { None },
             )
         } else {
-            let style = get_caption_style(&opts.caption_style, &opts.font_family, base_fs, "#FFFFFF");
+            let style =
+                get_caption_style(&opts.caption_style, &opts.font_family, base_fs, "#FFFFFF");
             build_ass_content(
                 &clip_word_refs,
                 opts.start,
                 &style,
-                if pass.draft { None } else { opts.hook_text.as_deref() },
+                if pass.draft {
+                    None
+                } else {
+                    opts.hook_text.as_deref()
+                },
                 dur,
                 target_w,
                 target_h,
@@ -482,7 +549,11 @@ pub async fn render_single_pass_clip(
 
     let effective_layout = if let Some(ref p) = pass.edit_plan {
         let _ = p;
-        if opts.layout == "auto" { resolved_tpl.default_layout.as_str() } else { opts.layout.as_str() }
+        if opts.layout == "auto" {
+            resolved_tpl.default_layout.as_str()
+        } else {
+            opts.layout.as_str()
+        }
     } else if opts.layout == "auto" {
         "full"
     } else {
@@ -498,17 +569,31 @@ pub async fn render_single_pass_clip(
         pass,
         &resolved_tpl,
         opts.hook_text.as_deref(),
-        if ass_ok && ass_path.exists() { Some(ass_filename.as_str()) } else { None },
+        if ass_ok && ass_path.exists() {
+            Some(ass_filename.as_str())
+        } else {
+            None
+        },
     );
     let vf_chain = vf_result;
 
     // Optional synthesized SFX audio overlay (-14 LUFS final) when cues are present
     let sfx_cues: Vec<SfxCue> = if !pass.draft {
-        let mut cues = pass.edit_plan.as_ref().map(|p| p.sfx_cues.clone()).unwrap_or_default();
+        let mut cues = pass
+            .edit_plan
+            .as_ref()
+            .map(|p| p.sfx_cues.clone())
+            .unwrap_or_default();
         if cues.is_empty() && resolved_tpl.sfx_cue != "none" && dur > 3.0 {
-            cues.push(SfxCue { at_sec: 0.25, cue: resolved_tpl.sfx_cue.clone() });
+            cues.push(SfxCue {
+                at_sec: 0.25,
+                cue: resolved_tpl.sfx_cue.clone(),
+            });
         }
-        cues.into_iter().filter(|c| c.cue != "none" && c.at_sec >= 0.0 && c.at_sec < dur - 0.3).take(4).collect()
+        cues.into_iter()
+            .filter(|c| c.cue != "none" && c.at_sec >= 0.0 && c.at_sec < dur - 0.3)
+            .take(4)
+            .collect()
     } else {
         Vec::new()
     };
@@ -550,7 +635,8 @@ pub async fn render_single_pass_clip(
         }
     };
 
-    let abs_source = std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
+    let abs_source =
+        std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
     let abs_out = if out_mp4.is_absolute() {
         out_mp4.clone()
     } else {
@@ -596,7 +682,11 @@ pub async fn render_single_pass_clip(
         args
     };
 
-    let primary_enc = if pass.draft { "libx264" } else { pass.encoder.as_str() };
+    let primary_enc = if pass.draft {
+        "libx264"
+    } else {
+        pass.encoder.as_str()
+    };
     let mut out = tokio::process::Command::new("ffmpeg")
         .args(run_encode(primary_enc))
         .current_dir(temp_dir)
@@ -604,7 +694,10 @@ pub async fn render_single_pass_clip(
         .await?;
 
     if (!out.status.success() || !out_mp4.exists()) && primary_enc != "libx264" {
-        warn!("Hardware encoder {} failed on clip {}; retrying cleanly on libx264", primary_enc, opts.clip_id);
+        warn!(
+            "Hardware encoder {} failed on clip {}; retrying cleanly on libx264",
+            primary_enc, opts.clip_id
+        );
         out = tokio::process::Command::new("ffmpeg")
             .args(run_encode("libx264"))
             .current_dir(temp_dir)
@@ -618,15 +711,36 @@ pub async fn render_single_pass_clip(
 
     if !out.status.success() || !out_mp4.exists() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let tail: String = err.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
-        anyhow::bail!("Single-pass render failed for {}: {}", out_mp4.display(), tail);
+        let tail: String = err
+            .lines()
+            .rev()
+            .take(5)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        anyhow::bail!(
+            "Single-pass render failed for {}: {}",
+            out_mp4.display(),
+            tail
+        );
     }
 
     if pass.draft || !pass.run_qa {
         return Ok((out_mp4, None));
     }
 
-    let qa = run_clip_qa_gate(&opts.clip_id, &out_mp4, dur, target_w, target_h, None, temp_dir).await?;
+    let qa = run_clip_qa_gate(
+        &opts.clip_id,
+        &out_mp4,
+        dur,
+        target_w,
+        target_h,
+        None,
+        temp_dir,
+    )
+    .await?;
     Ok((out_mp4, Some(qa)))
 }
 
@@ -694,7 +808,9 @@ pub fn build_edit_vf_chain(
                 let conds: Vec<String> = cues
                     .iter()
                     .take(4)
-                    .map(|(s, d)| format!("between(t\\,{:.2}\\,{:.2})", s.max(0.0), (s + d).min(dur)))
+                    .map(|(s, d)| {
+                        format!("between(t\\,{:.2}\\,{:.2})", s.max(0.0), (s + d).min(dur))
+                    })
                     .collect();
                 vf_chain.push_str(&format!(
                     ",scale=w='trunc(iw*if({}\\,1.08\\,1.0)/2)*2':h='trunc(ih*if({}\\,1.08\\,1.0)/2)*2':eval=frame,crop={}:{}",
@@ -750,10 +866,19 @@ pub fn build_edit_vf_chain(
             .and_then(|p| p.hook_text.as_deref())
             .or(fallback_hook)
             .unwrap_or("");
-        if !hook_str.trim().is_empty() && (tpl.hook_card || pass.edit_plan.as_ref().and_then(|p| p.hook_text.as_ref()).is_some()) {
+        if !hook_str.trim().is_empty()
+            && (tpl.hook_card
+                || pass
+                    .edit_plan
+                    .as_ref()
+                    .and_then(|p| p.hook_text.as_ref())
+                    .is_some())
+        {
             let escaped = escape_drawtext(hook_str.trim());
             let fontfile = resolve_fontfile_opt();
-            let hook_fs = ((target_w as f64 / 1080.0) * 44.0).round().clamp(20.0, 52.0) as i32;
+            let hook_fs = ((target_w as f64 / 1080.0) * 44.0)
+                .round()
+                .clamp(20.0, 52.0) as i32;
             let hook_y = ((target_h as f64) * 0.14).round() as i32;
             vf_chain.push_str(&format!(
                 ",drawtext={}text='{}':fontsize={}:fontcolor={}:borderw=3:bordercolor={}:box=1:boxcolor=black@0.76:boxborderw=10:x=(w-text_w)/2:y={}:enable='between(t,0,2.8)'",
@@ -770,7 +895,9 @@ pub fn build_edit_vf_chain(
         {
             let escaped = escape_drawtext(lt.trim());
             let fontfile = resolve_fontfile_opt();
-            let lt_fs = ((target_w as f64 / 1080.0) * 34.0).round().clamp(16.0, 40.0) as i32;
+            let lt_fs = ((target_w as f64 / 1080.0) * 34.0)
+                .round()
+                .clamp(16.0, 40.0) as i32;
             let lt_y = ((target_h as f64) * 0.65).round() as i32;
             vf_chain.push_str(&format!(
                 ",drawtext={}text='{}':fontsize={}:fontcolor={}:box=1:boxcolor=black@0.82:boxborderw=10:x=32:y={}:enable='between(t,1.2,4.8)'",
@@ -781,7 +908,10 @@ pub fn build_edit_vf_chain(
 
     if let Some(ass_name) = ass_filename {
         if Path::new("C:\\Windows\\Fonts").exists() {
-            vf_chain.push_str(&format!(",ass='{}':fontsdir='C\\:/Windows/Fonts'", ass_name));
+            vf_chain.push_str(&format!(
+                ",ass='{}':fontsdir='C\\:/Windows/Fonts'",
+                ass_name
+            ));
         } else {
             vf_chain.push_str(&format!(",ass='{}'", ass_name));
         }
@@ -834,7 +964,12 @@ pub async fn render_exact_preview_frame(
                 None,
             )
         } else {
-            let style = get_caption_style(&opts.caption_style, &opts.font_family, opts.font_size.max(42), "#FFFFFF");
+            let style = get_caption_style(
+                &opts.caption_style,
+                &opts.font_family,
+                opts.font_size.max(42),
+                "#FFFFFF",
+            );
             build_ass_content(
                 &clip_word_refs,
                 clip_start,
@@ -854,15 +989,24 @@ pub async fn render_exact_preview_frame(
         target_w,
         target_h,
         &opts.ratio,
-        if opts.layout == "auto" { resolved_tpl.default_layout.as_str() } else { opts.layout.as_str() },
+        if opts.layout == "auto" {
+            resolved_tpl.default_layout.as_str()
+        } else {
+            opts.layout.as_str()
+        },
         clip_dur,
         pass,
         &resolved_tpl,
         opts.hook_text.as_deref(),
-        if ass_ok && ass_path.exists() { Some(ass_filename.as_str()) } else { None },
+        if ass_ok && ass_path.exists() {
+            Some(ass_filename.as_str())
+        } else {
+            None
+        },
     );
 
-    let abs_source = std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
+    let abs_source =
+        std::fs::canonicalize(source_video).unwrap_or_else(|_| source_video.to_path_buf());
     let abs_out = if out_jpg.is_absolute() {
         out_jpg.to_path_buf()
     } else {
@@ -890,7 +1034,10 @@ pub async fn render_exact_preview_frame(
     let _ = tokio::fs::remove_file(&ass_path).await;
     if !out.status.success() || !out_jpg.exists() {
         let err = String::from_utf8_lossy(&out.stderr);
-        anyhow::bail!("Preview frame render failed: {}", err.lines().last().unwrap_or("ffmpeg error"));
+        anyhow::bail!(
+            "Preview frame render failed: {}",
+            err.lines().last().unwrap_or("ffmpeg error")
+        );
     }
     Ok(())
 }
@@ -912,7 +1059,11 @@ pub async fn render_template_sample_clip(
         template_id: tpl.id.clone(),
         intensity: intensity.to_string(),
         hook_text: Some(tpl.name.to_uppercase()),
-        lower_third_name: if tpl.lower_third { Some("FRAMELY EDITOR".into()) } else { None },
+        lower_third_name: if tpl.lower_third {
+            Some("FRAMELY EDITOR".into())
+        } else {
+            None
+        },
         emphasis_words: vec![crate::pipeline::templates::EmphasisCue {
             word: "FRAMELY".into(),
             at_sec: Some(0.8),
@@ -931,11 +1082,46 @@ pub async fn render_template_sample_clip(
         progress_bar: Some(tpl.progress_bar),
     };
     let sample_words = vec![
-        DeepgramWord { word: "THIS".into(), punctuated_word: Some("This".into()), start: 0.1, end: 0.45, confidence: 1.0, speaker: None },
-        DeepgramWord { word: "IS".into(), punctuated_word: Some("is".into()), start: 0.45, end: 0.75, confidence: 1.0, speaker: None },
-        DeepgramWord { word: "FRAMELY".into(), punctuated_word: Some("FRAMELY".into()), start: 0.75, end: 1.35, confidence: 1.0, speaker: None },
-        DeepgramWord { word: "STUDIO".into(), punctuated_word: Some("studio".into()), start: 1.35, end: 1.85, confidence: 1.0, speaker: None },
-        DeepgramWord { word: "QUALITY".into(), punctuated_word: Some("quality".into()), start: 1.85, end: 2.35, confidence: 1.0, speaker: None },
+        DeepgramWord {
+            word: "THIS".into(),
+            punctuated_word: Some("This".into()),
+            start: 0.1,
+            end: 0.45,
+            confidence: 1.0,
+            speaker: None,
+        },
+        DeepgramWord {
+            word: "IS".into(),
+            punctuated_word: Some("is".into()),
+            start: 0.45,
+            end: 0.75,
+            confidence: 1.0,
+            speaker: None,
+        },
+        DeepgramWord {
+            word: "FRAMELY".into(),
+            punctuated_word: Some("FRAMELY".into()),
+            start: 0.75,
+            end: 1.35,
+            confidence: 1.0,
+            speaker: None,
+        },
+        DeepgramWord {
+            word: "STUDIO".into(),
+            punctuated_word: Some("studio".into()),
+            start: 1.35,
+            end: 1.85,
+            confidence: 1.0,
+            speaker: None,
+        },
+        DeepgramWord {
+            word: "QUALITY".into(),
+            punctuated_word: Some("quality".into()),
+            start: 1.85,
+            end: 2.35,
+            confidence: 1.0,
+            speaker: None,
+        },
     ];
     let refs: Vec<&DeepgramWord> = sample_words.iter().collect();
     let ass_filename = format!("tpl_sample_{}.ass", uuid::Uuid::new_v4());
@@ -1012,7 +1198,18 @@ pub async fn render_template_sample_clip(
         anyhow::bail!("Template preview render failed");
     }
     let _ = tokio::process::Command::new("ffmpeg")
-        .args(["-y", "-ss", "1.0", "-i", abs_mp4.to_str().unwrap_or_default(), "-frames:v", "1", "-q:v", "2", abs_jpg.to_str().unwrap_or_default()])
+        .args([
+            "-y",
+            "-ss",
+            "1.0",
+            "-i",
+            abs_mp4.to_str().unwrap_or_default(),
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            abs_jpg.to_str().unwrap_or_default(),
+        ])
         .output()
         .await;
     Ok(())

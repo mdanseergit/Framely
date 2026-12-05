@@ -1,6 +1,6 @@
+use crate::config::Config;
 use novaclip_db::DbPool;
 use uuid::Uuid;
-use crate::config::Config;
 
 #[derive(Clone)]
 pub struct AppState {

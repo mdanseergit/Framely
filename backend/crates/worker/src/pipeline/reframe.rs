@@ -17,10 +17,14 @@ fn find_venv_python(reframe_dir: &Path) -> PathBuf {
 async fn probe_fps(input: &Path) -> Result<f64> {
     let out = tokio::process::Command::new("ffprobe")
         .args([
-            "-v", "0",
-            "-of", "csv=p=0",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=r_frame_rate",
+            "-v",
+            "0",
+            "-of",
+            "csv=p=0",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate",
             input.to_str().unwrap(),
         ])
         .output()
@@ -93,9 +97,11 @@ pub async fn apply_vertical_reframe(
         // Step 1: reduce framerate (drops frames, keeps duration)
         let decimate = tokio::process::Command::new("ffmpeg")
             .args([
-                "-y", "-i",
+                "-y",
+                "-i",
                 input.to_str().unwrap(),
-                "-vf", &format!("fps={}", half_fps),
+                "-vf",
+                &format!("fps={}", half_fps),
                 "-an",
                 decimated.to_str().unwrap(),
             ])
@@ -127,14 +133,28 @@ pub async fn apply_vertical_reframe(
         let restore = tokio::process::Command::new("ffmpeg")
             .args([
                 "-y",
-                "-i", reframe_part.to_str().unwrap(),
-                "-i", input.to_str().unwrap(),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                "-vf", &format!("fps={}", fps),
-                "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k",
+                "-i",
+                reframe_part.to_str().unwrap(),
+                "-i",
+                input.to_str().unwrap(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "18",
+                "-vf",
+                &format!("fps={}", fps),
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
                 "-shortest",
                 output.to_str().unwrap(),
             ])
@@ -148,20 +168,18 @@ pub async fn apply_vertical_reframe(
             anyhow::bail!("Framerate restore ffmpeg failed");
         }
 
-        info!("Vertical reframe complete (skip={}, {}fps->{}fps): {}", frame_skip, dec_fps_str, fps, output.display());
+        info!(
+            "Vertical reframe complete (skip={}, {}fps->{}fps): {}",
+            frame_skip,
+            dec_fps_str,
+            fps,
+            output.display()
+        );
         return Ok(());
     }
 
     // No skipping — run directly
-    let output_cmd = run_reframe(
-        &python_path,
-        &reframe_dir,
-        input,
-        output,
-        preset,
-        opts,
-    )
-    .await?;
+    let output_cmd = run_reframe(&python_path, &reframe_dir, input, output, preset, opts).await?;
 
     if !output_cmd.status.success() {
         let stderr = String::from_utf8_lossy(&output_cmd.stderr);
@@ -200,10 +218,7 @@ async fn run_reframe(
 
 /// Extra CLI args for the reframe engine derived from options.
 fn reframe_arg_tail(opts: &ReframeOptions<'_>) -> Vec<String> {
-    let mut args = vec![
-        "--layout".to_string(),
-        opts.layout.to_string(),
-    ];
+    let mut args = vec!["--layout".to_string(), opts.layout.to_string()];
     if opts.split_divider {
         args.push("--split-divider".to_string());
     }

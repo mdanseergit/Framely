@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -10,12 +8,14 @@ use axum::{
 use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
 
-use axum::response::sse::{Event, KeepAlive};
 use crate::state::AppState;
+use axum::response::sse::{Event, KeepAlive};
 use novaclip_db::{GeneratedClip, Task};
 
 pub fn tasks_router() -> Router<AppState> {
@@ -23,20 +23,35 @@ pub fn tasks_router() -> Router<AppState> {
         .route("/tasks", get(list_tasks).post(create_task))
         .route("/studio/generate_script", post(generate_studio_script))
         .route("/studio/analyze_product", post(analyze_product))
-        .route("/tasks/{id}", get(get_task).delete(delete_task).patch(update_task))
+        .route(
+            "/tasks/{id}",
+            get(get_task).delete(delete_task).patch(update_task),
+        )
         .route("/tasks/{id}/progress", get(task_progress_sse))
         .route("/tasks/{id}/download-all", get(download_all_clips))
         .route("/tasks/{id}/manifest", get(task_manifest))
         .route("/tasks/{id}/cancel", post(cancel_task))
         .route("/tasks/{id}/resume", post(resume_task))
         .route("/tasks/{id}/settings", post(apply_settings))
-        .route("/tasks/{id}/clips/{clip_id}", delete(delete_clip).patch(trim_clip))
+        .route(
+            "/tasks/{id}/clips/{clip_id}",
+            delete(delete_clip).patch(trim_clip),
+        )
         .route("/tasks/{id}/clips/{clip_id}/split", post(split_clip))
-        .route("/tasks/{id}/clips/{clip_id}/regenerate", post(regenerate_clip))
-        .route("/tasks/{id}/clips/{clip_id}/captions", patch(update_captions))
+        .route(
+            "/tasks/{id}/clips/{clip_id}/regenerate",
+            post(regenerate_clip),
+        )
+        .route(
+            "/tasks/{id}/clips/{clip_id}/captions",
+            patch(update_captions),
+        )
         .route("/tasks/{id}/clips/merge", post(merge_clips))
         .route("/tasks/{id}/watermark", post(upload_watermark))
-        .route("/tasks/{id}/transcript/upload", post(upload_transcript_subtitles))
+        .route(
+            "/tasks/{id}/transcript/upload",
+            post(upload_transcript_subtitles),
+        )
         .route("/tasks/ai-prompt", post(ai_prompt_handler))
         .route("/tasks/ai-prompt/chat", post(ai_chat_handler))
         .route("/tasks/{id}/approve-edit-plan", post(approve_edit_plan))
@@ -56,13 +71,16 @@ async fn list_tasks(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let limit = q.limit.unwrap_or(50);
 
-    let rows = sqlx::query_as::<_, Task>(
-        "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?"
-    )
-    .bind(limit)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    let rows = sqlx::query_as::<_, Task>("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?")
+        .bind(limit)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     // Fetch clip counts in a single query to fix the always-zero bug
     let ids: Vec<String> = rows.iter().map(|t| format!("'{}'", t.id)).collect();
@@ -81,23 +99,26 @@ async fn list_tasks(
         }
     }
 
-    let tasks: Vec<Value> = rows.into_iter().map(|t| {
-        let clips_count = count_map.get(&t.id.to_string()).copied().unwrap_or(0);
-        json!({
-            "id": t.id,
-            "status": t.status,
-            "progress": t.progress,
-            "source_url": t.source_url,
-            "source_title": t.source_title,
-            "source_type": t.source_type,
-            "clips_count": clips_count,
-            "made_by_agent": t.made_by_agent,
-            "agent_client_name": t.agent_client_name,
-            "brain_mode": t.brain_mode,
-            "created_at": t.created_at,
-            "completed_at": t.completed_at,
+    let tasks: Vec<Value> = rows
+        .into_iter()
+        .map(|t| {
+            let clips_count = count_map.get(&t.id.to_string()).copied().unwrap_or(0);
+            json!({
+                "id": t.id,
+                "status": t.status,
+                "progress": t.progress,
+                "source_url": t.source_url,
+                "source_title": t.source_title,
+                "source_type": t.source_type,
+                "clips_count": clips_count,
+                "made_by_agent": t.made_by_agent,
+                "agent_client_name": t.agent_client_name,
+                "brain_mode": t.brain_mode,
+                "created_at": t.created_at,
+                "completed_at": t.completed_at,
+            })
         })
-    }).collect();
+        .collect();
 
     let total = tasks.len();
     Ok(Json(json!({"tasks": tasks, "total": total})))
@@ -132,22 +153,34 @@ async fn publish_task_video(
         .bind(&task_id)
         .fetch_optional(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
     if task.is_none() {
-        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Task not found"}))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Task not found"})),
+        ));
     }
 
-    let api_key = req.uploadpost_key
+    let api_key = req
+        .uploadpost_key
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| std::env::var("UPLOADPOST_API_KEY").unwrap_or_default());
     if api_key.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
-            Json(json!({"error": "Missing Upload-Post API key — add it in Settings or pass uploadpost_key"})),
+            Json(
+                json!({"error": "Missing Upload-Post API key — add it in Settings or pass uploadpost_key"}),
+            ),
         ));
     }
 
-    let platforms: Vec<String> = req.platforms
+    let platforms: Vec<String> = req
+        .platforms
         .unwrap_or_else(|| vec!["youtube".to_string()])
         .into_iter()
         .filter(|p| matches!(p.as_str(), "youtube" | "tiktok" | "instagram"))
@@ -160,12 +193,17 @@ async fn publish_task_video(
     }
 
     let clips = sqlx::query_as::<_, GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC"
+        "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC",
     )
     .bind(&task_id)
     .fetch_all(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
 
     // Resolve the target video:
     // 1. explicit clip_id → that clip
@@ -175,10 +213,16 @@ async fn publish_task_video(
     let clip = if let Some(cid) = req.clip_id.as_deref().filter(|s| !s.is_empty()) {
         clips.iter().find(|c| c.id == cid).cloned()
     } else {
-        clips.iter().find(|c| c.filename == "final_video.mp4").cloned()
+        clips
+            .iter()
+            .find(|c| c.filename == "final_video.mp4")
+            .cloned()
             .or_else(|| {
                 platforms.iter().find_map(|p| {
-                    clips.iter().find(|c| c.filename == format!("{}_video.mp4", p)).cloned()
+                    clips
+                        .iter()
+                        .find(|c| c.filename == format!("{}_video.mp4", p))
+                        .cloned()
                 })
             })
             .or_else(|| clips.iter().max_by_key(|c| c.virality_score).cloned())
@@ -198,21 +242,37 @@ async fn publish_task_video(
         ));
     }
 
-    let title = req.title
+    let title = req
+        .title
         .filter(|t| !t.trim().is_empty())
         .or_else(|| clip.hook_title.clone())
         .unwrap_or_else(|| "NovaClip Short".to_string());
-    let description = req.description
+    let description = req
+        .description
         .filter(|d| !d.trim().is_empty())
         .or_else(|| clip.transcript_text.clone())
         .unwrap_or_default();
 
     let profile = match novaclip_worker::pipeline::uploadpost::resolve_profile(&api_key).await {
         Ok(p) => p,
-        Err(e) => return Err((StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Failed to resolve Upload-Post profile: {}", e)})))),
+        Err(e) => {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Failed to resolve Upload-Post profile: {}", e)})),
+            ))
+        }
     };
 
-    match novaclip_worker::pipeline::uploadpost::publish_video(&api_key, &profile, &src, &title, &description, &platforms).await {
+    match novaclip_worker::pipeline::uploadpost::publish_video(
+        &api_key,
+        &profile,
+        &src,
+        &title,
+        &description,
+        &platforms,
+    )
+    .await
+    {
         Ok(body) => Ok(Json(json!({
             "status": "submitted",
             "clip_id": clip.id,
@@ -222,7 +282,10 @@ async fn publish_task_video(
             "platforms": platforms,
             "response": body,
         }))),
-        Err(e) => Err((StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Publish failed: {}", e)})))),
+        Err(e) => Err((
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Publish failed: {}", e)})),
+        )),
     }
 }
 
@@ -339,9 +402,19 @@ async fn create_task(
     State(state): State<AppState>,
     Json(req): Json<CreateTaskRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let url = req.url
-        .or_else(|| req.source.as_ref().and_then(|s| s.get("url").and_then(|v| v.as_str()).map(|s| s.to_string())))
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "url is required"}))))?;
+    let url = req
+        .url
+        .or_else(|| {
+            req.source
+                .as_ref()
+                .and_then(|s| s.get("url").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "url is required"})),
+            )
+        })?;
 
     let source_type = if url.starts_with("studio://") {
         "studio"
@@ -357,38 +430,85 @@ async fn create_task(
         "video_url"
     };
 
-    let aspect_ratio = validate_aspect_ratio(
-        req.aspect_ratio.as_deref().unwrap_or("9:16")
-    ).to_string();
+    let aspect_ratio =
+        validate_aspect_ratio(req.aspect_ratio.as_deref().unwrap_or("9:16")).to_string();
 
     let font_color = normalize_color(req.font_color.as_deref().unwrap_or("#FFFFFF"));
-    let filtered_words_json = serde_json::to_string(
-        &req.filtered_words.unwrap_or_default()
-    ).unwrap_or_else(|_| "[]".into());
+    let filtered_words_json = serde_json::to_string(&req.filtered_words.unwrap_or_default())
+        .unwrap_or_else(|_| "[]".into());
 
     // Generate UUID in Rust since SQLite has no gen_random_uuid()
     let task_id = Uuid::new_v4();
 
-    let add_subtitles = if req.add_subtitles.unwrap_or(true) { 1i32 } else { 0i32 };
-    let include_broll = if req.include_broll.unwrap_or(false) { 1i32 } else { 0i32 };
-    let cut_long_pauses = if req.cut_long_pauses.unwrap_or(false) { 1i32 } else { 0i32 };
-    let remove_filler_words = if req.remove_filler_words.unwrap_or(false) { 1i32 } else { 0i32 };
-    let auto_vertical_reframe = if req.auto_vertical_reframe.unwrap_or(false) { 1i32 } else { 0i32 };
-    let reframe_preset = req.reframe_preset.clone().unwrap_or_else(|| "talking_head".into());
+    let add_subtitles = if req.add_subtitles.unwrap_or(true) {
+        1i32
+    } else {
+        0i32
+    };
+    let include_broll = if req.include_broll.unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let cut_long_pauses = if req.cut_long_pauses.unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let remove_filler_words = if req.remove_filler_words.unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let auto_vertical_reframe = if req.auto_vertical_reframe.unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let reframe_preset = req
+        .reframe_preset
+        .clone()
+        .unwrap_or_else(|| "talking_head".into());
     let reframe_frame_skip = req.reframe_frame_skip.unwrap_or(1).clamp(1, 10);
-    let reframe_layout = req.reframe_layout.clone().unwrap_or_else(|| "single".into());
+    let reframe_layout = req
+        .reframe_layout
+        .clone()
+        .unwrap_or_else(|| "single".into());
     let reframe_layout = match reframe_layout.as_str() {
         "split" | "auto" => reframe_layout,
         _ => "single".to_string(),
     };
-    let speaker_active_switch = if req.speaker_active_switch.unwrap_or(false) { 1i32 } else { 0i32 };
-    let split_divider = if req.split_divider.unwrap_or(false) { 1i32 } else { 0i32 };
-    let originality_boost = req.originality_boost.clone().unwrap_or_else(|| "none".into());
+    let speaker_active_switch = if req.speaker_active_switch.unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let split_divider = if req.split_divider.unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let originality_boost = req
+        .originality_boost
+        .clone()
+        .unwrap_or_else(|| "none".into());
     let translate_language = req.translate_language.clone().unwrap_or_default();
-    let stt_provider = req.stt_provider.clone().unwrap_or_else(|| "deepgram".into());
-    let studio_payload_json = req.studio_payload.as_ref().map(|p| serde_json::to_string(p).unwrap_or_default());
-    let novaedit_payload_json = req.novaedit_payload.as_ref().map(|p| serde_json::to_string(p).unwrap_or_default());
-    let repurpose_payload_json = req.repurpose_payload.as_ref().map(|p| serde_json::to_string(p).unwrap_or_default());
+    let stt_provider = req
+        .stt_provider
+        .clone()
+        .unwrap_or_else(|| "deepgram".into());
+    let studio_payload_json = req
+        .studio_payload
+        .as_ref()
+        .map(|p| serde_json::to_string(p).unwrap_or_default());
+    let novaedit_payload_json = req
+        .novaedit_payload
+        .as_ref()
+        .map(|p| serde_json::to_string(p).unwrap_or_default());
+    let repurpose_payload_json = req
+        .repurpose_payload
+        .as_ref()
+        .map(|p| serde_json::to_string(p).unwrap_or_default());
 
     let source_title = req.source_title.unwrap_or_else(|| url.clone());
 
@@ -396,9 +516,19 @@ async fn create_task(
         Some(c) if c.len() == 7 && c.starts_with('#') => c.to_uppercase(),
         _ => "#FFE000".to_string(),
     };
-    let caption_animation = req.caption_animation.clone().unwrap_or_else(|| "word_pop".to_string());
-    let auto_emojis = if req.auto_emojis.unwrap_or(false) { 1i32 } else { 0i32 };
-    let watermark_position = req.watermark_position.clone().unwrap_or_else(|| "top_right".to_string());
+    let caption_animation = req
+        .caption_animation
+        .clone()
+        .unwrap_or_else(|| "word_pop".to_string());
+    let auto_emojis = if req.auto_emojis.unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let watermark_position = req
+        .watermark_position
+        .clone()
+        .unwrap_or_else(|| "top_right".to_string());
     let watermark_opacity = req.watermark_opacity.unwrap_or(0.8);
 
     sqlx::query(
@@ -464,8 +594,12 @@ async fn create_task(
     })?;
 
     // Push to in-process job queue (replaces Redis LPUSH)
-    state.job_tx.send(task_id).await
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "Worker not available"}))))?;
+    state.job_tx.send(task_id).await.map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "Worker not available"})),
+        )
+    })?;
 
     Ok(Json(json!({
         "task_id": task_id,
@@ -481,11 +615,21 @@ async fn get_task(
         .bind(id.to_string())
         .fetch_optional(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?
-        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Task not found"}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "Task not found"})),
+            )
+        })?;
 
     let clips = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC"
+        "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC",
     )
     .bind(id.to_string())
     .fetch_all(&state.db)
@@ -557,10 +701,22 @@ async fn repurpose_pdf(
         "SELECT source_title, repurpose_result FROM tasks WHERE id = ? AND source_type = 'repurpose'"
     ).bind(id.to_string()).fetch_optional(&state.db).await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
-    let (title, raw) = row.ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Repurpose task not found"}))))?;
-    let result: Value = serde_json::from_str(raw.as_deref().unwrap_or("{}"))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
-    let campaign_title = result["campaign_name"].as_str().unwrap_or(title.as_deref().unwrap_or("Content Campaign")).to_string();
+    let (title, raw) = row.ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Repurpose task not found"})),
+        )
+    })?;
+    let result: Value = serde_json::from_str(raw.as_deref().unwrap_or("{}")).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
+    let campaign_title = result["campaign_name"]
+        .as_str()
+        .unwrap_or(title.as_deref().unwrap_or("Content Campaign"))
+        .to_string();
     let logo = read_logo();
     let mut doc = PdfDoc::new(&logo);
     doc.header(&campaign_title, &result);
@@ -569,9 +725,17 @@ async fn repurpose_pdf(
     let pdf = build_campaign_pdf(&pages, &logo);
     Response::builder()
         .header("Content-Type", "application/pdf")
-        .header("Content-Disposition", format!("attachment; filename=\"nova-repurpose-{}.pdf\"", id))
+        .header(
+            "Content-Disposition",
+            format!("attachment; filename=\"nova-repurpose-{}.pdf\"", id),
+        )
         .body(axum::body::Body::from(pdf))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 // ---------------- PDF generation ----------------
@@ -610,11 +774,20 @@ fn read_logo() -> Option<(Vec<u8>, u32, u32)> {
 fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut i = 2usize;
     while i + 9 < bytes.len() {
-        if bytes[i] != 0xFF { i += 1; continue; }
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
         let marker = bytes[i + 1];
-        if marker == 0xD8 || marker == 0xD9 { i += 2; continue; }
+        if marker == 0xD8 || marker == 0xD9 {
+            i += 2;
+            continue;
+        }
         let len = ((bytes[i + 2] as usize) << 8) | bytes[i + 3] as usize;
-        if len < 2 { i += 2; continue; }
+        if len < 2 {
+            i += 2;
+            continue;
+        }
         if (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
             let h = ((bytes[i + 5] as u32) << 8) | bytes[i + 6] as u32;
             let w = ((bytes[i + 7] as u32) << 8) | bytes[i + 8] as u32;
@@ -627,27 +800,45 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// Escape PDF string text (ASCII only, PDF parens/backslash escaped).
 fn pdf_escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)")
-        .chars().map(|c| if c.is_ascii() { c } else { ' ' }).collect()
+    text.replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)")
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { ' ' })
+        .collect()
 }
 
 fn pdf_wrap(text: &str, size: f32) -> Vec<String> {
     let avail = PDF_PAGE_W - 2.0 * PDF_MARGIN;
     let budget = (avail / (0.52 * size)).floor() as usize;
-    if budget <= 0 { return vec![text.to_string()]; }
+    if budget <= 0 {
+        return vec![text.to_string()];
+    }
     let mut out = Vec::new();
     for para in text.split('\n') {
         let words: Vec<&str> = para.split(' ').collect();
         let mut line = String::new();
         for w in words {
-            if w.is_empty() { continue; }
-            if line.is_empty() { line = w.to_string(); }
-            else if line.len() + 1 + w.len() <= budget { line.push(' '); line.push_str(w); }
-            else { out.push(line.clone()); line = w.to_string(); }
+            if w.is_empty() {
+                continue;
+            }
+            if line.is_empty() {
+                line = w.to_string();
+            } else if line.len() + 1 + w.len() <= budget {
+                line.push(' ');
+                line.push_str(w);
+            } else {
+                out.push(line.clone());
+                line = w.to_string();
+            }
         }
-        if !line.is_empty() { out.push(line); }
+        if !line.is_empty() {
+            out.push(line);
+        }
     }
-    if out.is_empty() { out.push(String::new()); }
+    if out.is_empty() {
+        out.push(String::new());
+    }
     out
 }
 
@@ -675,8 +866,7 @@ impl PdfDoc {
         let bar_y = PDF_PAGE_H - 46.0;
         doc.cur.push_str(&format!(
             "{} {} {} rg\n0 {} {} {} re f\n",
-            PDF_ROSE.0, PDF_ROSE.1, PDF_ROSE.2,
-            bar_y, PDF_PAGE_W, 46.0
+            PDF_ROSE.0, PDF_ROSE.1, PDF_ROSE.2, bar_y, PDF_PAGE_W, 46.0
         ));
         if let Some((_, w, h)) = logo {
             let make = *w as f32 / *h as f32;
@@ -684,7 +874,7 @@ impl PdfDoc {
             let ww = hh * make;
             // Vertically center the logo in the bar: baseline at bar top - 38.
             let logo_y = bar_y + 38.0 - hh; // bottom-left y of logo
-            // cm matrix is "a b c d e f" => scaleX 0 0 scaleY translateX translateY
+                                            // cm matrix is "a b c d e f" => scaleX 0 0 scaleY translateX translateY
             doc.cur.push_str(&format!(
                 "q\n{} 0 0 {} {} {} cm\n/Im1 Do\nQ\n",
                 ww, hh, 56.0, logo_y
@@ -706,21 +896,37 @@ impl PdfDoc {
             }
             self.cur.push_str(&format!(
                 "{} {} {} rg\n{} {} Tf\nBT\n{} {} Td\n({}) Tj\nET\n",
-                color.0, color.1, color.2, font, size, PDF_MARGIN, self.y, pdf_escape(&line)
+                color.0,
+                color.1,
+                color.2,
+                font,
+                size,
+                PDF_MARGIN,
+                self.y,
+                pdf_escape(&line)
             ));
             self.y -= leading;
         }
     }
 
-    fn space(&mut self, pts: f32) { self.y -= pts; }
+    fn space(&mut self, pts: f32) {
+        self.y -= pts;
+    }
 
     fn new_page(&mut self) {
-        self.pages.push(PdfPage { content: std::mem::take(&mut self.cur) });
+        self.pages.push(PdfPage {
+            content: std::mem::take(&mut self.cur),
+        });
         // thin rose rule on non-first pages
         self.cur.push_str(&format!(
             "{} {} {} rg\n{} {} {} {} re f\n",
-            PDF_ACCENT.0, PDF_ACCENT.1, PDF_ACCENT.2,
-            PDF_MARGIN, PDF_PAGE_H - 44.0, PDF_PAGE_W - 2.0 * PDF_MARGIN, 1.5
+            PDF_ACCENT.0,
+            PDF_ACCENT.1,
+            PDF_ACCENT.2,
+            PDF_MARGIN,
+            PDF_PAGE_H - 44.0,
+            PDF_PAGE_W - 2.0 * PDF_MARGIN,
+            1.5
         ));
         self.y = PDF_PAGE_H - PDF_TOP;
         self.first = false;
@@ -734,16 +940,33 @@ impl PdfDoc {
     }
 
     fn emit_all(&mut self, result: &Value) {
-        let mut copy = result.get("platform_copy").and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut copy = result
+            .get("platform_copy")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         // Defensive: if the model (or an older task) wrapped content under "platforms",
         // unwrap it and drop any metadata keys.
-        if let Some(inner) = copy.remove("platforms").and_then(|v| v.as_object().cloned()) {
+        if let Some(inner) = copy
+            .remove("platforms")
+            .and_then(|v| v.as_object().cloned())
+        {
             copy = inner;
         }
-        for meta in ["audience", "campaign", "goal", "tone", "source", "core_message", "cta"] {
+        for meta in [
+            "audience",
+            "campaign",
+            "goal",
+            "tone",
+            "source",
+            "core_message",
+            "cta",
+        ] {
             copy.remove(meta);
         }
-        if copy.is_empty() { return; }
+        if copy.is_empty() {
+            return;
+        }
 
         self.emit("PLATFORM CONTENT", "/F2", 13.0, PDF_ROSE, 18.0);
         for (platform, content) in &copy {
@@ -759,14 +982,23 @@ impl PdfDoc {
     }
 
     fn new_page_section(&mut self, platform: &str) {
-        if self.y < PDF_BOTTOM + 120.0 { self.new_page(); } else { self.space(16.0); }
+        if self.y < PDF_BOTTOM + 120.0 {
+            self.new_page();
+        } else {
+            self.space(16.0);
+        }
         // platform header with rose pill underline
-        self.emit(&format!("{}", platform.to_uppercase()), "/F2", 15.0, PDF_ROSE, 19.0);
+        self.emit(
+            &format!("{}", platform.to_uppercase()),
+            "/F2",
+            15.0,
+            PDF_ROSE,
+            19.0,
+        );
         self.space(6.0);
         self.cur.push_str(&format!(
             "{} {} {} rg\n{} {} {} {} re f\n",
-            PDF_ROSE.0, PDF_ROSE.1, PDF_ROSE.2,
-            PDF_MARGIN, self.y, 60.0, 3.0
+            PDF_ROSE.0, PDF_ROSE.1, PDF_ROSE.2, PDF_MARGIN, self.y, 60.0, 3.0
         ));
         self.y -= 14.0;
     }
@@ -775,14 +1007,26 @@ impl PdfDoc {
         let label = key.replace('_', " ").to_uppercase();
         match value {
             Value::String(s) => {
-                if s.is_empty() { return; }
-                if self.y < PDF_BOTTOM + 40.0 { self.new_page(); } else { self.space(8.0); }
+                if s.is_empty() {
+                    return;
+                }
+                if self.y < PDF_BOTTOM + 40.0 {
+                    self.new_page();
+                } else {
+                    self.space(8.0);
+                }
                 self.emit(label.as_str(), "/F2", 10.0, PDF_ACCENT, 13.0);
                 self.emit(s, "/F1", 10.5, PDF_DARK, 14.5);
             }
             Value::Array(items) => {
-                if items.is_empty() { return; }
-                if self.y < PDF_BOTTOM + 40.0 { self.new_page(); } else { self.space(8.0); }
+                if items.is_empty() {
+                    return;
+                }
+                if self.y < PDF_BOTTOM + 40.0 {
+                    self.new_page();
+                } else {
+                    self.space(8.0);
+                }
                 self.emit(label.as_str(), "/F2", 10.0, PDF_ACCENT, 13.0);
                 for item in items {
                     match item {
@@ -790,8 +1034,11 @@ impl PdfDoc {
                             self.emit(&format!("  - {}", s), "/F1", 10.5, PDF_DARK, 14.5);
                         }
                         Value::Object(m) => {
-                            let joined: Vec<String> = m.iter()
-                                .map(|(k, v)| format!("{}: {}", k.replace('_', " "), v.as_str().unwrap_or("")))
+                            let joined: Vec<String> = m
+                                .iter()
+                                .map(|(k, v)| {
+                                    format!("{}: {}", k.replace('_', " "), v.as_str().unwrap_or(""))
+                                })
                                 .collect();
                             self.emit(&joined.join(" | "), "/F1", 10.5, PDF_DARK, 14.5);
                         }
@@ -800,8 +1047,14 @@ impl PdfDoc {
                 }
             }
             Value::Object(m) => {
-                if m.is_empty() { return; }
-                if self.y < PDF_BOTTOM + 40.0 { self.new_page(); } else { self.space(8.0); }
+                if m.is_empty() {
+                    return;
+                }
+                if self.y < PDF_BOTTOM + 40.0 {
+                    self.new_page();
+                } else {
+                    self.space(8.0);
+                }
                 self.emit(label.as_str(), "/F2", 10.0, PDF_ACCENT, 13.0);
                 let mut lines = Vec::new();
                 for (k, v) in m {
@@ -819,7 +1072,9 @@ impl PdfDoc {
     }
 
     fn finish(mut self) -> Vec<PdfPage> {
-        self.pages.push(PdfPage { content: std::mem::take(&mut self.cur) });
+        self.pages.push(PdfPage {
+            content: std::mem::take(&mut self.cur),
+        });
         self.pages
     }
 }
@@ -839,15 +1094,20 @@ fn build_campaign_pdf(pages: &[PdfPage], logo: &Option<(Vec<u8>, u32, u32)>) -> 
     // Object numbering (1-based obj numbers):
     //   1 Catalog, 2 Pages, 3..2+n page objects, 3+n F1, 4+n F2,
     //   5+n Im1 (if logo), then content streams.
-    let f1 = 3 + n;                         // Helvetica
-    let f2 = 4 + n;                         // Helvetica-Bold
-    let img = 5 + n;                        // Im1
+    let f1 = 3 + n; // Helvetica
+    let f2 = 4 + n; // Helvetica-Bold
+    let img = 5 + n; // Im1
     let content_base = if has_logo { 6 + n } else { 5 + n };
 
     let resources_base = format!(
         "/Font << /F1 {} 0 R /F2 {} 0 R >>{}",
-        f1, f2,
-        if has_logo { format!(" /XObject << /Im1 {} 0 R >>", img) } else { String::new() }
+        f1,
+        f2,
+        if has_logo {
+            format!(" /XObject << /Im1 {} 0 R >>", img)
+        } else {
+            String::new()
+        }
     );
 
     for i in 0..n {
@@ -887,11 +1147,20 @@ fn build_campaign_pdf(pages: &[PdfPage], logo: &Option<(Vec<u8>, u32, u32)>) -> 
         pdf.extend_from_slice(b"\nendobj\n");
     }
     let xref = pdf.len();
-    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    pdf.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
     for off in offsets.iter().skip(1) {
         pdf.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
     }
-    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF", objects.len() + 1, xref).as_bytes());
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF",
+            objects.len() + 1,
+            xref
+        )
+        .as_bytes(),
+    );
     pdf
 }
 
@@ -903,12 +1172,19 @@ async fn delete_task(
         .bind(id.to_string())
         .execute(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
     Ok(Json(json!({"message": "Task deleted"})))
 }
 
 #[derive(Deserialize)]
-struct UpdateTaskRequest { title: Option<String> }
+struct UpdateTaskRequest {
+    title: Option<String>,
+}
 
 async fn update_task(
     State(state): State<AppState>,
@@ -917,7 +1193,11 @@ async fn update_task(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if let Some(title) = req.title {
         sqlx::query("UPDATE tasks SET source_title = ?, updated_at = datetime('now') WHERE id = ?")
-            .bind(&title).bind(id.to_string()).execute(&state.db).await.ok();
+            .bind(&title)
+            .bind(id.to_string())
+            .execute(&state.db)
+            .await
+            .ok();
     }
     Ok(Json(json!({"message": "Updated"})))
 }
@@ -961,13 +1241,27 @@ async fn ai_prompt_handler(
     State(state): State<AppState>,
     Json(req): Json<AiPromptRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let gemini_key = req.gemini_api_key
+    let gemini_key = req
+        .gemini_api_key
         .filter(|k| !k.trim().is_empty())
-        .or_else(|| std::env::var("GEMINI_API_KEY").ok().filter(|k| !k.trim().is_empty()))
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "Gemini API key required"}))))?;
+        .or_else(|| {
+            std::env::var("GEMINI_API_KEY")
+                .ok()
+                .filter(|k| !k.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "Gemini API key required"})),
+            )
+        })?;
 
-    let gemini_model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
-    let user_prompt = format!("Video URL: {}\nUser instruction: {}", req.url, req.instruction);
+    let gemini_model =
+        std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
+    let user_prompt = format!(
+        "Video URL: {}\nUser instruction: {}",
+        req.url, req.instruction
+    );
 
     let body = json!({
         "systemInstruction": {"parts": [{"text": AI_PROMPT_SYSTEM_PROMPT}]},
@@ -975,36 +1269,94 @@ async fn ai_prompt_handler(
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024, "responseMimeType": "application/json"}
     });
 
-    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}", gemini_model, gemini_key);
-    let resp = reqwest::Client::new().post(&url).json(&body)
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        gemini_model, gemini_key
+    );
+    let resp = reqwest::Client::new()
+        .post(&url)
+        .json(&body)
         .timeout(std::time::Duration::from_secs(30))
-        .send().await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error: {}", e)}))))?;
+        .send()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Gemini error: {}", e)})),
+            )
+        })?;
 
-    let text = resp.json::<Value>().await
-        .ok().and_then(|r| r.pointer("/candidates/0/content/parts/0/text").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .ok_or_else(|| (StatusCode::BAD_GATEWAY, Json(json!({"error": "Empty Gemini response"}))))?;
+    let text = resp
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|r| {
+            r.pointer("/candidates/0/content/parts/0/text")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "Empty Gemini response"})),
+            )
+        })?;
 
-    let clean = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
-    let params: Value = serde_json::from_str(clean)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Parse error: {}", e)}))))?;
+    let clean = text
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let params: Value = serde_json::from_str(clean).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Parse error: {}", e)})),
+        )
+    })?;
 
     // Determine source type
-    let source_type = if req.url.contains("youtube.com") || req.url.contains("youtu.be") { "youtube" }
-        else if req.url.starts_with("upload://") { "upload" } else { "video_url" };
+    let source_type = if req.url.contains("youtube.com") || req.url.contains("youtu.be") {
+        "youtube"
+    } else if req.url.starts_with("upload://") {
+        "upload"
+    } else {
+        "video_url"
+    };
 
     let task_id = Uuid::new_v4();
     let num_clips = params["num_clips"].as_i64().unwrap_or(5).clamp(1, 30) as i32;
-    let aspect_ratio = match params["aspect_ratio"].as_str().unwrap_or("9:16") { "1:1" => "1:1", "16:9" => "16:9", "original" => "original", _ => "9:16" };
-    let add_subtitles = if params["add_subtitles"].as_bool().unwrap_or(true) { 1i32 } else { 0i32 };
-    let auto_vertical_reframe = if params["auto_vertical_reframe"].as_bool().unwrap_or(false) { 1i32 } else { 0i32 };
+    let aspect_ratio = match params["aspect_ratio"].as_str().unwrap_or("9:16") {
+        "1:1" => "1:1",
+        "16:9" => "16:9",
+        "original" => "original",
+        _ => "9:16",
+    };
+    let add_subtitles = if params["add_subtitles"].as_bool().unwrap_or(true) {
+        1i32
+    } else {
+        0i32
+    };
+    let auto_vertical_reframe = if params["auto_vertical_reframe"].as_bool().unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
     let reframe_preset = params["reframe_preset"].as_str().unwrap_or("talking_head");
     let reframe_layout = match params["reframe_layout"].as_str().unwrap_or("single") {
         "split" | "auto" => "split",
         _ => "single",
     };
-    let speaker_active_switch = if params["speaker_active_switch"].as_bool().unwrap_or(false) { 1i32 } else { 0i32 };
-    let split_divider = if params["split_divider"].as_bool().unwrap_or(false) { 1i32 } else { 0i32 };
+    let speaker_active_switch = if params["speaker_active_switch"].as_bool().unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
+    let split_divider = if params["split_divider"].as_bool().unwrap_or(false) {
+        1i32
+    } else {
+        0i32
+    };
     let caption_template = params["caption_template"].as_str().unwrap_or("default");
     let originality_boost = params["originality_boost"].as_str().unwrap_or("none");
     let translate_language = params["translate_language"].as_str().unwrap_or("");
@@ -1019,18 +1371,42 @@ async fn ai_prompt_handler(
             gemini_api_key, stt_provider, auto_vertical_reframe, reframe_preset, reframe_frame_skip,
             reframe_layout, speaker_active_switch, split_divider,
             originality_boost, translate_language)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
     )
     .bind(task_id.to_string())
-    .bind(&req.url).bind(source_type).bind(aspect_ratio).bind(num_clips)
-    .bind("THEBOLDFONT").bind(32).bind("#FFFFFF").bind(caption_template)
-    .bind(add_subtitles).bind(0).bind("fast").bind(0).bind(900).bind(0).bind("[]")
-    .bind(&gemini_key).bind(stt_provider)
-    .bind(auto_vertical_reframe).bind(reframe_preset).bind(1)
-    .bind(reframe_layout).bind(speaker_active_switch).bind(split_divider)
-    .bind(originality_boost).bind(translate_language)
-    .execute(&state.db).await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    .bind(&req.url)
+    .bind(source_type)
+    .bind(aspect_ratio)
+    .bind(num_clips)
+    .bind("THEBOLDFONT")
+    .bind(32)
+    .bind("#FFFFFF")
+    .bind(caption_template)
+    .bind(add_subtitles)
+    .bind(0)
+    .bind("fast")
+    .bind(0)
+    .bind(900)
+    .bind(0)
+    .bind("[]")
+    .bind(&gemini_key)
+    .bind(stt_provider)
+    .bind(auto_vertical_reframe)
+    .bind(reframe_preset)
+    .bind(1)
+    .bind(reframe_layout)
+    .bind(speaker_active_switch)
+    .bind(split_divider)
+    .bind(originality_boost)
+    .bind(translate_language)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
 
     state.job_tx.send(task_id).await.ok();
 
@@ -1092,15 +1468,29 @@ async fn ai_chat_handler(
     State(state): State<AppState>,
     Json(req): Json<AiChatRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let gemini_key = req.gemini_api_key
+    let gemini_key = req
+        .gemini_api_key
         .filter(|k| !k.trim().is_empty())
-        .or_else(|| std::env::var("GEMINI_API_KEY").ok().filter(|k| !k.trim().is_empty()))
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "Gemini API key required"}))))?;
+        .or_else(|| {
+            std::env::var("GEMINI_API_KEY")
+                .ok()
+                .filter(|k| !k.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "Gemini API key required"})),
+            )
+        })?;
 
-    let gemini_model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
+    let gemini_model =
+        std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
 
     if req.messages.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "messages cannot be empty"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "messages cannot be empty"})),
+        ));
     }
 
     let decided = req.params.unwrap_or(json!({}));
@@ -1108,12 +1498,16 @@ async fn ai_chat_handler(
         .replace("URL_PLACEHOLDER", &req.url)
         .replace("PARAMS_PLACEHOLDER", &decided.to_string());
 
-    let contents: Vec<Value> = req.messages.iter().map(|m| {
-        json!({
-            "role": if m.role.eq_ignore_ascii_case("assistant") { "model" } else { "user" },
-            "parts": [{"text": m.content}]
+    let contents: Vec<Value> = req
+        .messages
+        .iter()
+        .map(|m| {
+            json!({
+                "role": if m.role.eq_ignore_ascii_case("assistant") { "model" } else { "user" },
+                "parts": [{"text": m.content}]
+            })
         })
-    }).collect();
+        .collect();
 
     let body = json!({
         "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -1121,25 +1515,60 @@ async fn ai_chat_handler(
         "generationConfig": {"temperature": 0.3, "maxOutputTokens": 2048, "responseMimeType": "application/json"}
     });
 
-    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}", gemini_model, gemini_key);
-    let resp = reqwest::Client::new().post(&url).json(&body)
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        gemini_model, gemini_key
+    );
+    let resp = reqwest::Client::new()
+        .post(&url)
+        .json(&body)
         .timeout(std::time::Duration::from_secs(30))
-        .send().await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error: {}", e)}))))?;
+        .send()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Gemini error: {}", e)})),
+            )
+        })?;
 
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
-        return Err((StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error {}: {}", status, text)}))));
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Gemini error {}: {}", status, text)})),
+        ));
     }
 
-    let text = resp.json::<Value>().await
-        .ok().and_then(|r| r.pointer("/candidates/0/content/parts/0/text").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .ok_or_else(|| (StatusCode::BAD_GATEWAY, Json(json!({"error": "Empty Gemini response"}))))?;
+    let text = resp
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|r| {
+            r.pointer("/candidates/0/content/parts/0/text")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "Empty Gemini response"})),
+            )
+        })?;
 
-    let clean = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
-    let parsed: Value = serde_json::from_str(clean)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Parse error: {}", e)}))))?;
+    let clean = text
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let parsed: Value = serde_json::from_str(clean).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Parse error: {}", e)})),
+        )
+    })?;
 
     Ok(Json(parsed))
 }
@@ -1218,7 +1647,7 @@ async fn cancel_task(
     // Sets cancel_requested flag — the worker polls this between pipeline stages
     sqlx::query(
         "UPDATE tasks SET cancel_requested = 1, status = 'cancelled', \
-         progress_message = 'Cancelled by user', updated_at = datetime('now') WHERE id = ?"
+         progress_message = 'Cancelled by user', updated_at = datetime('now') WHERE id = ?",
     )
     .bind(id.to_string())
     .execute(&state.db)
@@ -1232,15 +1661,30 @@ async fn resume_task(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _task = sqlx::query_as::<_, Task>("SELECT * FROM tasks WHERE id = ?")
-        .bind(id.to_string()).fetch_optional(&state.db).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?
-        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Task not found"}))))?;
+        .bind(id.to_string())
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "Task not found"})),
+            )
+        })?;
 
     sqlx::query(
         "UPDATE tasks SET status = 'queued', cancel_requested = 0, progress = 0, \
-         progress_message = 'Re-queued', updated_at = datetime('now') WHERE id = ?"
+         progress_message = 'Re-queued', updated_at = datetime('now') WHERE id = ?",
     )
-    .bind(id.to_string()).execute(&state.db).await.ok();
+    .bind(id.to_string())
+    .execute(&state.db)
+    .await
+    .ok();
 
     // Re-push to in-process queue
     state.job_tx.send(id).await.ok();
@@ -1276,7 +1720,10 @@ async fn apply_settings(
     Json(req): Json<ApplySettingsRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let font_color = normalize_color(req.font_color.as_deref().unwrap_or("#FFFFFF"));
-    let reframe_layout = req.reframe_layout.clone().filter(|v| v == "split" || v == "auto");
+    let reframe_layout = req
+        .reframe_layout
+        .clone()
+        .filter(|v| v == "split" || v == "auto");
     let speaker_active_switch = req.speaker_active_switch.map(|v| if v { 1 } else { 0 });
     let split_divider = req.split_divider.map(|v| if v { 1 } else { 0 });
     sqlx::query(
@@ -1299,7 +1746,7 @@ async fn apply_settings(
             translate_language = COALESCE(?, translate_language),
             stt_provider = COALESCE(?, stt_provider),
             updated_at = datetime('now')
-            WHERE id = ?"#
+            WHERE id = ?"#,
     )
     .bind(req.font_family)
     .bind(req.font_size)
@@ -1339,7 +1786,10 @@ async fn delete_clip(
 }
 
 #[derive(Deserialize)]
-struct TrimRequest { start_offset: Option<f64>, end_offset: Option<f64> }
+struct TrimRequest {
+    start_offset: Option<f64>,
+    end_offset: Option<f64>,
+}
 
 async fn trim_clip(
     State(state): State<AppState>,
@@ -1347,36 +1797,76 @@ async fn trim_clip(
     Json(req): Json<TrimRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?"
+        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
     )
     .bind(clip_id.to_string())
     .bind(task_id.to_string())
     .fetch_optional(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?
-    .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Clip not found"}))))?;
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?
+    .ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Clip not found"})),
+        )
+    })?;
 
     let start_offset = req.start_offset.unwrap_or(0.0).max(0.0);
     let end_offset = req.end_offset.unwrap_or(0.0).max(0.0);
     let input = std::path::Path::new(&clip.file_path);
     let output_dir = input.parent().unwrap_or(std::path::Path::new("."));
-    let output_name = format!("trim_{}.mp4", uuid::Uuid::new_v4().to_string().replace("-", ""));
+    let output_name = format!(
+        "trim_{}.mp4",
+        uuid::Uuid::new_v4().to_string().replace("-", "")
+    );
     let output_path = output_dir.join(&output_name);
 
     let duration = clip.duration - start_offset - end_offset;
     if duration <= 0.0 {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Trim would produce empty clip"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Trim would produce empty clip"})),
+        ));
     }
 
     let status = tokio::process::Command::new("ffmpeg")
-        .args(["-y", "-ss", &start_offset.to_string(), "-i", &clip.file_path,
-               "-t", &duration.to_string(), "-c:v", "libx264", "-crf", "18",
-               "-preset", "fast", "-c:a", "aac", output_path.to_str().unwrap()])
-        .status().await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .args([
+            "-y",
+            "-ss",
+            &start_offset.to_string(),
+            "-i",
+            &clip.file_path,
+            "-t",
+            &duration.to_string(),
+            "-c:v",
+            "libx264",
+            "-crf",
+            "18",
+            "-preset",
+            "fast",
+            "-c:a",
+            "aac",
+            output_path.to_str().unwrap(),
+        ])
+        .status()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     if !status.success() {
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "FFmpeg trim failed"}))));
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "FFmpeg trim failed"})),
+        ));
     }
 
     sqlx::query(
@@ -1390,18 +1880,24 @@ async fn trim_clip(
     .await
     .ok();
 
-    Ok(Json(json!({"message": "Clip trimmed", "duration": duration})))
+    Ok(Json(
+        json!({"message": "Clip trimmed", "duration": duration}),
+    ))
 }
 
 #[derive(Deserialize)]
-struct SplitRequest { split_time: f64 }
+struct SplitRequest {
+    split_time: f64,
+}
 
 async fn split_clip(
     State(_state): State<AppState>,
     Path((_task_id, _clip_id)): Path<(Uuid, Uuid)>,
     Json(req): Json<SplitRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    Ok(Json(json!({"message": "Split queued", "split_time": req.split_time})))
+    Ok(Json(
+        json!({"message": "Split queued", "split_time": req.split_time}),
+    ))
 }
 
 async fn regenerate_clip(
@@ -1427,14 +1923,18 @@ async fn update_captions(
 }
 
 #[derive(Deserialize)]
-struct MergeRequest { clip_ids: Vec<Uuid> }
+struct MergeRequest {
+    clip_ids: Vec<Uuid>,
+}
 
 async fn merge_clips(
     State(_state): State<AppState>,
     Path(_task_id): Path<Uuid>,
     Json(req): Json<MergeRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    Ok(Json(json!({"message": "Merge queued", "clip_ids": req.clip_ids})))
+    Ok(Json(
+        json!({"message": "Merge queued", "clip_ids": req.clip_ids}),
+    ))
 }
 
 struct ZipEntryMeta {
@@ -1549,23 +2049,51 @@ async fn task_manifest(
     .bind(&id)
     .fetch_all(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
 
     if q.get("format").map(|s| s.as_str()) == Some("csv") {
         let csv = build_clips_csv(&clips);
         return Response::builder()
             .header("Content-Type", "text/csv; charset=utf-8")
-            .header("Content-Disposition", format!("attachment; filename=\"clips-{}.csv\"", &id[..8.min(id.len())]))
+            .header(
+                "Content-Disposition",
+                format!(
+                    "attachment; filename=\"clips-{}.csv\"",
+                    &id[..8.min(id.len())]
+                ),
+            )
             .body(axum::body::Body::from(csv))
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))));
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            });
     }
 
-    let body = serde_json::to_string_pretty(&json!({ "task_id": id, "clips": clips })).unwrap_or_default();
+    let body =
+        serde_json::to_string_pretty(&json!({ "task_id": id, "clips": clips })).unwrap_or_default();
     Response::builder()
         .header("Content-Type", "application/json")
-        .header("Content-Disposition", format!("attachment; filename=\"clips-{}.json\"", &id[..8.min(id.len())]))
+        .header(
+            "Content-Disposition",
+            format!(
+                "attachment; filename=\"clips-{}.json\"",
+                &id[..8.min(id.len())]
+            ),
+        )
         .body(axum::body::Body::from(body))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 /// Streams a batch ZIP on the fly (64 KB chunked reads, zero giant RAM buffers or temp ZIP files).
@@ -1580,15 +2108,24 @@ async fn download_all_clips(
     .bind(&id)
     .fetch_all(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
 
     if let Some(filter_ids) = q.get("clip_ids").filter(|s| !s.trim().is_empty()) {
-        let wanted: std::collections::HashSet<&str> = filter_ids.split(',').map(|s| s.trim()).collect();
+        let wanted: std::collections::HashSet<&str> =
+            filter_ids.split(',').map(|s| s.trim()).collect();
         clips.retain(|c| wanted.contains(c.id.as_str()));
     }
 
     if clips.is_empty() {
-        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "No clips found for this task"}))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "No clips found for this task"})),
+        ));
     }
     let has_final = clips.iter().any(|c| c.render_status == "final");
     if has_final {
@@ -1596,7 +2133,9 @@ async fn download_all_clips(
     } else {
         return Err((
             StatusCode::CONFLICT,
-            Json(json!({"error": "Final HD clips are still rendering; ZIP download is available once finals complete."})),
+            Json(
+                json!({"error": "Final HD clips are still rendering; ZIP download is available once finals complete."}),
+            ),
         ));
     }
 
@@ -1695,10 +2234,18 @@ async fn download_all_clips(
         .header("Content-Type", "application/zip")
         .header(
             "Content-Disposition",
-            format!("attachment; filename=\"framely-{}.zip\"", &id[..8.min(id.len())]),
+            format!(
+                "attachment; filename=\"framely-{}.zip\"",
+                &id[..8.min(id.len())]
+            ),
         )
         .body(axum::body::Body::from_stream(stream))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 #[derive(Deserialize)]
@@ -1717,18 +2264,25 @@ async fn generate_studio_script(
 
     let topic = req.topic.trim();
     if topic.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "topic is required"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "topic is required"})),
+        ));
     }
 
     let vibe = req.vibe.unwrap_or_else(|| "aesthetic".into());
-    let provider = req.llm_provider.unwrap_or_else(|| "gemini-3.1-flash-lite".into());
+    let provider = req
+        .llm_provider
+        .unwrap_or_else(|| "gemini-3.1-flash-lite".into());
 
-    let openrouter_key = std::env::var("OPENROUTER_API_KEY").ok()
+    let openrouter_key = std::env::var("OPENROUTER_API_KEY")
+        .ok()
         .filter(|k| !k.trim().is_empty())
         .or_else(|| req.api_key.clone().filter(|k| k.starts_with("sk-or-")))
         .unwrap_or_default();
 
-    let gemini_key = req.api_key
+    let gemini_key = req
+        .api_key
         .filter(|k| !k.trim().is_empty() && !k.starts_with("sk-or-"))
         .or_else(|| std::env::var("GEMINI_API_KEY").ok())
         .unwrap_or_default();
@@ -1736,19 +2290,40 @@ async fn generate_studio_script(
     let is_openrouter = provider.contains('/') || provider == "openrouter/free";
 
     if is_openrouter && openrouter_key.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "OpenRouter API key required — set one in Settings or add OPENROUTER_API_KEY to .env"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({"error": "OpenRouter API key required — set one in Settings or add OPENROUTER_API_KEY to .env"}),
+            ),
+        ));
     } else if !is_openrouter && gemini_key.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Gemini API key required — set one in Settings or add GEMINI_API_KEY to .env"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({"error": "Gemini API key required — set one in Settings or add GEMINI_API_KEY to .env"}),
+            ),
+        ));
     }
 
     let duration = req.duration.unwrap_or(60);
     let processor = StudioLlmProcessor::new(gemini_key, provider, openrouter_key);
-    let script = processor.generate_topic_script(topic, &vibe, duration)
+    let script = processor
+        .generate_topic_script(topic, &vibe, duration)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     if script.trim().is_empty() {
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "AI returned an empty script — check your API key and model name"}))));
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(
+                json!({"error": "AI returned an empty script — check your API key and model name"}),
+            ),
+        ));
     }
 
     Ok(Json(json!({ "script": script })))
@@ -1772,22 +2347,39 @@ async fn analyze_product(
     } else if let Some(ref desc) = req.product_description.filter(|d| !d.trim().is_empty()) {
         format!("Product description: {}", desc.trim())
     } else {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "product_url or product_description is required"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "product_url or product_description is required"})),
+        ));
     };
 
-    let audience = req.target_audience.filter(|a| !a.trim().is_empty()).unwrap_or_else(|| "general audience".into());
-    let provider = req.llm_provider.unwrap_or_else(|| "gemini-3.1-flash-lite".into());
+    let audience = req
+        .target_audience
+        .filter(|a| !a.trim().is_empty())
+        .unwrap_or_else(|| "general audience".into());
+    let provider = req
+        .llm_provider
+        .unwrap_or_else(|| "gemini-3.1-flash-lite".into());
 
-    let gemini_key = req.api_key
+    let gemini_key = req
+        .api_key
         .filter(|k| !k.trim().is_empty() && !k.starts_with("sk-or-"))
-        .or_else(|| std::env::var("GEMINI_API_KEY").ok().filter(|k| !k.trim().is_empty()))
+        .or_else(|| {
+            std::env::var("GEMINI_API_KEY")
+                .ok()
+                .filter(|k| !k.trim().is_empty())
+        })
         .unwrap_or_default();
 
     if gemini_key.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Gemini API key required"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Gemini API key required"})),
+        ));
     }
 
-    let gemini_model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
+    let gemini_model =
+        std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
 
     let prompt = format!(
         "You are an expert AI video marketer creating UGC-style short-form video scripts.\n\n\
@@ -1818,20 +2410,47 @@ async fn analyze_product(
     );
 
     let client = reqwest::Client::new();
-    let resp = client.post(&url).json(&body)
+    let resp = client
+        .post(&url)
+        .json(&body)
         .timeout(std::time::Duration::from_secs(45))
-        .send().await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error: {}", e)}))))?;
+        .send()
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Gemini error: {}", e)})),
+            )
+        })?;
 
-    let text = resp.json::<Value>().await
-        .ok().and_then(|r| r.pointer("/candidates/0/content/parts/0/text")
-            .and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .ok_or_else(|| (StatusCode::BAD_GATEWAY, Json(json!({"error": "Empty Gemini response"}))))?;
+    let text = resp
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|r| {
+            r.pointer("/candidates/0/content/parts/0/text")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "Empty Gemini response"})),
+            )
+        })?;
 
-    let clean = text.trim().trim_start_matches("```json").trim_start_matches("```")
-        .trim_end_matches("```").trim();
-    let result: Value = serde_json::from_str(clean)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Parse error: {}", e)}))))?;
+    let clean = text
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let result: Value = serde_json::from_str(clean).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Parse error: {}", e)})),
+        )
+    })?;
 
     Ok(Json(result))
 }
@@ -1850,35 +2469,63 @@ async fn approve_edit_plan(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let id_str = id.to_string();
 
-    let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT source_type, novaedit_payload, edit_plan FROM tasks WHERE id = ?"
-    )
-    .bind(&id_str)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    let row: Option<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT source_type, novaedit_payload, edit_plan FROM tasks WHERE id = ?")
+            .bind(&id_str)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
 
-    let (source_type, payload_raw, current_plan) = row
-        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Task not found"}))))?;
+    let (source_type, payload_raw, current_plan) = row.ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Task not found"})),
+        )
+    })?;
 
     if source_type != "agentic" {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Not an agentic edit task"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Not an agentic edit task"})),
+        ));
     }
 
     // User may have edited the plan — validate and store it
     if let Some(new_plan) = req.edit_plan {
-        let mut plan: novaclip_worker::pipeline::nova_edit::NovaEditPlan = serde_json::from_value(new_plan.clone())
-            .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": format!("Invalid edit plan: {}", e)}))))?;
-        let total: f64 = plan.entries.iter().map(|en| (en.end_trim - en.start_trim).max(0.0)).sum();
+        let mut plan: novaclip_worker::pipeline::nova_edit::NovaEditPlan =
+            serde_json::from_value(new_plan.clone()).map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": format!("Invalid edit plan: {}", e)})),
+                )
+            })?;
+        let total: f64 = plan
+            .entries
+            .iter()
+            .map(|en| (en.end_trim - en.start_trim).max(0.0))
+            .sum();
         plan.total_duration = total;
         sqlx::query("UPDATE tasks SET edit_plan = ?, updated_at = datetime('now') WHERE id = ?")
             .bind(serde_json::to_string(&plan).unwrap_or_default())
             .bind(&id_str)
             .execute(&state.db)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
     } else if current_plan.is_none() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "No edit plan exists to approve"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "No edit plan exists to approve"})),
+        ));
     }
 
     // Move payload stage → editing
@@ -1888,12 +2535,19 @@ async fn approve_edit_plan(
         if payload["retries_used"].is_null() {
             payload["retries_used"] = json!(0);
         }
-        sqlx::query("UPDATE tasks SET novaedit_payload = ?, updated_at = datetime('now') WHERE id = ?")
-            .bind(serde_json::to_string(&payload).unwrap_or_default())
-            .bind(&id_str)
-            .execute(&state.db)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        sqlx::query(
+            "UPDATE tasks SET novaedit_payload = ?, updated_at = datetime('now') WHERE id = ?",
+        )
+        .bind(serde_json::to_string(&payload).unwrap_or_default())
+        .bind(&id_str)
+        .execute(&state.db)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
     }
 
     sqlx::query(
@@ -1904,10 +2558,16 @@ async fn approve_edit_plan(
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
 
-    state.job_tx.send(id).await
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "Worker not available"}))))?;
+    state.job_tx.send(id).await.map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "Worker not available"})),
+        )
+    })?;
 
-    Ok(Json(json!({"task_id": id_str, "message": "Edit plan approved — rendering started"})))
+    Ok(Json(
+        json!({"task_id": id_str, "message": "Edit plan approved — rendering started"}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1923,24 +2583,38 @@ async fn replan_task(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let message = req.message.trim().to_string();
     if message.is_empty() || message.chars().count() > 4000 {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Feedback message must be 1-4000 characters"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Feedback message must be 1-4000 characters"})),
+        ));
     }
 
     let id_str = id.to_string();
 
-    let row: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT source_type, novaedit_payload FROM tasks WHERE id = ?"
-    )
-    .bind(&id_str)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT source_type, novaedit_payload FROM tasks WHERE id = ?")
+            .bind(&id_str)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
 
-    let (source_type, payload_raw) = row
-        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Task not found"}))))?;
+    let (source_type, payload_raw) = row.ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Task not found"})),
+        )
+    })?;
 
     if source_type != "agentic" {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Not an agentic edit task"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Not an agentic edit task"})),
+        ));
     }
 
     let mut payload: Value = payload_raw
@@ -1963,7 +2637,12 @@ async fn replan_task(
         .bind(&id_str)
         .execute(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     sqlx::query(
         "UPDATE tasks SET status = 'queued', progress = 50, progress_message = 'Re-planning with your feedback...', error_message = NULL, completed_at = NULL, updated_at = datetime('now') WHERE id = ?"
@@ -1973,10 +2652,16 @@ async fn replan_task(
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
 
-    state.job_tx.send(id).await
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "Worker not available"}))))?;
+    state.job_tx.send(id).await.map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "Worker not available"})),
+        )
+    })?;
 
-    Ok(Json(json!({"task_id": id_str, "message": "Re-planning started with your feedback"})))
+    Ok(Json(
+        json!({"task_id": id_str, "message": "Re-planning started with your feedback"}),
+    ))
 }
 
 async fn upload_watermark(
@@ -1991,17 +2676,29 @@ async fn upload_watermark(
         .bind(&id_str)
         .fetch_one(&state.db)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     if count == 0 {
-        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Task not found"}))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Task not found"})),
+        ));
     }
 
-    let output_dir = PathBuf::from(
-        std::env::var("OUTPUT_DIR").unwrap_or_else(|_| "outputs".into())
-    ).join(&id_str);
-    tokio::fs::create_dir_all(&output_dir).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("Failed to create directory: {}", e)}))))?;
+    let output_dir =
+        PathBuf::from(std::env::var("OUTPUT_DIR").unwrap_or_else(|_| "outputs".into()))
+            .join(&id_str);
+    tokio::fs::create_dir_all(&output_dir).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("Failed to create directory: {}", e)})),
+        )
+    })?;
 
     let mut saved_path: Option<String> = None;
 
@@ -2010,15 +2707,21 @@ async fn upload_watermark(
         if name == "watermark" {
             let file_name = field.file_name().unwrap_or("watermark.png").to_string();
             let p = PathBuf::from(&file_name);
-            let ext = p.extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("png");
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("png");
             let dest = output_dir.join(format!("watermark.{}", ext));
-            let data = field.bytes().await
-                .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": format!("Failed to read file: {}", e)}))))?;
+            let data = field.bytes().await.map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": format!("Failed to read file: {}", e)})),
+                )
+            })?;
 
-            tokio::fs::write(&dest, &data).await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("Failed to save file: {}", e)}))))?;
+            tokio::fs::write(&dest, &data).await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": format!("Failed to save file: {}", e)})),
+                )
+            })?;
 
             saved_path = Some(dest.to_string_lossy().to_string());
             break;
@@ -2027,15 +2730,27 @@ async fn upload_watermark(
 
     match saved_path {
         Some(path) => {
-            sqlx::query("UPDATE tasks SET watermark_path = ?, updated_at = datetime('now') WHERE id = ?")
-                .bind(&path)
-                .bind(&id_str)
-                .execute(&state.db)
-                .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+            sqlx::query(
+                "UPDATE tasks SET watermark_path = ?, updated_at = datetime('now') WHERE id = ?",
+            )
+            .bind(&path)
+            .bind(&id_str)
+            .execute(&state.db)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
             Ok(Json(json!({"message": "Watermark uploaded", "path": path})))
         }
-        None => Err((StatusCode::BAD_REQUEST, Json(json!({"error": "No watermark file found in upload. Use field name 'watermark'."})))),
+        None => Err((
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({"error": "No watermark file found in upload. Use field name 'watermark'."}),
+            ),
+        )),
     }
 }
 
@@ -2052,8 +2767,14 @@ async fn upload_transcript_subtitles(
     Json(req): Json<UploadTranscriptReq>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let parsed = novaclip_worker::pipeline::captions::parse_vtt_or_srt(&req.content, 0.0)
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "Could not parse .srt or .vtt subtitle cues"}))))?;
-    let transcript_text = novaclip_worker::pipeline::transcribe::build_transcript_for_prompt(&parsed);
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "Could not parse .srt or .vtt subtitle cues"})),
+            )
+        })?;
+    let transcript_text =
+        novaclip_worker::pipeline::transcribe::build_transcript_for_prompt(&parsed);
     let id_str = id.to_string();
     sqlx::query("UPDATE tasks SET transcript_cache = ?, error_message = NULL, updated_at = datetime('now') WHERE id = ?")
         .bind(&transcript_text)

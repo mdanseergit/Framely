@@ -50,7 +50,8 @@ pub fn build_transcript_for_prompt(transcript: &TimestampedTranscript) -> String
         if chunk_words.len() >= words_per_chunk || i == transcript.words.len() - 1 {
             let start = seconds_to_mmss(chunk_words.first().unwrap().start);
             let end = seconds_to_mmss(chunk_words.last().unwrap().end);
-            let text: String = chunk_words.iter()
+            let text: String = chunk_words
+                .iter()
                 .map(|w| w.punctuated_word.as_deref().unwrap_or(&w.word))
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -128,7 +129,6 @@ async fn decode_pcm_f32le(audio_path: &Path) -> Result<Vec<f32>> {
     Ok(pcm)
 }
 
-
 /// Transcribe audio locally using Vosk batch recognition
 #[cfg(feature = "vosk")]
 pub async fn transcribe_with_vosk(
@@ -146,76 +146,79 @@ pub async fn transcribe_with_vosk(
     let pcm = decode_pcm_s16le(audio_path).await?;
     let model_path_buf = model_path.to_path_buf();
 
-    let transcript_res = tokio::task::spawn_blocking::<_, anyhow::Result<TimestampedTranscript>>(move || {
-        let model_str = model_path_buf
-            .to_str()
-            .context("Invalid Vosk model path string")?;
-        let model = vosk::Model::new(model_str)
-            .ok_or_else(|| anyhow::anyhow!("Failed to load Vosk model from '{}'", model_str))?;
+    let transcript_res =
+        tokio::task::spawn_blocking::<_, anyhow::Result<TimestampedTranscript>>(move || {
+            let model_str = model_path_buf
+                .to_str()
+                .context("Invalid Vosk model path string")?;
+            let model = vosk::Model::new(model_str)
+                .ok_or_else(|| anyhow::anyhow!("Failed to load Vosk model from '{}'", model_str))?;
 
-        let mut recognizer = vosk::Recognizer::new(&model, 16000.0)
-            .ok_or_else(|| anyhow::anyhow!("Failed to create Vosk recognizer"))?;
+            let mut recognizer = vosk::Recognizer::new(&model, 16000.0)
+                .ok_or_else(|| anyhow::anyhow!("Failed to create Vosk recognizer"))?;
 
-        recognizer.set_words(true);
+            recognizer.set_words(true);
 
-        let mut words = Vec::new();
-        let chunk_size = 8000; // 0.5s at 16kHz
+            let mut words = Vec::new();
+            let chunk_size = 8000; // 0.5s at 16kHz
 
-        for chunk in pcm.chunks(chunk_size) {
-            if let Ok(vosk::DecodingState::Finalized) = recognizer.accept_waveform(chunk) {
-                if let Some(single) = recognizer.result().single() {
-                    for w in single.result {
-                        words.push(DeepgramWord {
-                            word: w.word.to_string(),
-                            start: f64::from(w.start),
-                            end: f64::from(w.end),
-                            confidence: f64::from(w.conf),
-                            punctuated_word: Some(w.word.to_string()),
-                            speaker: None,
-                        });
+            for chunk in pcm.chunks(chunk_size) {
+                if let Ok(vosk::DecodingState::Finalized) = recognizer.accept_waveform(chunk) {
+                    if let Some(single) = recognizer.result().single() {
+                        for w in single.result {
+                            words.push(DeepgramWord {
+                                word: w.word.to_string(),
+                                start: f64::from(w.start),
+                                end: f64::from(w.end),
+                                confidence: f64::from(w.conf),
+                                punctuated_word: Some(w.word.to_string()),
+                                speaker: None,
+                            });
+                        }
                     }
                 }
             }
-        }
 
-        if let Some(single) = recognizer.final_result().single() {
-            for w in single.result {
-                words.push(DeepgramWord {
-                    word: w.word.to_string(),
-                    start: f64::from(w.start),
-                    end: f64::from(w.end),
-                    confidence: f64::from(w.conf),
-                    punctuated_word: Some(w.word.to_string()),
-                    speaker: None,
-                });
+            if let Some(single) = recognizer.final_result().single() {
+                for w in single.result {
+                    words.push(DeepgramWord {
+                        word: w.word.to_string(),
+                        start: f64::from(w.start),
+                        end: f64::from(w.end),
+                        confidence: f64::from(w.conf),
+                        punctuated_word: Some(w.word.to_string()),
+                        speaker: None,
+                    });
+                }
             }
-        }
 
-        let full_text = words
-            .iter()
-            .map(|w| w.word.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let duration = words.last().map(|w| w.end).unwrap_or(0.0);
+            let full_text = words
+                .iter()
+                .map(|w| w.word.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let duration = words.last().map(|w| w.end).unwrap_or(0.0);
 
-        info!(
-            "Vosk transcription complete: {} words, {:.1}s",
-            words.len(),
-            duration
-        );
+            info!(
+                "Vosk transcription complete: {} words, {:.1}s",
+                words.len(),
+                duration
+            );
 
-        Ok(TimestampedTranscript {
-            full_text,
-            words,
-            duration,
+            Ok(TimestampedTranscript {
+                full_text,
+                words,
+                duration,
+            })
         })
-    })
-    .await
-    .context("Vosk blocking task panicked")?;
+        .await
+        .context("Vosk blocking task panicked")?;
 
     let mut transcript = transcript_res?;
     if !transcript.words.is_empty() {
-        diarize_words_local(audio_path, &mut transcript.words, seg_model, emb_model).await.ok();
+        diarize_words_local(audio_path, &mut transcript.words, seg_model, emb_model)
+            .await
+            .ok();
     }
     Ok(transcript)
 }
@@ -227,7 +230,9 @@ pub async fn transcribe_with_vosk(
     _seg_model: &Path,
     _emb_model: &Path,
 ) -> Result<TimestampedTranscript> {
-    anyhow::bail!("Vosk not compiled in this build (feature disabled for CI). Use Deepgram or Whisper.")
+    anyhow::bail!(
+        "Vosk not compiled in this build (feature disabled for CI). Use Deepgram or Whisper."
+    )
 }
 
 /// Transcribe audio locally using Whisper batch recognition
@@ -247,113 +252,118 @@ pub async fn transcribe_with_whisper(
     let pcm_f32 = decode_pcm_f32le(audio_path).await?;
     let model_path_buf = model_path.to_path_buf();
 
-    let transcript_res = tokio::task::spawn_blocking::<_, anyhow::Result<TimestampedTranscript>>(move || {
-        let model_str = model_path_buf
-            .to_str()
-            .context("Invalid Whisper model path string")?;
-        let ctx_params = whisper_rs::WhisperContextParameters::default();
-        let context = whisper_rs::WhisperContext::new_with_params(model_str, ctx_params)
-            .map_err(|e| anyhow::anyhow!("Failed to load Whisper model from '{}': {}", model_str, e))?;
+    let transcript_res =
+        tokio::task::spawn_blocking::<_, anyhow::Result<TimestampedTranscript>>(move || {
+            let model_str = model_path_buf
+                .to_str()
+                .context("Invalid Whisper model path string")?;
+            let ctx_params = whisper_rs::WhisperContextParameters::default();
+            let context = whisper_rs::WhisperContext::new_with_params(model_str, ctx_params)
+                .map_err(|e| {
+                    anyhow::anyhow!("Failed to load Whisper model from '{}': {}", model_str, e)
+                })?;
 
-        let mut params =
-            whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
-        params.set_n_threads(4);
-        params.set_language(None); // Auto-detect language instead of hardcoding "en"
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        params.set_token_timestamps(true);
-        params.set_split_on_word(true);
-        params.set_suppress_blank(true);
-        params.set_suppress_nst(true);
-        params.set_temperature(0.0);
+            let mut params =
+                whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
+            params.set_n_threads(4);
+            params.set_language(None); // Auto-detect language instead of hardcoding "en"
+            params.set_print_special(false);
+            params.set_print_progress(false);
+            params.set_print_realtime(false);
+            params.set_print_timestamps(false);
+            params.set_token_timestamps(true);
+            params.set_split_on_word(true);
+            params.set_suppress_blank(true);
+            params.set_suppress_nst(true);
+            params.set_temperature(0.0);
 
-        let mut state = context
-            .create_state()
-            .map_err(|e| anyhow::anyhow!("Failed to create Whisper state: {}", e))?;
+            let mut state = context
+                .create_state()
+                .map_err(|e| anyhow::anyhow!("Failed to create Whisper state: {}", e))?;
 
-        state
-            .full(params, &pcm_f32)
-            .map_err(|e| anyhow::anyhow!("Whisper inference failed: {}", e))?;
+            state
+                .full(params, &pcm_f32)
+                .map_err(|e| anyhow::anyhow!("Whisper inference failed: {}", e))?;
 
-        let mut words = Vec::new();
-        let mut full_text_parts = Vec::new();
+            let mut words = Vec::new();
+            let mut full_text_parts = Vec::new();
 
-        let segment_count = state
-            .full_n_segments()
-            .map_err(|e| anyhow::anyhow!("Whisper segment count error: {}", e))?;
+            let segment_count = state
+                .full_n_segments()
+                .map_err(|e| anyhow::anyhow!("Whisper segment count error: {}", e))?;
 
-        for i in 0..segment_count {
-            let text = state
-                .full_get_segment_text(i)
-                .map_err(|e| anyhow::anyhow!("Whisper text error at segment {}: {}", i, e))?;
-            let start = state.full_get_segment_t0(i).unwrap_or(0) as f64 / 100.0;
-            let end = state.full_get_segment_t1(i).unwrap_or(0) as f64 / 100.0;
+            for i in 0..segment_count {
+                let text = state
+                    .full_get_segment_text(i)
+                    .map_err(|e| anyhow::anyhow!("Whisper text error at segment {}: {}", i, e))?;
+                let start = state.full_get_segment_t0(i).unwrap_or(0) as f64 / 100.0;
+                let end = state.full_get_segment_t1(i).unwrap_or(0) as f64 / 100.0;
 
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                full_text_parts.push(trimmed.to_string());
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    full_text_parts.push(trimmed.to_string());
 
-                let n_tokens = state.full_n_tokens(i).unwrap_or(0);
-                let mut segment_prob = 0.0f32;
-                let mut segment_token_count = 0;
+                    let n_tokens = state.full_n_tokens(i).unwrap_or(0);
+                    let mut segment_prob = 0.0f32;
+                    let mut segment_token_count = 0;
 
-                for j in 0..n_tokens {
-                    if let Ok(token_data) = state.full_get_token_data(i, j) {
-                        if token_data.id < context.token_eot() {
-                            segment_prob += token_data.p;
-                            segment_token_count += 1;
+                    for j in 0..n_tokens {
+                        if let Ok(token_data) = state.full_get_token_data(i, j) {
+                            if token_data.id < context.token_eot() {
+                                segment_prob += token_data.p;
+                                segment_token_count += 1;
+                            }
                         }
                     }
-                }
 
-                let confidence = if segment_token_count > 0 {
-                    f64::from(segment_prob / segment_token_count as f32)
-                } else {
-                    1.0
-                };
+                    let confidence = if segment_token_count > 0 {
+                        f64::from(segment_prob / segment_token_count as f32)
+                    } else {
+                        1.0
+                    };
 
-                // Emit per-word entries for karaoke timing rather than a single segment entry
-                let split_words: Vec<&str> = trimmed.split_whitespace().collect();
-                let count = split_words.len().max(1);
-                let step = (end - start).max(0.1) / count as f64;
-                for (wi, token) in split_words.into_iter().enumerate() {
-                    let ws = start + wi as f64 * step;
-                    let we = start + (wi + 1) as f64 * step;
-                    words.push(DeepgramWord {
-                        word: token.to_lowercase(),
-                        start: ws,
-                        end: we,
-                        confidence,
-                        punctuated_word: Some(token.to_string()),
-                        speaker: None,
-                    });
+                    // Emit per-word entries for karaoke timing rather than a single segment entry
+                    let split_words: Vec<&str> = trimmed.split_whitespace().collect();
+                    let count = split_words.len().max(1);
+                    let step = (end - start).max(0.1) / count as f64;
+                    for (wi, token) in split_words.into_iter().enumerate() {
+                        let ws = start + wi as f64 * step;
+                        let we = start + (wi + 1) as f64 * step;
+                        words.push(DeepgramWord {
+                            word: token.to_lowercase(),
+                            start: ws,
+                            end: we,
+                            confidence,
+                            punctuated_word: Some(token.to_string()),
+                            speaker: None,
+                        });
+                    }
                 }
             }
-        }
 
-        let full_text = full_text_parts.join(" ");
-        let duration = words.last().map(|w| w.end).unwrap_or(0.0);
+            let full_text = full_text_parts.join(" ");
+            let duration = words.last().map(|w| w.end).unwrap_or(0.0);
 
-        info!(
-            "Whisper transcription complete: {} words, {:.1}s",
-            words.len(),
-            duration
-        );
+            info!(
+                "Whisper transcription complete: {} words, {:.1}s",
+                words.len(),
+                duration
+            );
 
-        Ok(TimestampedTranscript {
-            full_text,
-            words,
-            duration,
+            Ok(TimestampedTranscript {
+                full_text,
+                words,
+                duration,
+            })
         })
-    })
-    .await
-    .context("Whisper blocking task panicked")?;
+        .await
+        .context("Whisper blocking task panicked")?;
 
     let mut transcript = transcript_res?;
     if !transcript.words.is_empty() {
-        diarize_words_local(audio_path, &mut transcript.words, seg_model, emb_model).await.ok();
+        diarize_words_local(audio_path, &mut transcript.words, seg_model, emb_model)
+            .await
+            .ok();
     }
     Ok(transcript)
 }
@@ -365,16 +375,15 @@ pub async fn transcribe_with_whisper(
     _seg_model: &Path,
     _emb_model: &Path,
 ) -> Result<TimestampedTranscript> {
-    anyhow::bail!("Whisper not compiled in this build (feature disabled for CI). Use Deepgram or Vosk.")
+    anyhow::bail!(
+        "Whisper not compiled in this build (feature disabled for CI). Use Deepgram or Vosk."
+    )
 }
 
 /// Unified transcription entry point supporting Deepgram, Groq/OpenAI, faster-whisper, whisper.cpp, whisper-rs, and Vosk.
 pub fn is_valid_api_key(key: &str) -> bool {
     let k = key.trim();
-    !k.is_empty()
-        && !k.starts_with("your_")
-        && !k.contains("api_key_here")
-        && k.len() >= 12
+    !k.is_empty() && !k.starts_with("your_") && !k.contains("api_key_here") && k.len() >= 12
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -408,7 +417,9 @@ pub fn classify_stt_error(raw: &str) -> SttFailure {
             "Check network / manual cache ~/.framely/models",
             "/settings?tab=providers",
         )
-    } else if low.contains("model_missing") || low.contains("faster-whisper") && low.contains("not found") {
+    } else if low.contains("model_missing")
+        || low.contains("faster-whisper") && low.contains("not found")
+    {
         (
             "model_missing",
             "Local speech model or faster-whisper sidecar is missing.",
@@ -539,16 +550,26 @@ pub async fn stt_doctor_report() -> SttDoctorReport {
                 if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
                     let cached = v["cached_models"]
                         .as_array()
-                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     return SttDoctorReport {
                         faster_whisper: v["faster_whisper"].as_bool().unwrap_or(false),
                         version: v["version"].as_str().map(String::from),
                         device: v["device"].as_str().unwrap_or("cpu").to_string(),
                         compute_type: v["compute_type"].as_str().unwrap_or("int8").to_string(),
-                        recommended_model: v["recommended_model"].as_str().unwrap_or("base").to_string(),
+                        recommended_model: v["recommended_model"]
+                            .as_str()
+                            .unwrap_or("base")
+                            .to_string(),
                         vad_available: v["vad_available"].as_bool().unwrap_or(false),
-                        models_dir: v["models_dir"].as_str().unwrap_or("~/.framely/models").to_string(),
+                        models_dir: v["models_dir"]
+                            .as_str()
+                            .unwrap_or("~/.framely/models")
+                            .to_string(),
                         cached_models: cached,
                         free_disk_gb: v["free_disk_gb"].as_f64().unwrap_or(0.0),
                         whisper_cpp_available,
@@ -577,8 +598,9 @@ pub async fn transcribe_with_faster_whisper(
     model_size: &str,
     language: &str,
 ) -> Result<TimestampedTranscript> {
-    let (py, script) = find_faster_whisper_python_and_script()
-        .ok_or_else(|| anyhow::anyhow!("MODEL_MISSING::faster-whisper sidecar script or Python not found"))?;
+    let (py, script) = find_faster_whisper_python_and_script().ok_or_else(|| {
+        anyhow::anyhow!("MODEL_MISSING::faster-whisper sidecar script or Python not found")
+    })?;
     info!(
         "Transcribing with faster-whisper ({}, model={}): {}",
         py,
@@ -594,7 +616,11 @@ pub async fn transcribe_with_faster_whisper(
         "--output".to_string(),
         out_json_path.to_str().unwrap_or_default().to_string(),
         "--model".to_string(),
-        if model_size.trim().is_empty() { "auto".into() } else { model_size.trim().to_string() },
+        if model_size.trim().is_empty() {
+            "auto".into()
+        } else {
+            model_size.trim().to_string()
+        },
     ];
     if !language.trim().is_empty() && language != "auto" {
         args.push("--language".into());
@@ -614,7 +640,9 @@ pub async fn transcribe_with_faster_whisper(
     .context("Failed to spawn faster-whisper sidecar")?;
 
     let raw_payload = if out_json_path.exists() {
-        let s = tokio::fs::read_to_string(&out_json_path).await.unwrap_or_default();
+        let s = tokio::fs::read_to_string(&out_json_path)
+            .await
+            .unwrap_or_default();
         let _ = tokio::fs::remove_file(&out_json_path).await;
         s
     } else {
@@ -631,7 +659,10 @@ pub async fn transcribe_with_faster_whisper(
     })?;
 
     if !v["ok"].as_bool().unwrap_or(false) {
-        let code = v["error_code"].as_str().unwrap_or("model_missing").to_uppercase();
+        let code = v["error_code"]
+            .as_str()
+            .unwrap_or("model_missing")
+            .to_uppercase();
         let err = v["error"].as_str().unwrap_or("faster-whisper error");
         anyhow::bail!("{}::{}", code, err);
     }
@@ -658,7 +689,10 @@ pub async fn transcribe_with_whisper_cpp(
     model_path: &Path,
 ) -> Result<TimestampedTranscript> {
     if !model_path.exists() {
-        anyhow::bail!("MODEL_MISSING::whisper.cpp model missing at {}", model_path.display());
+        anyhow::bail!(
+            "MODEL_MISSING::whisper.cpp model missing at {}",
+            model_path.display()
+        );
     }
     let prefix = audio_path.with_extension("wcpp");
     let output = tokio::process::Command::new("whisper-cli")
@@ -720,7 +754,10 @@ pub async fn transcribe_with_whisper_cpp(
     })
 }
 
-pub async fn transcribe_with_openai_or_groq(audio_path: &Path, use_groq: bool) -> Result<TimestampedTranscript> {
+pub async fn transcribe_with_openai_or_groq(
+    audio_path: &Path,
+    use_groq: bool,
+) -> Result<TimestampedTranscript> {
     let (key, url, model) = if use_groq {
         (
             std::env::var("GROQ_API_KEY").unwrap_or_default(),
@@ -756,7 +793,11 @@ pub async fn transcribe_with_openai_or_groq(audio_path: &Path, use_groq: bool) -
         anyhow::bail!("PROVIDER_RATE_LIMITED::Cloud STT rate limit (429)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("Cloud STT HTTP {}: {}", resp.status(), resp.text().await.unwrap_or_default());
+        anyhow::bail!(
+            "Cloud STT HTTP {}: {}",
+            resp.status(),
+            resp.text().await.unwrap_or_default()
+        );
     }
     let v: serde_json::Value = resp.json().await?;
     let full_text = v["text"].as_str().unwrap_or("").to_string();
@@ -803,7 +844,9 @@ pub async fn transcribe_audio(
 
     // Explicit Vosk only when user literally requested Vosk and model exists
     if p == "vosk" && vosk_model_path.exists() {
-        if let Ok(tr) = transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await {
+        if let Ok(tr) =
+            transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await
+        {
             return Ok(tr);
         }
     }
@@ -837,12 +880,17 @@ pub async fn transcribe_audio(
                 return Ok(tr);
             }
             if whisper_model_path.exists() {
-                if let Ok(tr) = transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model).await {
+                if let Ok(tr) =
+                    transcribe_with_whisper(audio_path, whisper_model_path, seg_model, emb_model)
+                        .await
+                {
                     return Ok(tr);
                 }
             }
             if vosk_model_path.exists() {
-                if let Ok(tr) = transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await {
+                if let Ok(tr) =
+                    transcribe_with_vosk(audio_path, vosk_model_path, seg_model, emb_model).await
+                {
                     return Ok(tr);
                 }
             }
@@ -913,8 +961,16 @@ fn plan_chunk_windows(total_duration: f64, silences: &[f64]) -> Vec<(usize, f64,
             silences
                 .iter()
                 .copied()
-                .filter(|&s| s >= (nominal_end - 45.0).max(start + 120.0) && s <= (nominal_end + 30.0).min(total_duration))
-                .min_by(|a, b| (a - nominal_end).abs().partial_cmp(&(b - nominal_end).abs()).unwrap_or(std::cmp::Ordering::Equal))
+                .filter(|&s| {
+                    s >= (nominal_end - 45.0).max(start + 120.0)
+                        && s <= (nominal_end + 30.0).min(total_duration)
+                })
+                .min_by(|a, b| {
+                    (a - nominal_end)
+                        .abs()
+                        .partial_cmp(&(b - nominal_end).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
                 .unwrap_or(nominal_end)
         };
         windows.push((idx, start, split_end));
@@ -994,13 +1050,22 @@ pub async fn transcribe_audio_chunked(
             if chunk_json.exists() {
                 if let Ok(raw) = tokio::fs::read_to_string(&chunk_json).await {
                     if let Ok(cached) = serde_json::from_str::<TimestampedTranscript>(&raw) {
-                        info!("Reusing persisted STT chunk {} ({} words)", idx, cached.words.len());
-                        return Ok::<(usize, f64, TimestampedTranscript), anyhow::Error>((idx, start, cached));
+                        info!(
+                            "Reusing persisted STT chunk {} ({} words)",
+                            idx,
+                            cached.words.len()
+                        );
+                        return Ok::<(usize, f64, TimestampedTranscript), anyhow::Error>((
+                            idx, start, cached,
+                        ));
                     }
                 }
             }
 
-            let _permit = sem.acquire().await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let _permit = sem
+                .acquire()
+                .await
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let chunk_wav = cache_dir.join(format!("chunk_{:04}.wav", idx));
             let len = (end - start).max(1.0);
             let status = tokio::process::Command::new("ffmpeg")
@@ -1025,17 +1090,14 @@ pub async fn transcribe_audio_chunked(
 
             if !status.success() {
                 tokio::fs::remove_file(&chunk_wav).await.ok();
-                anyhow::bail!("AUDIO_EXTRACT_FAILED::ffmpeg chunk split failed at {:.1}s", start);
+                anyhow::bail!(
+                    "AUDIO_EXTRACT_FAILED::ffmpeg chunk split failed at {:.1}s",
+                    start
+                );
             }
 
             let res = transcribe_audio(
-                &chunk_wav,
-                &provider,
-                &dg_key,
-                &vosk_p,
-                &whisp_p,
-                &seg_p,
-                &emb_p,
+                &chunk_wav, &provider, &dg_key, &vosk_p, &whisp_p, &seg_p, &emb_p,
             )
             .await;
             tokio::fs::remove_file(&chunk_wav).await.ok();
@@ -1097,18 +1159,27 @@ pub async fn diarize_words_local(
         let temp_wav = audio_path_buf.with_extension("pyannote_tmp.wav");
         let status = std::process::Command::new("ffmpeg")
             .args([
-                "-y", "-i", audio_path_buf.to_str().unwrap_or_default(),
-                "-vn", "-ac", "1", "-ar", "16000", "-f", "wav",
+                "-y",
+                "-i",
+                audio_path_buf.to_str().unwrap_or_default(),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "wav",
                 temp_wav.to_str().unwrap_or_default(),
             ])
             .status()?;
-        
+
         if !status.success() {
             anyhow::bail!("FFmpeg conversion failed");
         }
 
         let mut reader = hound::WavReader::open(&temp_wav)?;
-        let samples: Vec<f32> = reader.samples::<i16>()
+        let samples: Vec<f32> = reader
+            .samples::<i16>()
             .map(|s| (s.unwrap_or(0) as f32) / 32768.0)
             .collect();
         let _ = std::fs::remove_file(&temp_wav);
@@ -1116,8 +1187,14 @@ pub async fn diarize_words_local(
         let mut pipeline = OwnedDiarizationPipeline::from_pretrained(ExecutionMode::Cpu)?;
         let result = pipeline.run(&samples)?;
 
-        struct SpeakerSegment { start: f64, end: f64, speaker: String }
-        let segments: Vec<SpeakerSegment> = result.discrete_diarization.to_segments()
+        struct SpeakerSegment {
+            start: f64,
+            end: f64,
+            speaker: String,
+        }
+        let segments: Vec<SpeakerSegment> = result
+            .discrete_diarization
+            .to_segments()
             .into_iter()
             .map(|s| SpeakerSegment {
                 start: s.start as f64,
@@ -1136,11 +1213,13 @@ pub async fn diarize_words_local(
             let mut found = false;
             for segment in &segments {
                 if word_mid >= segment.start && word_mid <= segment.end {
-                    let spk_id = *speaker_map.entry(segment.speaker.clone()).or_insert_with(|| {
-                        let id = next_id;
-                        next_id += 1;
-                        id
-                    });
+                    let spk_id = *speaker_map
+                        .entry(segment.speaker.clone())
+                        .or_insert_with(|| {
+                            let id = next_id;
+                            next_id += 1;
+                            id
+                        });
                     word.speaker = Some(spk_id);
                     found = true;
                     break;
@@ -1150,13 +1229,17 @@ pub async fn diarize_words_local(
                 word.speaker = Some(0);
             }
         }
-        
+
         Ok(words_clone)
-    }).await?;
+    })
+    .await?;
 
     if let Ok(updated_words) = res {
         *words = updated_words;
-        tracing::info!("speakrs diarization applied successfully to {} words", words.len());
+        tracing::info!(
+            "speakrs diarization applied successfully to {} words",
+            words.len()
+        );
     }
 
     Ok(())
@@ -1178,12 +1261,20 @@ pub async fn transcribe_with_deepgram(
     audio_path: &Path,
     api_key: &str,
 ) -> Result<TimestampedTranscript> {
-    info!("Transcribing with Deepgram Nova-3: {}", audio_path.display());
+    info!(
+        "Transcribing with Deepgram Nova-3: {}",
+        audio_path.display()
+    );
 
-    let audio_bytes = tokio::fs::read(audio_path).await
+    let audio_bytes = tokio::fs::read(audio_path)
+        .await
         .context("Failed to read audio file")?;
     let file_size = audio_bytes.len();
-    info!("Audio file size: {} bytes ({:.1} MB)", file_size, file_size as f64 / 1_048_576.0);
+    info!(
+        "Audio file size: {} bytes ({:.1} MB)",
+        file_size,
+        file_size as f64 / 1_048_576.0
+    );
 
     let client = reqwest::Client::new();
     let response = client
@@ -1202,35 +1293,43 @@ pub async fn transcribe_with_deepgram(
         anyhow::bail!("Deepgram error {}: {}", status, body);
     }
 
-    let json: serde_json::Value = response.json().await
+    let json: serde_json::Value = response
+        .json()
+        .await
         .context("Failed to parse Deepgram response")?;
 
     let alternative = json
         .pointer("/results/channels/0/alternatives/0")
         .context("Unexpected Deepgram response shape")?;
 
-    let full_text = alternative["transcript"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
+    let full_text = alternative["transcript"].as_str().unwrap_or("").to_string();
 
     let words: Vec<DeepgramWord> = alternative["words"]
         .as_array()
-        .map(|arr| arr.iter().filter_map(|w| {
-            Some(DeepgramWord {
-                word: w["word"].as_str()?.to_string(),
-                start: w["start"].as_f64()?,
-                end: w["end"].as_f64()?,
-                confidence: w["confidence"].as_f64().unwrap_or(1.0),
-                punctuated_word: w["punctuated_word"].as_str().map(|s| s.to_string()),
-                speaker: w["speaker"].as_i64().map(|s| s as i32),
-            })
-        }).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|w| {
+                    Some(DeepgramWord {
+                        word: w["word"].as_str()?.to_string(),
+                        start: w["start"].as_f64()?,
+                        end: w["end"].as_f64()?,
+                        confidence: w["confidence"].as_f64().unwrap_or(1.0),
+                        punctuated_word: w["punctuated_word"].as_str().map(|s| s.to_string()),
+                        speaker: w["speaker"].as_i64().map(|s| s as i32),
+                    })
+                })
+                .collect()
+        })
         .unwrap_or_default();
 
     let duration = words.last().map(|w| w.end).unwrap_or(0.0);
     let speakers: Vec<i32> = words.iter().filter_map(|w| w.speaker).collect();
-    info!("Transcription complete: {} words, {:.1}s (diarized speakers: {:?})", words.len(), duration, speakers);
+    info!(
+        "Transcription complete: {} words, {:.1}s (diarized speakers: {:?})",
+        words.len(),
+        duration,
+        speakers
+    );
 
     Ok(TimestampedTranscript {
         full_text,
@@ -1240,7 +1339,11 @@ pub async fn transcribe_with_deepgram(
 }
 
 /// Split transcript into 30-minute chunks with 2-minute overlap
-pub fn chunk_transcript(transcript: &TimestampedTranscript, chunk_mins: f64, overlap_mins: f64) -> Vec<Vec<&DeepgramWord>> {
+pub fn chunk_transcript(
+    transcript: &TimestampedTranscript,
+    chunk_mins: f64,
+    overlap_mins: f64,
+) -> Vec<Vec<&DeepgramWord>> {
     let chunk_secs = chunk_mins * 60.0;
     let overlap_secs = overlap_mins * 60.0;
     let mut chunks = Vec::new();
@@ -1248,7 +1351,9 @@ pub fn chunk_transcript(transcript: &TimestampedTranscript, chunk_mins: f64, ove
 
     loop {
         let end = start + chunk_secs;
-        let chunk: Vec<&DeepgramWord> = transcript.words.iter()
+        let chunk: Vec<&DeepgramWord> = transcript
+            .words
+            .iter()
             .filter(|w| w.start >= start && w.start < end)
             .collect();
         if chunk.is_empty() {

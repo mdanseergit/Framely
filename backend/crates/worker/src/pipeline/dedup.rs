@@ -64,7 +64,11 @@ pub fn select_diverse_segments(
         .filter(|s| s.virality.total_score >= min_quality_score)
         .cloned()
         .collect();
-    let use_pool = if high_quality.is_empty() { valid.clone() } else { high_quality.clone() };
+    let use_pool = if high_quality.is_empty() {
+        valid.clone()
+    } else {
+        high_quality.clone()
+    };
 
     let dur = total_duration_s.max(
         use_pool
@@ -104,7 +108,8 @@ pub fn select_diverse_segments(
         if kept.len() >= target {
             break;
         }
-        let b = ((timestamp_to_seconds(&seg.start_time) / bucket_width) as usize).min(num_buckets - 1);
+        let b =
+            ((timestamp_to_seconds(&seg.start_time) / bucket_width) as usize).min(num_buckets - 1);
         if bucket_counts[b] < max_per_bucket && try_insert(seg, &mut kept) {
             bucket_counts[b] += 1;
         }
@@ -152,6 +157,9 @@ pub fn select_diverse_segments(
 }
 
 /// Backward-compatible wrapper preserving callers of `dedup_segments`.
-pub fn dedup_segments(segments: Vec<TranscriptSegment>, max_clips: usize) -> Vec<TranscriptSegment> {
+pub fn dedup_segments(
+    segments: Vec<TranscriptSegment>,
+    max_clips: usize,
+) -> Vec<TranscriptSegment> {
     select_diverse_segments(segments, max_clips, 0.0, 50).clips
 }

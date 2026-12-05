@@ -114,7 +114,12 @@ pub fn compute_text_tiling_chapters(words: &[DeepgramWord], duration: f64) -> Ve
         }
         let vocab: HashSet<String> = bw
             .iter()
-            .map(|w| w.word.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+            .map(|w| {
+                w.word
+                    .to_lowercase()
+                    .trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_string()
+            })
             .filter(|s| s.len() >= 4)
             .collect();
         blocks.push((bw.first().unwrap().start, bw.last().unwrap().end, bw, vocab));
@@ -139,13 +144,21 @@ pub fn compute_text_tiling_chapters(words: &[DeepgramWord], duration: f64) -> Ve
     shifts.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
 
     let desired_splits = target_chapters.saturating_sub(1).min(shifts.len());
-    let mut split_indices: Vec<usize> = shifts.into_iter().take(desired_splits).map(|(i, _)| i).collect();
+    let mut split_indices: Vec<usize> = shifts
+        .into_iter()
+        .take(desired_splits)
+        .map(|(i, _)| i)
+        .collect();
     split_indices.sort_unstable();
     split_indices.dedup();
 
     let mut chapters = Vec::new();
     let mut prev = 0usize;
-    for (ci, &split_at) in split_indices.iter().chain(std::iter::once(&blocks.len())).enumerate() {
+    for (ci, &split_at) in split_indices
+        .iter()
+        .chain(std::iter::once(&blocks.len()))
+        .enumerate()
+    {
         if split_at <= prev {
             continue;
         }
@@ -241,7 +254,12 @@ pub async fn extract_audio_energy_buckets(media_path: Option<&Path>) -> HashMap<
         let mut cur_sec = 0usize;
         for line in s.lines() {
             if let Some(pos) = line.find("pts_time:") {
-                if let Ok(t) = line[pos + 9..].split_whitespace().next().unwrap_or("0").parse::<f64>() {
+                if let Ok(t) = line[pos + 9..]
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("0")
+                    .parse::<f64>()
+                {
                     cur_sec = (t / 10.0).floor() as usize;
                 }
             } else if let Some(pos) = line.find("RMS_level=") {
@@ -285,7 +303,10 @@ pub fn build_clip_candidates(
         if w_slice.len() >= 10 {
             let (s, e) = snap_window_to_words(words, t, raw_end, 12.0, 75.0);
             let span = (e - s).max(1.0);
-            let exact_w: Vec<&DeepgramWord> = words.iter().filter(|w| w.start >= s && w.end <= e).collect();
+            let exact_w: Vec<&DeepgramWord> = words
+                .iter()
+                .filter(|w| w.start >= s && w.end <= e)
+                .collect();
             let speech_rate = exact_w.len() as f64 / span;
             let (q_hits, ex_hits) = count_hook_phrases(&exact_w);
 
@@ -377,7 +398,11 @@ pub fn build_clip_candidates(
             }
         }
     }
-    picked.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+    picked.sort_by(|a, b| {
+        a.start
+            .partial_cmp(&b.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     picked
 }
 
@@ -425,17 +450,32 @@ pub fn snap_window_to_words(
             let prev_punct = if *idx == 0 {
                 true
             } else {
-                let p = words[idx - 1].punctuated_word.as_deref().unwrap_or(&words[idx - 1].word);
-                p.ends_with('.') || p.ends_with('?') || p.ends_with('!') || (w.start - words[idx - 1].end >= 0.45)
+                let p = words[idx - 1]
+                    .punctuated_word
+                    .as_deref()
+                    .unwrap_or(&words[idx - 1].word);
+                p.ends_with('.')
+                    || p.ends_with('?')
+                    || p.ends_with('!')
+                    || (w.start - words[idx - 1].end >= 0.45)
             };
             let dist = ((w.start - req_start).abs() * 100.0) as i64;
-            if prev_punct { dist - 200 } else { dist }
+            if prev_punct {
+                dist - 200
+            } else {
+                dist
+            }
         })
         .map(|(_, w)| w.start)
         .unwrap_or_else(|| {
             words
                 .iter()
-                .min_by(|a, b| (a.start - req_start).abs().partial_cmp(&(b.start - req_start).abs()).unwrap_or(std::cmp::Ordering::Equal))
+                .min_by(|a, b| {
+                    (a.start - req_start)
+                        .abs()
+                        .partial_cmp(&(b.start - req_start).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
                 .map(|w| w.start)
                 .unwrap_or(req_start.max(first_t))
         });
@@ -448,14 +488,23 @@ pub fn snap_window_to_words(
             let pw = w.punctuated_word.as_deref().unwrap_or(&w.word);
             let is_end = pw.ends_with('.') || pw.ends_with('?') || pw.ends_with('!');
             let dist = ((w.end - target_e).abs() * 100.0) as i64;
-            if is_end { dist - 200 } else { dist }
+            if is_end {
+                dist - 200
+            } else {
+                dist
+            }
         })
         .map(|w| w.end)
         .unwrap_or_else(|| {
             words
                 .iter()
                 .filter(|w| w.end > s + 1.0)
-                .min_by(|a, b| (a.end - target_e).abs().partial_cmp(&(b.end - target_e).abs()).unwrap_or(std::cmp::Ordering::Equal))
+                .min_by(|a, b| {
+                    (a.end - target_e)
+                        .abs()
+                        .partial_cmp(&(b.end - target_e).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
                 .map(|w| w.end)
                 .unwrap_or(target_e)
         });
@@ -501,7 +550,10 @@ pub fn extract_transcript_window(
     for (i, &w) in slice.iter().enumerate() {
         buf.push(w);
         let pw = w.punctuated_word.as_deref().unwrap_or(&w.word);
-        let pause_next = slice.get(i + 1).map(|nx| nx.start - w.end >= 0.8).unwrap_or(true);
+        let pause_next = slice
+            .get(i + 1)
+            .map(|nx| nx.start - w.end >= 0.8)
+            .unwrap_or(true);
         if buf.len() >= 35 || (pause_next && buf.len() >= 12) || i == slice.len() - 1 {
             let line = format!(
                 "[{:.1}s-{:.1}s] {}",
@@ -552,16 +604,30 @@ pub fn validate_and_snap_clip_plan(
 
     for (idx, item) in submitted.into_iter().enumerate() {
         if item.start < -0.1 || item.end <= item.start {
-            anyhow::bail!("Clip {} has invalid timing [{}, {}]: start must be >= 0 and < end", idx + 1, item.start, item.end);
+            anyhow::bail!(
+                "Clip {} has invalid timing [{}, {}]: start must be >= 0 and < end",
+                idx + 1,
+                item.start,
+                item.end
+            );
         }
         if item.start > dur + 1.0 {
-            anyhow::bail!("Clip {} start {:.1}s exceeds video duration {:.1}s", idx + 1, item.start, dur);
+            anyhow::bail!(
+                "Clip {} start {:.1}s exceeds video duration {:.1}s",
+                idx + 1,
+                item.start,
+                dur
+            );
         }
         if item.title.trim().is_empty() {
             anyhow::bail!("Clip {} is missing a non-empty title", idx + 1);
         }
         if !(0..=100).contains(&item.viral_score) {
-            anyhow::bail!("Clip {} viral_score {} must be in 0..=100", idx + 1, item.viral_score);
+            anyhow::bail!(
+                "Clip {} viral_score {} must be in 0..=100",
+                idx + 1,
+                item.viral_score
+            );
         }
 
         let (snapped_s, snapped_e) = snap_window_to_words(words, item.start, item.end, 10.0, 90.0);
@@ -671,7 +737,12 @@ mod tests {
                 end: 16.0,
                 title: "Founders Secret".into(),
                 viral_score: 88,
-                sub_scores: SubScores { hook: 22, retention: 22, emotion: 22, shareability: 22 },
+                sub_scores: SubScores {
+                    hook: 22,
+                    retention: 22,
+                    emotion: 22,
+                    shareability: 22,
+                },
                 reason: "Strong hook".into(),
                 hook_text: Some("The secret truth".into()),
                 caption_style: None,
@@ -684,7 +755,12 @@ mod tests {
                 end: 16.1,
                 title: "Duplicate".into(),
                 viral_score: 60,
-                sub_scores: SubScores { hook: 15, retention: 15, emotion: 15, shareability: 15 },
+                sub_scores: SubScores {
+                    hook: 15,
+                    retention: 15,
+                    emotion: 15,
+                    shareability: 15,
+                },
                 reason: "Dup".into(),
                 hook_text: None,
                 caption_style: None,
@@ -693,7 +769,8 @@ mod tests {
                 segments: None,
             },
         ];
-        let (snapped, warnings) = validate_and_snap_clip_plan(&words, 35.0, &HashMap::new(), plan).unwrap();
+        let (snapped, warnings) =
+            validate_and_snap_clip_plan(&words, 35.0, &HashMap::new(), plan).unwrap();
         assert_eq!(snapped.len(), 1);
         assert!(warnings.iter().any(|w| w.contains("Deduped")));
     }

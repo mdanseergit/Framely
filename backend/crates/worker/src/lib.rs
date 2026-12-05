@@ -7,10 +7,15 @@ use tokio::process::Command;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-pub use pipeline::tts::WordTimestamp;
 pub use pipeline::studio_llm::ScriptItem;
+pub use pipeline::tts::WordTimestamp;
 
-struct WordRange { start_idx: usize, end_idx: usize, start_time: f64, end_time: f64 }
+struct WordRange {
+    start_idx: usize,
+    end_idx: usize,
+    start_time: f64,
+    end_time: f64,
+}
 
 /// Start the in-process worker loop. Receives task IDs from the API via an
 /// mpsc channel and processes each in a spawned Tokio task.
@@ -64,18 +69,16 @@ pub async fn emit_progress(db: &DbPool, task_id: &str, percent: i32, message: &s
 
 /// Returns true if cancel_requested is set; also updates status to 'cancelled'.
 pub async fn check_cancelled(db: &DbPool, task_id: &str) -> bool {
-    let flag: Option<i64> = sqlx::query_scalar(
-        "SELECT cancel_requested FROM tasks WHERE id = ?"
-    )
-    .bind(task_id)
-    .fetch_optional(db)
-    .await
-    .ok()
-    .flatten();
+    let flag: Option<i64> = sqlx::query_scalar("SELECT cancel_requested FROM tasks WHERE id = ?")
+        .bind(task_id)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten();
 
     if flag.unwrap_or(0) != 0 {
         sqlx::query(
-            "UPDATE tasks SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?"
+            "UPDATE tasks SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?",
         )
         .bind(task_id)
         .execute(db)
@@ -91,12 +94,10 @@ pub async fn check_cancelled(db: &DbPool, task_id: &str) -> bool {
 async fn process_task(db: DbPool, task_id: Uuid) -> anyhow::Result<()> {
     let task_id_str = task_id.to_string();
 
-    let task = match sqlx::query_as::<_, novaclip_db::Task>(
-        "SELECT * FROM tasks WHERE id = ?"
-    )
-    .bind(&task_id_str)
-    .fetch_optional(&db)
-    .await
+    let task = match sqlx::query_as::<_, novaclip_db::Task>("SELECT * FROM tasks WHERE id = ?")
+        .bind(&task_id_str)
+        .fetch_optional(&db)
+        .await
     {
         Ok(Some(t)) => t,
         Ok(None) => {
@@ -135,22 +136,27 @@ async fn process_task(db: DbPool, task_id: Uuid) -> anyhow::Result<()> {
         split_divider: task.split_divider,
         originality_boost: task.originality_boost.clone(),
         translate_language: task.translate_language.clone(),
-        giphy_api_key: std::env::var("GIPHY_API_KEY").ok().filter(|s| !s.is_empty())
+        giphy_api_key: std::env::var("GIPHY_API_KEY")
+            .ok()
+            .filter(|s| !s.is_empty())
             .or_else(|| task.giphy_api_key.clone().filter(|s| !s.trim().is_empty())),
         filtered_words: serde_json::from_str::<Vec<String>>(&task.filtered_words)
             .unwrap_or_default(),
         output_dir: std::env::var("OUTPUT_DIR").unwrap_or_else(|_| "outputs".into()),
         temp_dir: std::env::var("TEMP_DIR").unwrap_or_else(|_| "temp".into()),
-        gemini_api_key: task.gemini_api_key
+        gemini_api_key: task
+            .gemini_api_key
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| std::env::var("GEMINI_API_KEY").unwrap_or_default()),
         gemini_model: std::env::var("GEMINI_MODEL")
             .unwrap_or_else(|_| "gemini-3.1-flash-lite".into()),
         llm_provider: task.llm_provider.clone(),
-        deepgram_api_key: task.deepgram_api_key
+        deepgram_api_key: task
+            .deepgram_api_key
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| std::env::var("DEEPGRAM_API_KEY").unwrap_or_default()),
-        openrouter_api_key: task.openrouter_api_key
+        openrouter_api_key: task
+            .openrouter_api_key
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| std::env::var("OPENROUTER_API_KEY").unwrap_or_default()),
         stt_provider: if task.stt_provider.trim().is_empty() {
@@ -166,20 +172,42 @@ async fn process_task(db: DbPool, task_id: Uuid) -> anyhow::Result<()> {
             .unwrap_or_else(|_| "models/segmentation-3.0.onnx".into()),
         pyannote_embedding_model_path: std::env::var("PYANNOTE_EMBEDDING_MODEL_PATH")
             .unwrap_or_else(|_| "models/wespeaker_en_voxceleb_CAM++.onnx".into()),
-        pexels_api_key: std::env::var("PEXELS_API_KEY").ok().filter(|s| !s.is_empty()),
-        pixabay_api_key: std::env::var("PIXABAY_API_KEY").ok().filter(|s| !s.is_empty()),
-        studio_payload: task.studio_payload.as_ref().and_then(|s| serde_json::from_str(s).ok()),
+        pexels_api_key: std::env::var("PEXELS_API_KEY")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        pixabay_api_key: std::env::var("PIXABAY_API_KEY")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        studio_payload: task
+            .studio_payload
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok()),
         highlight_color: task.highlight_color.clone(),
         caption_animation: task.caption_animation.clone(),
         auto_emojis: task.auto_emojis,
         watermark_position: task.watermark_position.clone(),
         watermark_opacity: task.watermark_opacity,
         watermark_path: task.watermark_path.clone(),
-        novaedit_payload: task.novaedit_payload.as_ref().and_then(|s| serde_json::from_str(s).ok()),
-        edit_plan: task.edit_plan.as_ref().and_then(|s| serde_json::from_str(s).ok()),
-        review_score: task.review_score.as_ref().and_then(|s| serde_json::from_str(s).ok()),
-        repurpose_payload: task.repurpose_payload.as_ref().and_then(|s| serde_json::from_str(s).ok()),
-        repurpose_result: task.repurpose_result.as_ref().and_then(|s| serde_json::from_str(s).ok()),
+        novaedit_payload: task
+            .novaedit_payload
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok()),
+        edit_plan: task
+            .edit_plan
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok()),
+        review_score: task
+            .review_score
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok()),
+        repurpose_payload: task
+            .repurpose_payload
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok()),
+        repurpose_result: task
+            .repurpose_result
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok()),
     };
 
     let output_dir = PathBuf::from(&cfg.output_dir).join(task_id.to_string());
@@ -187,11 +215,13 @@ async fn process_task(db: DbPool, task_id: Uuid) -> anyhow::Result<()> {
 
     if cfg.source_type == "agentic" {
         // NovaEdit fully manages its own status transitions (awaiting_approval / completed)
-        return pipeline::nova_edit::process_nova_edit_task(&db, &cfg, &output_dir, &task_id_str).await;
+        return pipeline::nova_edit::process_nova_edit_task(&db, &cfg, &output_dir, &task_id_str)
+            .await;
     }
 
     if cfg.source_type == "repurpose" {
-        return pipeline::repurpose::process_repurpose_task(&db, &cfg, &output_dir, &task_id_str).await;
+        return pipeline::repurpose::process_repurpose_task(&db, &cfg, &output_dir, &task_id_str)
+            .await;
     }
 
     if cfg.source_type == "studio" {
@@ -220,12 +250,22 @@ async fn publish_studio_video_if_requested(
     output_dir: &Path,
     task_id_str: &str,
 ) {
-    let Some(payload) = cfg.studio_payload.as_ref() else { return };
+    let Some(payload) = cfg.studio_payload.as_ref() else {
+        return;
+    };
     if payload.get("mode").and_then(|v| v.as_str()) != Some("ai-shorts") {
         return;
     }
-    let shorts = payload.get("shorts_payload").cloned().unwrap_or_else(|| serde_json::json!({}));
-    if shorts.get("publish").and_then(|v| v.as_bool()).unwrap_or(false) != true {
+    let shorts = payload
+        .get("shorts_payload")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    if shorts
+        .get("publish")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        != true
+    {
         return;
     }
     let Some(api_key) = payload
@@ -239,14 +279,24 @@ async fn publish_studio_video_if_requested(
 
     let video_path = output_dir.join("final_video.mp4");
     if !video_path.exists() {
-        warn!("[Publish] Final video missing at {} — skipping auto-publish", video_path.display());
+        warn!(
+            "[Publish] Final video missing at {} — skipping auto-publish",
+            video_path.display()
+        );
         return;
     }
 
     let script = payload.get("script").and_then(|v| v.as_str()).unwrap_or("");
-    let product_desc = shorts.get("product_description").and_then(|v| v.as_str()).unwrap_or("");
+    let product_desc = shorts
+        .get("product_description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let title = product_desc.split('\n').next().unwrap_or(script).trim();
-    let title = if title.is_empty() { "AI Short".to_string() } else { title.chars().take(70).collect() };
+    let title = if title.is_empty() {
+        "AI Short".to_string()
+    } else {
+        title.chars().take(70).collect()
+    };
     let description = format!("{}\n\n#shorts #ai #product", script.trim());
 
     let profile = shorts
@@ -266,9 +316,29 @@ async fn publish_studio_video_if_requested(
         },
     };
 
-    emit_progress(db, task_id_str, 96, "Publishing to YouTube (Upload-Post)...", "processing").await;
-    info!("[Publish] Uploading {} to YouTube via Upload-Post as '{}'", video_path.display(), username);
-    match pipeline::uploadpost::publish_video(api_key, &username, &video_path, &title, &description, &["youtube".to_string()]).await {
+    emit_progress(
+        db,
+        task_id_str,
+        96,
+        "Publishing to YouTube (Upload-Post)...",
+        "processing",
+    )
+    .await;
+    info!(
+        "[Publish] Uploading {} to YouTube via Upload-Post as '{}'",
+        video_path.display(),
+        username
+    );
+    match pipeline::uploadpost::publish_video(
+        api_key,
+        &username,
+        &video_path,
+        &title,
+        &description,
+        &["youtube".to_string()],
+    )
+    .await
+    {
         Ok(body) => {
             emit_progress(db, task_id_str, 99, "Published to YouTube!", "processing").await;
             info!("[Publish] YouTube publish submitted successfully: {}", body);
@@ -279,7 +349,10 @@ async fn publish_studio_video_if_requested(
     }
 }
 
-pub async fn load_link_access_options(db: &DbPool, temp_dir: &str) -> pipeline::ingest::LinkAccessOptions {
+pub async fn load_link_access_options(
+    db: &DbPool,
+    temp_dir: &str,
+) -> pipeline::ingest::LinkAccessOptions {
     let row: Option<(
         Option<String>,
         Option<String>,
@@ -351,7 +424,10 @@ impl StageRecorder {
     fn end(&mut self, span: StageSpan, bytes: u64, frames: u64, detail: &str) {
         let end_ms = self.pipeline_start.elapsed().as_millis() as u64;
         let duration_ms = span.started_at.elapsed().as_millis() as u64;
-        *self.stage_totals_ms.entry(span.stage.to_string()).or_insert(0) += duration_ms;
+        *self
+            .stage_totals_ms
+            .entry(span.stage.to_string())
+            .or_insert(0) += duration_ms;
         self.spans.push(serde_json::json!({
             "stage": span.stage,
             "start_ms": span.start_ms,
@@ -370,12 +446,14 @@ impl StageRecorder {
             "spans": self.spans,
             "meta": extra,
         });
-        sqlx::query("UPDATE tasks SET stage_timings = ?, updated_at = datetime('now') WHERE id = ?")
-            .bind(payload.to_string())
-            .bind(task_id_str)
-            .execute(db)
-            .await
-            .ok();
+        sqlx::query(
+            "UPDATE tasks SET stage_timings = ?, updated_at = datetime('now') WHERE id = ?",
+        )
+        .bind(payload.to_string())
+        .bind(task_id_str)
+        .execute(db)
+        .await
+        .ok();
     }
 }
 
@@ -414,7 +492,14 @@ async fn process_standard_task(
     let scheduler = get_scheduler().await;
     let mut rec = StageRecorder::new();
 
-    emit_progress(db, task_id_str, 5, "Probing link & captions in parallel...", "processing").await;
+    emit_progress(
+        db,
+        task_id_str,
+        5,
+        "Probing link & captions in parallel...",
+        "processing",
+    )
+    .await;
     let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
     let stt_order = std::env::var("FRAMELY_STT_ORDER").unwrap_or_else(|_| "captions_first".into());
 
@@ -425,7 +510,10 @@ async fn process_standard_task(
 
     // STAGE 1: Parallel metadata probe + captions check (NO upfront 1080p download, NO 360p full proxy)
     let sp_acq1 = rec.begin("probe_and_captions");
-    if cfg.source_type == "upload" || cfg.source_type == "local_file" || Path::new(&cfg.url).exists() {
+    if cfg.source_type == "upload"
+        || cfg.source_type == "local_file"
+        || Path::new(&cfg.url).exists()
+    {
         let p = if cfg.source_type == "upload" {
             resolve_upload_path(&cfg.url, &cfg.temp_dir)
         } else {
@@ -439,7 +527,12 @@ async fn process_standard_task(
     } else if stt_order != "local_first" {
         let (probe_res, cap_res) = tokio::join!(
             probe_url_fast(&cfg.url, &link_opts),
-            fetch_and_validate_platform_captions(&cfg.url, 0.0, &cfg.translate_language, &link_opts)
+            fetch_and_validate_platform_captions(
+                &cfg.url,
+                0.0,
+                &cfg.translate_language,
+                &link_opts
+            )
         );
         if let Some(pr) = probe_res {
             probed_duration = pr.duration_seconds.unwrap_or(0.0);
@@ -453,7 +546,11 @@ async fn process_standard_task(
             }
         }
         if let Ok((cap_tr, cap_src)) = cap_res {
-            info!("DAG fast path: validated {} ({} words) — skipped full pre-download & audio STT", cap_src, cap_tr.words.len());
+            info!(
+                "DAG fast path: validated {} ({} words) — skipped full pre-download & audio STT",
+                cap_src,
+                cap_tr.words.len()
+            );
             if probed_duration <= 0.0 {
                 probed_duration = cap_tr.duration;
             }
@@ -464,7 +561,16 @@ async fn process_standard_task(
             probed_duration = pr.duration_seconds.unwrap_or(0.0);
         }
     }
-    rec.end(sp_acq1, 0, 0, if transcript_opt.is_some() { "captions_hit" } else { "captions_miss" });
+    rec.end(
+        sp_acq1,
+        0,
+        0,
+        if transcript_opt.is_some() {
+            "captions_hit"
+        } else {
+            "captions_miss"
+        },
+    );
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
@@ -480,22 +586,42 @@ async fn process_standard_task(
         let wav_path = if let Some(ref p) = local_source_path {
             extract_audio(p, &cfg.temp_dir).await.map_err(|e| {
                 let f = classify_stt_error(&e.to_string());
-                anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
+                anyhow::anyhow!(
+                    "{}::{}",
+                    serde_json::to_string(&f).unwrap_or_default(),
+                    f.message
+                )
             })?
         } else {
-            emit_progress(db, task_id_str, 15, "Downloading audio track...", "processing").await;
+            emit_progress(
+                db,
+                task_id_str,
+                15,
+                "Downloading audio track...",
+                "processing",
+            )
+            .await;
             let raw_audio = download_audio_only_cached(&cfg.url, &link_opts).await?;
             if probed_duration <= 0.0 {
                 probed_duration = get_video_duration(&raw_audio).await.unwrap_or(0.0);
             }
-            let wav = extract_audio(&raw_audio, &cfg.temp_dir).await.map_err(|e| {
-                let f = classify_stt_error(&e.to_string());
-                anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
-            })?;
+            let wav = extract_audio(&raw_audio, &cfg.temp_dir)
+                .await
+                .map_err(|e| {
+                    let f = classify_stt_error(&e.to_string());
+                    anyhow::anyhow!(
+                        "{}::{}",
+                        serde_json::to_string(&f).unwrap_or_default(),
+                        f.message
+                    )
+                })?;
             cleanup_audio = Some(wav.clone());
             wav
         };
-        let aud_bytes = tokio::fs::metadata(&wav_path).await.map(|m| m.len()).unwrap_or(0);
+        let aud_bytes = tokio::fs::metadata(&wav_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
         rec.end(sp_aud_dl, aud_bytes, 0, "audio_only_16k");
 
         let sp_stt = rec.begin("transcribe");
@@ -514,7 +640,11 @@ async fn process_standard_task(
         .await
         .map_err(|e| {
             let f = classify_stt_error(&e.to_string());
-            anyhow::anyhow!("{}::{}", serde_json::to_string(&f).unwrap_or_default(), f.message)
+            anyhow::anyhow!(
+                "{}::{}",
+                serde_json::to_string(&f).unwrap_or_default(),
+                f.message
+            )
         })?;
         rec.end(sp_stt, aud_bytes, tr.words.len() as u64, "chunked_stt");
         tr
@@ -547,7 +677,8 @@ async fn process_standard_task(
         cfg.num_clips.clamp(1, 30)
     };
 
-    let mut eta_tracker = LiveEtaTracker::new(duration, resolved_num_clips, "fast", &scheduler.profile);
+    let mut eta_tracker =
+        LiveEtaTracker::new(duration, resolved_num_clips, "fast", &scheduler.profile);
     let snap0 = eta_tracker.update(35, resolved_num_clips as usize);
     sqlx::query("UPDATE tasks SET eta_low_seconds = ?, eta_high_seconds = ?, first_clip_eta_seconds = ? WHERE id = ?")
         .bind(snap0.low_seconds)
@@ -562,20 +693,25 @@ async fn process_standard_task(
         db,
         task_id_str,
         38,
-        &format!("Finding up to {} best moments ({})...", resolved_num_clips, format_eta_text(&snap0)),
+        &format!(
+            "Finding up to {} best moments ({})...",
+            resolved_num_clips,
+            format_eta_text(&snap0)
+        ),
         "processing",
     )
     .await;
 
     // STAGE 2: N2 Real Sentences -> N3 Whole-Video Digest + Exclusions -> N4/N5 StoryBlueprints & Critic
     let sp_ana = rec.begin("analyze");
-    let source_title_opt: Option<String> = sqlx::query_scalar("SELECT source_title FROM tasks WHERE id = ?")
-        .bind(task_id_str)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
+    let source_title_opt: Option<String> =
+        sqlx::query_scalar("SELECT source_title FROM tasks WHERE id = ?")
+            .bind(task_id_str)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
     let t_hash = transcript_sha256(&transcript_text);
     let sentences = build_sentences(&transcript.words);
     let digest = build_video_digest(&sentences, duration, source_title_opt.as_deref());
@@ -593,10 +729,12 @@ async fn process_standard_task(
     .await
     .ok();
 
-    let mut story_pool = generate_story_candidates(&sentences, &digest, resolved_num_clips as usize);
+    let mut story_pool =
+        generate_story_candidates(&sentences, &digest, resolved_num_clips as usize);
 
     // Optional LLM proposals (grounded via sentence/timestamp alignment if paid keys/Ollama exist)
-    let has_llm_key = !cfg.gemini_api_key.trim().is_empty() || !cfg.openrouter_api_key.trim().is_empty();
+    let has_llm_key =
+        !cfg.gemini_api_key.trim().is_empty() || !cfg.openrouter_api_key.trim().is_empty();
     if has_llm_key && std::env::var("BRAIN").ok().as_deref() != Some("agent") {
         if let Ok(analysis) = analyze_transcript_mapreduce(
             &transcript_text,
@@ -614,7 +752,14 @@ async fn process_standard_task(
                     sentences.iter().position(|s| s.end >= ts_s).or(Some(0)),
                     sentences.iter().rposition(|s| s.start <= ts_e),
                 ) {
-                    if let Some(bp) = pipeline::story::assemble_blueprint(&sentences, &digest, si, ei.max(si), &seg.reasoning, seg.hook_title) {
+                    if let Some(bp) = pipeline::story::assemble_blueprint(
+                        &sentences,
+                        &digest,
+                        si,
+                        ei.max(si),
+                        &seg.reasoning,
+                        seg.hook_title,
+                    ) {
                         story_pool.push(bp);
                     }
                 }
@@ -623,7 +768,12 @@ async fn process_standard_task(
     }
 
     let raw_candidates_count = story_pool.len();
-    rec.end(sp_ana, transcript_text.len() as u64, raw_candidates_count as u64, "story_digest_blueprints");
+    rec.end(
+        sp_ana,
+        transcript_text.len() as u64,
+        raw_candidates_count as u64,
+        "story_digest_blueprints",
+    );
 
     let sp_dedup = rec.begin("dedup");
     let (mut selected_bps, mut quality_bar_note) = select_story_blueprints(
@@ -633,9 +783,15 @@ async fn process_standard_task(
         false,
     );
     if selected_bps.is_empty() && !story_pool.is_empty() {
-        let (relaxed, r_note) = select_story_blueprints(story_pool, duration, resolved_num_clips as usize, true);
+        let (relaxed, r_note) =
+            select_story_blueprints(story_pool, duration, resolved_num_clips as usize, true);
         selected_bps = relaxed;
-        quality_bar_note = r_note.or_else(|| Some("Strict story critic had zero passes; showing best complete-sentence candidates.".into()));
+        quality_bar_note = r_note.or_else(|| {
+            Some(
+                "Strict story critic had zero passes; showing best complete-sentence candidates."
+                    .into(),
+            )
+        });
     }
     if let Some(ref note) = quality_bar_note {
         sqlx::query("UPDATE tasks SET quality_bar_note = ? WHERE id = ?")
@@ -645,8 +801,18 @@ async fn process_standard_task(
             .await
             .ok();
     }
-    rec.end(sp_dedup, 0, selected_bps.len() as u64, &format!("{}->{}", raw_candidates_count, selected_bps.len()));
-    info!("Story DAG selected {} clean clips from {} blueprints (requested {})", selected_bps.len(), raw_candidates_count, resolved_num_clips);
+    rec.end(
+        sp_dedup,
+        0,
+        selected_bps.len() as u64,
+        &format!("{}->{}", raw_candidates_count, selected_bps.len()),
+    );
+    info!(
+        "Story DAG selected {} clean clips from {} blueprints (requested {})",
+        selected_bps.len(),
+        raw_candidates_count,
+        resolved_num_clips
+    );
 
     if selected_bps.is_empty() {
         anyhow::bail!("No clips met the story-complete quality bar for this transcript.");
@@ -661,13 +827,17 @@ async fn process_standard_task(
         .map(|bp| (bp.src_start, bp.src_end))
         .collect();
     let adaptive_gap = (duration / 100.0).clamp(12.0, 90.0);
-    let (merged_ranges, covered_ratio) = merge_section_ranges(&clip_windows, duration, 7.5, adaptive_gap);
+    let (merged_ranges, covered_ratio) =
+        merge_section_ranges(&clip_windows, duration, 7.5, adaptive_gap);
 
     emit_progress(
         db,
         task_id_str,
         48,
-        &format!("Fetching video sections ({:.0}% of duration)...", covered_ratio * 100.0),
+        &format!(
+            "Fetching video sections ({:.0}% of duration)...",
+            covered_ratio * 100.0
+        ),
         "processing",
     )
     .await;
@@ -695,7 +865,12 @@ async fn process_standard_task(
         .iter()
         .filter_map(|s| std::fs::metadata(&s.path).ok().map(|m| m.len()))
         .sum();
-    rec.end(sp_sec, sec_bytes, 0, &format!("{}_sources_{:.0}pct", sources.len(), covered_ratio * 100.0));
+    rec.end(
+        sp_sec,
+        sec_bytes,
+        0,
+        &format!("{}_sources_{:.0}pct", sources.len(), covered_ratio * 100.0),
+    );
 
     let resolve_source = |s: f64, e: f64| -> SectionSource {
         sources
@@ -708,7 +883,13 @@ async fn process_standard_task(
     // STAGE 3B (N2): Refine ONLY chosen ranges (+-3s) on real audio via faster-whisper + silence snap
     let temp_refine_dir = PathBuf::from(&cfg.temp_dir).join("audio_refine");
     let lang_hint = cfg.translate_language.clone();
-    let refined_jobs: Vec<(usize, String, ShortBlueprint, SectionSource, Vec<DeepgramWord>)> = stream::iter(selected_bps.into_iter().enumerate())
+    let refined_jobs: Vec<(
+        usize,
+        String,
+        ShortBlueprint,
+        SectionSource,
+        Vec<DeepgramWord>,
+    )> = stream::iter(selected_bps.into_iter().enumerate())
         .map(|(idx, mut bp)| {
             let src = resolve_source(bp.src_start, bp.src_end);
             let rdir = temp_refine_dir.clone();
@@ -882,7 +1063,12 @@ async fn process_standard_task(
             draft_records.push((idx, cid, dp));
         }
     }
-    rec.end(sp_draft, draft_bytes, (total_clips * 900) as u64, &format!("{}_drafts", draft_records.len()));
+    rec.end(
+        sp_draft,
+        draft_bytes,
+        (total_clips * 900) as u64,
+        &format!("{}_drafts", draft_records.len()),
+    );
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
@@ -899,8 +1085,14 @@ async fn process_standard_task(
             .fetch_optional(db)
             .await
             .unwrap_or(None);
-    let task_tpl_id = task_meta.as_ref().and_then(|r| r.0.clone()).filter(|s| !s.is_empty());
-    let task_intensity = task_meta.as_ref().and_then(|r| r.1.clone()).unwrap_or_else(|| "balanced".into());
+    let task_tpl_id = task_meta
+        .as_ref()
+        .and_then(|r| r.0.clone())
+        .filter(|s| !s.is_empty());
+    let task_intensity = task_meta
+        .as_ref()
+        .and_then(|r| r.1.clone())
+        .unwrap_or_else(|| "balanced".into());
 
     let final_stream = stream::iter(draft_jobs)
         .map(|(idx, clip_id, bp, src, clip_words)| {
@@ -1024,7 +1216,15 @@ async fn process_standard_task(
             final_ok_count += 1;
         }
     }
-    rec.end(sp_final, final_bytes, (final_ok_count * 900) as u64, &format!("{}_finals_{}", final_ok_count, scheduler.profile.selected_encoder));
+    rec.end(
+        sp_final,
+        final_bytes,
+        (final_ok_count * 900) as u64,
+        &format!(
+            "{}_finals_{}",
+            final_ok_count, scheduler.profile.selected_encoder
+        ),
+    );
 
     let total_wall_s = rec.pipeline_start.elapsed().as_secs_f64().max(0.1);
     let init_mid_s = eta_shared.lock().await.initial_est.initial_mid_seconds as f64;
@@ -1072,59 +1272,81 @@ async fn process_studio_task(
     task_id_str: &str,
 ) -> anyhow::Result<()> {
     use pipeline::{
-        studio_llm::StudioLlmProcessor,
-        tts::TtsEngine,
-        scraper::StudioScraper,
-        caption::get_caption_style,
-        crop::output_dimensions,
+        caption::get_caption_style, crop::output_dimensions, scraper::StudioScraper,
+        studio_llm::StudioLlmProcessor, tts::TtsEngine,
     };
 
-    let payload = cfg.studio_payload.as_ref()
+    let payload = cfg
+        .studio_payload
+        .as_ref()
         .ok_or_else(|| anyhow::anyhow!("No studio_payload found for studio task"))?;
 
-    let script = payload["script"].as_str()
+    let script = payload["script"]
+        .as_str()
         .ok_or_else(|| anyhow::anyhow!("Missing script in studio_payload"))?;
     let mode = payload["mode"].as_str().unwrap_or("stock");
-    let llm_provider = payload["llm_provider"].as_str().unwrap_or("gemini-3.1-flash-lite");
+    let llm_provider = payload["llm_provider"]
+        .as_str()
+        .unwrap_or("gemini-3.1-flash-lite");
     let mut tts_provider = payload["tts_provider"].as_str().unwrap_or("edge-tts");
     if mode == "ai" && !matches!(tts_provider, "elevenlabs" | "deepgram-aura") {
         warn!("AI B-Roll mode requires Deepgram or ElevenLabs TTS (word timestamps); using Deepgram Aura instead of '{}'", tts_provider);
         tts_provider = "deepgram-aura";
     }
-    let voice = payload["voice"].as_str().unwrap_or("en-US-ChristopherNeural");
+    let voice = payload["voice"]
+        .as_str()
+        .unwrap_or("en-US-ChristopherNeural");
     let target_duration = payload["duration"].as_i64().unwrap_or(60) as i32;
     let scraper_source = payload["source"].as_str().unwrap_or("all");
     let media_type = payload["media_type"].as_str().unwrap_or("video");
     let vibe = payload["vibe"].as_str().unwrap_or("aesthetic");
-    let subtitle_style = payload["subtitle_style"].as_str().unwrap_or("high_retention");
+    let subtitle_style = payload["subtitle_style"]
+        .as_str()
+        .unwrap_or("high_retention");
     let bg_music = payload["bg_music"].as_str().unwrap_or("none");
 
-    let gemini_key = payload["api_keys"]["gemini_key"].as_str()
+    let gemini_key = payload["api_keys"]["gemini_key"]
+        .as_str()
         .filter(|s| !s.is_empty())
         .or_else(|| Some(&cfg.gemini_api_key))
         .unwrap_or("");
-    let deepgram_key = payload["api_keys"]["deepgram_key"].as_str()
+    let deepgram_key = payload["api_keys"]["deepgram_key"]
+        .as_str()
         .filter(|s| !s.is_empty())
         .or_else(|| Some(&cfg.deepgram_api_key))
         .unwrap_or("");
     let openrouter_key = payload["api_keys"]["openrouter_key"].as_str().unwrap_or("");
     let elevenlabs_key = payload["api_keys"]["elevenlabs_key"].as_str().unwrap_or("");
-    let pexels_key = payload["api_keys"]["pexels_key"].as_str()
+    let pexels_key = payload["api_keys"]["pexels_key"]
+        .as_str()
         .filter(|s| !s.is_empty())
         .or_else(|| cfg.pexels_api_key.as_deref())
         .unwrap_or("");
-    let pixabay_key = payload["api_keys"]["pixabay_key"].as_str()
+    let pixabay_key = payload["api_keys"]["pixabay_key"]
+        .as_str()
         .filter(|s| !s.is_empty())
         .or_else(|| cfg.pixabay_api_key.as_deref())
         .unwrap_or("");
-    let wavespeed_key = payload["api_keys"]["wavespeed_key"].as_str()
+    let wavespeed_key = payload["api_keys"]["wavespeed_key"]
+        .as_str()
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .or_else(|| std::env::var("WAVESPEED_API_KEY").ok().filter(|s| !s.is_empty()))
+        .or_else(|| {
+            std::env::var("WAVESPEED_API_KEY")
+                .ok()
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_default();
 
     if (mode == "ai" || mode == "ai-shorts") && wavespeed_key.is_empty() {
-        anyhow::bail!("{} mode requires a WaveSpeed API key. Add it in Settings.", if mode == "ai" { "AI B-Roll" } else { "AI Shorts" });
+        anyhow::bail!(
+            "{} mode requires a WaveSpeed API key. Add it in Settings.",
+            if mode == "ai" {
+                "AI B-Roll"
+            } else {
+                "AI Shorts"
+            }
+        );
     }
 
     let (out_width, out_height) = output_dimensions(&cfg.aspect_ratio);
@@ -1150,13 +1372,22 @@ async fn process_studio_task(
     caption_style.word_pop = cfg.caption_animation == "word_pop";
 
     // Step 1: Decompose script into sentence + keyword items
-    emit_progress(db, task_id_str, 10, "Decomposing script with AI...", "processing").await;
+    emit_progress(
+        db,
+        task_id_str,
+        10,
+        "Decomposing script with AI...",
+        "processing",
+    )
+    .await;
     let processor = StudioLlmProcessor::new(
         gemini_key.to_string(),
         llm_provider.to_string(),
         openrouter_key.to_string(),
     );
-    let items = processor.decompose_script(script, target_duration).await
+    let items = processor
+        .decompose_script(script, target_duration)
+        .await
         .map_err(|e| anyhow::anyhow!("Script decomposition failed: {}", e))?;
 
     if items.is_empty() {
@@ -1178,17 +1409,29 @@ async fn process_studio_task(
     );
 
     // Step 2: Generate full-script voiceover + word timestamps
-    emit_progress(db, task_id_str, 15, "Generating full voiceover...", "processing").await;
+    emit_progress(
+        db,
+        task_id_str,
+        15,
+        "Generating full voiceover...",
+        "processing",
+    )
+    .await;
     let full_script_text: Vec<&str> = items.iter().map(|i| i.sentence.as_str()).collect();
     let full_script_joined = full_script_text.join(" ");
 
-    let (full_audio_path, word_timestamps) = tts.synthesize_full(&full_script_joined, tts_provider, voice)
+    let (full_audio_path, word_timestamps) = tts
+        .synthesize_full(&full_script_joined, tts_provider, voice)
         .await
         .map_err(|e| anyhow::anyhow!("Full script TTS failed: {}", e))?;
 
     let mut temp_files: Vec<PathBuf> = vec![full_audio_path.clone()];
     let total_audio_dur = word_timestamps.last().map(|w| w.end).unwrap_or(10.0);
-    info!("Full voiceover generated: {} words, {:.1}s", word_timestamps.len(), total_audio_dur);
+    info!(
+        "Full voiceover generated: {} words, {:.1}s",
+        word_timestamps.len(),
+        total_audio_dur
+    );
 
     // Map each sentence item to a range of word indices in the timestamp list
     let mut sentence_word_ranges: Vec<WordRange> = Vec::new();
@@ -1200,15 +1443,24 @@ async fn process_studio_task(
         let mut matched_word_count = 0;
         let sentence_words: Vec<&str> = sentence_lower.split_whitespace().collect();
         while word_idx < word_timestamps.len() && matched_word_count < sentence_words.len() {
-            let tw = word_timestamps[word_idx].word.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
-            let sw = sentence_words[matched_word_count].trim_matches(|c: char| !c.is_alphanumeric());
+            let tw = word_timestamps[word_idx]
+                .word
+                .to_lowercase()
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_string();
+            let sw =
+                sentence_words[matched_word_count].trim_matches(|c: char| !c.is_alphanumeric());
             if tw == sw || tw.is_empty() {
                 matched_word_count += 1;
             } else if matched_word_count > 0 {
                 let mut check_ahead = false;
                 for look in 1..=3 {
                     if word_idx + look < word_timestamps.len() {
-                        let nw = word_timestamps[word_idx + look].word.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+                        let nw = word_timestamps[word_idx + look]
+                            .word
+                            .to_lowercase()
+                            .trim_matches(|c: char| !c.is_alphanumeric())
+                            .to_string();
                         if nw == *sw {
                             check_ahead = true;
                             break;
@@ -1223,16 +1475,36 @@ async fn process_studio_task(
             word_idx += 1;
         }
         let end_idx = word_idx.min(word_timestamps.len());
-        let st = if start_idx < word_timestamps.len() { word_timestamps[start_idx].start } else { total_audio_dur };
-        let et = if end_idx > 0 && end_idx <= word_timestamps.len() { word_timestamps[end_idx - 1].end } else { total_audio_dur };
+        let st = if start_idx < word_timestamps.len() {
+            word_timestamps[start_idx].start
+        } else {
+            total_audio_dur
+        };
+        let et = if end_idx > 0 && end_idx <= word_timestamps.len() {
+            word_timestamps[end_idx - 1].end
+        } else {
+            total_audio_dur
+        };
 
         if start_idx == end_idx {
             let frac = char_offset as f64 / full_script_joined.len() as f64;
             let est_start = frac * total_audio_dur;
-            let est_end = (char_offset + item.sentence.len()) as f64 / full_script_joined.len() as f64 * total_audio_dur;
-            sentence_word_ranges.push(WordRange { start_idx, end_idx, start_time: est_start, end_time: est_end });
+            let est_end = (char_offset + item.sentence.len()) as f64
+                / full_script_joined.len() as f64
+                * total_audio_dur;
+            sentence_word_ranges.push(WordRange {
+                start_idx,
+                end_idx,
+                start_time: est_start,
+                end_time: est_end,
+            });
         } else {
-            sentence_word_ranges.push(WordRange { start_idx, end_idx, start_time: st, end_time: et });
+            sentence_word_ranges.push(WordRange {
+                start_idx,
+                end_idx,
+                start_time: st,
+                end_time: et,
+            });
         }
     }
 
@@ -1245,16 +1517,34 @@ async fn process_studio_task(
         // AI B-Roll: detailed visual prompts -> WaveSpeed Seedance clips (Pexels fallback)
         let sentences: Vec<String> = items.iter().map(|i| i.sentence.clone()).collect();
         let keywords: Vec<String> = items.iter().map(|i| i.keyword.clone()).collect();
-        emit_progress(db, task_id_str, 20, "Writing AI B-roll prompts...", "processing").await;
+        emit_progress(
+            db,
+            task_id_str,
+            20,
+            "Writing AI B-roll prompts...",
+            "processing",
+        )
+        .await;
         let prompts = processor
-            .generate_ai_clip_prompts(&full_script_joined, &sentences, &keywords.first().cloned().unwrap_or_default())
+            .generate_ai_clip_prompts(
+                &full_script_joined,
+                &sentences,
+                &keywords.first().cloned().unwrap_or_default(),
+            )
             .await;
         let clip_sec = std::env::var("WAVESPEED_VIDEO_DURATION")
             .ok()
             .and_then(|v| v.parse::<i32>().ok())
             .unwrap_or(5);
         let ai_media_dir = output_dir.join("ai_media");
-        emit_progress(db, task_id_str, 22, "Generating AI B-roll clips (Seedance)...", "processing").await;
+        emit_progress(
+            db,
+            task_id_str,
+            22,
+            "Generating AI B-roll clips (Seedance)...",
+            "processing",
+        )
+        .await;
         let ai_paths = pipeline::wavespeed::generate_ai_media_paths(
             wavespeed_key.clone(),
             prompts.clone(),
@@ -1270,7 +1560,10 @@ async fn process_studio_task(
                 temp_files.push(p.clone());
                 media_paths.push(p.clone());
             } else {
-                warn!("AI clip {} could not be generated — using placeholder", i + 1);
+                warn!(
+                    "AI clip {} could not be generated — using placeholder",
+                    i + 1
+                );
                 let placeholder = output_dir.join(format!("placeholder_{:02}.mp4", i + 1));
                 let blank_dur = if i < sentence_word_ranges.len() {
                     (sentence_word_ranges[i].end_time - sentence_word_ranges[i].start_time).max(2.0)
@@ -1281,34 +1574,51 @@ async fn process_studio_task(
                 let vf = format!("color=c=black:s={}x{}:d={}", out_width, out_height, dur_str);
                 let status = Command::new("ffmpeg")
                     .args(["-y", "-f", "lavfi", "-i", &vf])
-                    .args(["-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p"])
+                    .args([
+                        "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+                    ])
                     .arg(placeholder.to_str().unwrap())
-                    .status().await;
+                    .status()
+                    .await;
                 match status {
                     Ok(s) if s.success() => {
                         temp_files.push(placeholder.clone());
                         media_paths.push(placeholder);
                     }
                     _ => {
-                        warn!("Placeholder creation failed for scene {} — skipping entirely", i + 1);
+                        warn!(
+                            "Placeholder creation failed for scene {} — skipping entirely",
+                            i + 1
+                        );
                         continue;
                     }
                 }
             }
         }
         if media_paths.is_empty() {
-            anyhow::bail!("All AI clip generation attempts failed — check your WaveSpeed key and model quota");
+            anyhow::bail!(
+                "All AI clip generation attempts failed — check your WaveSpeed key and model quota"
+            );
         }
         let actual_total = media_paths.len().min(items.len());
         // BGM: Lyria (AI-generated) when requested
         let full_bgm = if bg_music != "none" {
-            match pipeline::wavespeed::generate_background_music(&wavespeed_key, &full_script_joined, &output_dir).await {
+            match pipeline::wavespeed::generate_background_music(
+                &wavespeed_key,
+                &full_script_joined,
+                &output_dir,
+            )
+            .await
+            {
                 Ok(p) => {
                     temp_files.push(p.clone());
                     Some(p)
                 }
                 Err(e) => {
-                    warn!("Lyria BGM generation failed: {} — continuing without BGM", e);
+                    warn!(
+                        "Lyria BGM generation failed: {} — continuing without BGM",
+                        e
+                    );
                     None
                 }
             }
@@ -1332,7 +1642,10 @@ async fn process_studio_task(
         };
         // Re-run the common assembly/render path with the AI media
         return finish_studio_render(
-            db, cfg, output_dir, task_id_str,
+            db,
+            cfg,
+            output_dir,
+            task_id_str,
             items.as_slice(),
             &word_timestamps,
             &sentence_word_ranges,
@@ -1340,7 +1653,8 @@ async fn process_studio_task(
             actual_total,
             &mixed_full_audio,
             &caption_style,
-            out_width, out_height,
+            out_width,
+            out_height,
             total_audio_dur,
             vibe,
         )
@@ -1350,14 +1664,22 @@ async fn process_studio_task(
         // AI Shorts: Flux 2 Pro actor portrait → lip-synced talking head →
         // Seedance B-roll → composite. The talking head anchors the hook scene
         // (scene 0), B-roll covers the remaining sentences.
-        let shorts = payload.get("shorts_payload").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let shorts = payload
+            .get("shorts_payload")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
         let cost_mode = shorts["cost_mode"].as_str().unwrap_or("low");
         let actor_description = shorts["actor_description"].as_str().unwrap_or("");
         let product_description = shorts["product_description"].as_str().unwrap_or("");
-        let actor_audio_url = shorts["actor_audio_url"].as_str()
+        let actor_audio_url = shorts["actor_audio_url"]
+            .as_str()
             .filter(|s| !s.trim().is_empty())
             .map(|s| s.to_string())
-            .or_else(|| std::env::var("WAVESPEED_AUDIO_URL").ok().filter(|s| !s.trim().is_empty()));
+            .or_else(|| {
+                std::env::var("WAVESPEED_AUDIO_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            });
         let audio_url = actor_audio_url.as_deref();
 
         let portrait_prompt = if !actor_description.trim().is_empty() {
@@ -1374,8 +1696,12 @@ async fn process_studio_task(
             "Professional UGC creator portrait, front-facing waist-up, eyes on camera, mouth relaxed and visible, friendly confident expression, photorealistic, studio lighting, clean blurred background, 9:16 vertical.".to_string()
         };
 
-        let hook_text = items.first().map(|i| i.sentence.clone()).unwrap_or_else(|| full_script_joined.clone());
-        let hook_dur = sentence_word_ranges.first()
+        let hook_text = items
+            .first()
+            .map(|i| i.sentence.clone())
+            .unwrap_or_else(|| full_script_joined.clone());
+        let hook_dur = sentence_word_ranges
+            .first()
             .map(|r| (r.end_time - r.start_time).clamp(5.0, 15.0))
             .unwrap_or(8.0) as i32;
 
@@ -1397,7 +1723,14 @@ async fn process_studio_task(
             None
         };
 
-        emit_progress(db, task_id_str, 30, "Generating AI actor portrait (Flux 2 Pro)...", "processing").await;
+        emit_progress(
+            db,
+            task_id_str,
+            30,
+            "Generating AI actor portrait (Flux 2 Pro)...",
+            "processing",
+        )
+        .await;
         let shorts_media_dir = output_dir.join("shorts_media");
         let actor = pipeline::wavespeed::generate_ai_actor(
             &wavespeed_key,
@@ -1419,23 +1752,44 @@ async fn process_studio_task(
                 temp_files.push(talking);
             }
             Err(e) => {
-                warn!("AI actor generation failed ({}): {} — continuing with B-roll only", cost_mode, e);
+                warn!(
+                    "AI actor generation failed ({}): {} — continuing with B-roll only",
+                    cost_mode, e
+                );
             }
         }
 
         // B-roll: Seedance clips per sentence (Pexels fallback), same as AI mode
         let sentences: Vec<String> = items.iter().map(|i| i.sentence.clone()).collect();
         let keywords: Vec<String> = items.iter().map(|i| i.keyword.clone()).collect();
-        emit_progress(db, task_id_str, 45, "Writing B-roll prompts...", "processing").await;
+        emit_progress(
+            db,
+            task_id_str,
+            45,
+            "Writing B-roll prompts...",
+            "processing",
+        )
+        .await;
         let prompts = processor
-            .generate_ai_clip_prompts(&full_script_joined, &sentences, &keywords.first().cloned().unwrap_or_default())
+            .generate_ai_clip_prompts(
+                &full_script_joined,
+                &sentences,
+                &keywords.first().cloned().unwrap_or_default(),
+            )
             .await;
         let clip_sec = std::env::var("WAVESPEED_VIDEO_DURATION")
             .ok()
             .and_then(|v| v.parse::<i32>().ok())
             .unwrap_or(5);
         let ai_media_dir = output_dir.join("ai_media");
-        emit_progress(db, task_id_str, 50, "Generating B-roll clips (Seedance)...", "processing").await;
+        emit_progress(
+            db,
+            task_id_str,
+            50,
+            "Generating B-roll clips (Seedance)...",
+            "processing",
+        )
+        .await;
         let ai_paths = pipeline::wavespeed::generate_ai_media_paths(
             wavespeed_key.clone(),
             prompts.clone(),
@@ -1462,13 +1816,22 @@ async fn process_studio_task(
 
         // BGM: Lyria (AI-generated) when requested
         let full_bgm = if bg_music != "none" {
-            match pipeline::wavespeed::generate_background_music(&wavespeed_key, &full_script_joined, &output_dir).await {
+            match pipeline::wavespeed::generate_background_music(
+                &wavespeed_key,
+                &full_script_joined,
+                &output_dir,
+            )
+            .await
+            {
                 Ok(p) => {
                     temp_files.push(p.clone());
                     Some(p)
                 }
                 Err(e) => {
-                    warn!("Lyria BGM generation failed: {} — continuing without BGM", e);
+                    warn!(
+                        "Lyria BGM generation failed: {} — continuing without BGM",
+                        e
+                    );
                     None
                 }
             }
@@ -1492,7 +1855,10 @@ async fn process_studio_task(
         };
 
         return finish_studio_render(
-            db, cfg, output_dir, task_id_str,
+            db,
+            cfg,
+            output_dir,
+            task_id_str,
             items.as_slice(),
             &word_timestamps,
             &sentence_word_ranges,
@@ -1500,7 +1866,8 @@ async fn process_studio_task(
             actual_total,
             &mixed_full_audio,
             &caption_style,
-            out_width, out_height,
+            out_width,
+            out_height,
             total_audio_dur,
             vibe,
         )
@@ -1513,14 +1880,28 @@ async fn process_studio_task(
             return Ok(());
         }
         let msg = format!("Fetching media {} of {}...", i + 1, total_items);
-        emit_progress(db, task_id_str, 20 + (i * 20 / total_items.max(1)) as i32, &msg, "processing").await;
-        match scraper.fetch_media(&item.keyword, scraper_source, media_type).await {
+        emit_progress(
+            db,
+            task_id_str,
+            20 + (i * 20 / total_items.max(1)) as i32,
+            &msg,
+            "processing",
+        )
+        .await;
+        match scraper
+            .fetch_media(&item.keyword, scraper_source, media_type)
+            .await
+        {
             Ok(p) => {
                 temp_files.push(p.clone());
                 media_paths.push(p);
             }
             Err(e) => {
-                warn!("Media scrape failed for scene {}: {} — using placeholder", i + 1, e);
+                warn!(
+                    "Media scrape failed for scene {}: {} — using placeholder",
+                    i + 1,
+                    e
+                );
                 // Create a blank placeholder clip
                 let placeholder = output_dir.join(format!("placeholder_{:02}.mp4", i + 1));
                 let blank_dur = if i < sentence_word_ranges.len() {
@@ -1532,16 +1913,22 @@ async fn process_studio_task(
                 let vf = format!("color=c=black:s={}x{}:d={}", out_width, out_height, dur_str);
                 let status = Command::new("ffmpeg")
                     .args(["-y", "-f", "lavfi", "-i", &vf])
-                    .args(["-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p"])
+                    .args([
+                        "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+                    ])
                     .arg(placeholder.to_str().unwrap())
-                    .status().await;
+                    .status()
+                    .await;
                 match status {
                     Ok(s) if s.success() => {
                         temp_files.push(placeholder.clone());
                         media_paths.push(placeholder);
                     }
                     _ => {
-                        warn!("Placeholder creation failed for scene {} — skipping entirely", i + 1);
+                        warn!(
+                            "Placeholder creation failed for scene {} — skipping entirely",
+                            i + 1
+                        );
                         continue;
                     }
                 }
@@ -1589,7 +1976,10 @@ async fn process_studio_task(
 
     // Step 5-7: Trim scenes, concat, captions, final render, insert clip record
     finish_studio_render(
-        db, cfg, output_dir, task_id_str,
+        db,
+        cfg,
+        output_dir,
+        task_id_str,
         items.as_slice(),
         &word_timestamps,
         &sentence_word_ranges,
@@ -1597,7 +1987,8 @@ async fn process_studio_task(
         actual_total,
         &mixed_full_audio,
         &caption_style,
-        out_width, out_height,
+        out_width,
+        out_height,
         total_audio_dur,
         vibe,
     )
@@ -1632,7 +2023,14 @@ async fn finish_studio_render(
     let mut temp_files: Vec<PathBuf> = vec![mixed_full_audio.to_path_buf()];
 
     // Trim each media clip to its sentence duration, then concat into single video
-    emit_progress(db, task_id_str, 60, "Assembling video scenes...", "processing").await;
+    emit_progress(
+        db,
+        task_id_str,
+        60,
+        "Assembling video scenes...",
+        "processing",
+    )
+    .await;
     let mut trimmed_clips: Vec<PathBuf> = Vec::new();
     for i in 0..actual_total {
         if i >= sentence_word_ranges.len() || i >= items.len() {
@@ -1641,7 +2039,9 @@ async fn finish_studio_render(
         let range = &sentence_word_ranges[i];
         let dur = (range.end_time - range.start_time).max(1.0);
         let trimmed = output_dir.join(format!("trimmed_{:02}.mp4", i + 1));
-        match trim_clip_to_duration(&media_paths[i], &trimmed, dur, out_width, out_height, vibe).await {
+        match trim_clip_to_duration(&media_paths[i], &trimmed, dur, out_width, out_height, vibe)
+            .await
+        {
             Ok(()) => {
                 temp_files.push(trimmed.clone());
                 trimmed_clips.push(trimmed);
@@ -1654,9 +2054,12 @@ async fn finish_studio_render(
                 let vf = format!("color=c=black:s={}x{}:d={}", out_width, out_height, dur_str);
                 let _ = Command::new("ffmpeg")
                     .args(["-y", "-f", "lavfi", "-i", &vf])
-                    .args(["-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p"])
+                    .args([
+                        "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+                    ])
                     .arg(placeholder.to_str().unwrap())
-                    .status().await;
+                    .status()
+                    .await;
                 if placeholder.exists() {
                     temp_files.push(placeholder.clone());
                     trimmed_clips.push(placeholder);
@@ -1670,7 +2073,8 @@ async fn finish_studio_render(
     }
 
     let concated_video = output_dir.join("concated_video.mp4");
-    concat_clips(&trimmed_clips, &concated_video).await
+    concat_clips(&trimmed_clips, &concated_video)
+        .await
         .map_err(|e| anyhow::anyhow!("Video concatenation failed: {}", e))?;
     temp_files.push(concated_video.clone());
 
@@ -1686,12 +2090,20 @@ async fn finish_studio_render(
             cfg.auto_emojis,
             out_width,
             out_height,
-        ).await?;
+        )
+        .await?;
         temp_files.push(ass_path.clone());
     }
 
     // Final ffmpeg — burn captions + add audio + watermark in one pass
-    emit_progress(db, task_id_str, 85, "Rendering final video...", "processing").await;
+    emit_progress(
+        db,
+        task_id_str,
+        85,
+        "Rendering final video...",
+        "processing",
+    )
+    .await;
     let final_output = output_dir.join("final_video.mp4");
 
     let actual_watermark: Option<PathBuf> = {
@@ -1699,20 +2111,32 @@ async fn finish_studio_render(
         let p_webp = output_dir.join("watermark.webp");
         let p_jpg = output_dir.join("watermark.jpg");
         let p_jpeg = output_dir.join("watermark.jpeg");
-        if p_png.exists() { Some(p_png) }
-        else if p_webp.exists() { Some(p_webp) }
-        else if p_jpg.exists() { Some(p_jpg) }
-        else if p_jpeg.exists() { Some(p_jpeg) }
-        else { cfg.watermark_path.as_ref().map(PathBuf::from).filter(|p| p.exists()) }
+        if p_png.exists() {
+            Some(p_png)
+        } else if p_webp.exists() {
+            Some(p_webp)
+        } else if p_jpg.exists() {
+            Some(p_jpg)
+        } else if p_jpeg.exists() {
+            Some(p_jpeg)
+        } else {
+            cfg.watermark_path
+                .as_ref()
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+        }
     };
 
-    let has_watermark = !watermark_pos.is_empty() && watermark_opacity > 0.0 && actual_watermark.is_some();
+    let has_watermark =
+        !watermark_pos.is_empty() && watermark_opacity > 0.0 && actual_watermark.is_some();
     let wm_path = actual_watermark.unwrap_or_default();
 
     let mut ffmpeg_args = vec![
         "-y".to_string(),
-        "-i".to_string(), concated_video.to_str().unwrap().to_string(),
-        "-i".to_string(), mixed_full_audio.to_str().unwrap().to_string(),
+        "-i".to_string(),
+        concated_video.to_str().unwrap().to_string(),
+        "-i".to_string(),
+        mixed_full_audio.to_str().unwrap().to_string(),
     ];
     if has_watermark {
         ffmpeg_args.push("-loop".to_string());
@@ -1725,7 +2149,9 @@ async fn finish_studio_render(
 
     // Caption burn
     if cfg.add_subtitles && ass_path.exists() {
-        let ass_escaped = ass_path.to_str().unwrap()
+        let ass_escaped = ass_path
+            .to_str()
+            .unwrap()
             .replace('\\', "/")
             .replace(':', "\\:");
         filter_parts.push(format!("[0:v]subtitles=filename='{}'[vcap]", ass_escaped));
@@ -1738,7 +2164,11 @@ async fn finish_studio_render(
 
     // Watermark overlay
     if has_watermark {
-        let alpha = if watermark_opacity > 1.0 { watermark_opacity / 100.0 } else { watermark_opacity };
+        let alpha = if watermark_opacity > 1.0 {
+            watermark_opacity / 100.0
+        } else {
+            watermark_opacity
+        };
         let alpha = format!("{:.2}", alpha);
         let pos = match watermark_pos.as_str() {
             "top_left" => "30:30",
@@ -1765,13 +2195,20 @@ async fn finish_studio_render(
     ffmpeg_args.push("-map".to_string());
     ffmpeg_args.push("[a]".to_string());
     ffmpeg_args.extend([
-        "-c:v".to_string(), "libx264".to_string(),
-        "-preset".to_string(), "medium".to_string(),
-        "-crf".to_string(), "18".to_string(),
-        "-c:a".to_string(), "aac".to_string(),
-        "-b:a".to_string(), "192k".to_string(),
-        "-pix_fmt".to_string(), "yuv420p".to_string(),
-        "-movflags".to_string(), "+faststart".to_string(),
+        "-c:v".to_string(),
+        "libx264".to_string(),
+        "-preset".to_string(),
+        "medium".to_string(),
+        "-crf".to_string(),
+        "18".to_string(),
+        "-c:a".to_string(),
+        "aac".to_string(),
+        "-b:a".to_string(),
+        "192k".to_string(),
+        "-pix_fmt".to_string(),
+        "yuv420p".to_string(),
+        "-movflags".to_string(),
+        "+faststart".to_string(),
         "-shortest".to_string(),
         final_output.to_str().unwrap().to_string(),
     ]);
@@ -1844,7 +2281,10 @@ async fn finish_studio_render(
         tokio::fs::remove_file(&concated_video).await.ok();
     }
 
-    info!("Studio task {} completed — {} scenes → 1 final video ({:.1}s)", task_id_str, actual_total, total_audio_dur);
+    info!(
+        "Studio task {} completed — {} scenes → 1 final video ({:.1}s)",
+        task_id_str, actual_total, total_audio_dur
+    );
     Ok(final_output)
 }
 
@@ -1857,7 +2297,11 @@ async fn trim_clip_to_duration(
     height: u32,
     vibe: &str,
 ) -> anyhow::Result<()> {
-    let ext = media_path.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase();
+    let ext = media_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4")
+        .to_lowercase();
     let is_video = matches!(ext.as_str(), "mp4" | "mov" | "webm" | "avi" | "mkv");
     let dur_str = format!("{:.3}", duration);
     let vibe_filter = match vibe {
@@ -1873,11 +2317,21 @@ async fn trim_clip_to_duration(
             width, height, width, height, vibe_filter
         );
         Command::new("ffmpeg")
-            .args(["-y", "-stream_loop", "-1", "-i", media_path.to_str().unwrap()])
+            .args([
+                "-y",
+                "-stream_loop",
+                "-1",
+                "-i",
+                media_path.to_str().unwrap(),
+            ])
             .args(["-vf", &vf, "-t", &dur_str])
-            .args(["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-an", "-r", "30"])
+            .args([
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
+                "-r", "30",
+            ])
             .arg(output.to_str().unwrap())
-            .status().await
+            .status()
+            .await
     } else {
         let fps = 30;
         let total_frames = (duration * fps as f64).max(1.0) as u32;
@@ -1888,20 +2342,31 @@ async fn trim_clip_to_duration(
         Command::new("ffmpeg")
             .args(["-y", "-loop", "1", "-i", media_path.to_str().unwrap()])
             .args(["-vf", &vf, "-t", &dur_str])
-            .args(["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30"])
+            .args([
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-r",
+                "30",
+            ])
             .arg(output.to_str().unwrap())
-            .status().await
+            .status()
+            .await
     };
 
     match status {
         Ok(s) if s.success() => Ok(()),
-        _ => anyhow::bail!("FFmpeg trim clip failed for {:?} (dur={})", media_path, dur_str),
+        _ => anyhow::bail!(
+            "FFmpeg trim clip failed for {:?} (dur={})",
+            media_path,
+            dur_str
+        ),
     }
 }
 
 /// Concat multiple video-only clips into one continuous video
 async fn concat_clips(inputs: &[PathBuf], output: &Path) -> anyhow::Result<()> {
-    let concat_file = output.parent().unwrap_or(Path::new(".")).join("concat_media.txt");
+    let concat_file = output
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("concat_media.txt");
     {
         use std::fmt::Write;
         let mut content = String::new();
@@ -1910,14 +2375,27 @@ async fn concat_clips(inputs: &[PathBuf], output: &Path) -> anyhow::Result<()> {
             let p = abs.to_str().unwrap_or_default().replace('\\', "/");
             let _ = writeln!(content, "file '{}'", p.replace('\'', "'\\''"));
         }
-        tokio::fs::write(&concat_file, content.as_bytes()).await.ok();
+        tokio::fs::write(&concat_file, content.as_bytes())
+            .await
+            .ok();
     }
 
     let status = Command::new("ffmpeg")
-        .args(["-y", "-f", "concat", "-safe", "0", "-i", concat_file.to_str().unwrap()])
-        .args(["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-an"])
+        .args([
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            concat_file.to_str().unwrap(),
+        ])
+        .args([
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
+        ])
         .arg(output.to_str().unwrap())
-        .status().await;
+        .status()
+        .await;
 
     tokio::fs::remove_file(&concat_file).await.ok();
 
@@ -1941,7 +2419,8 @@ async fn generate_global_ass(
     use crate::pipeline::caption::{ass_timestamp, escape_ass};
     let y_pos = (height as f64 * style.position_y_frac) as u32;
 
-    let mut ass = format!(r#"[Script Info]
+    let mut ass = format!(
+        r#"[Script Info]
 ScriptType: v4.00+
 PlayResX: {}
 PlayResY: {}
@@ -1955,21 +2434,34 @@ Style: Default,{},{},{},&H00000000,{},{},1,0,0,0,100,100,0,0,1,{},0,5,60,60,60,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 "#,
-        width, height,
-        style.font_family, style.font_size,
+        width,
+        height,
+        style.font_family,
+        style.font_size,
         style.primary_color,
         style.stroke_color,
-        if style.background { "&H99000000" } else { "&H00000000" },
+        if style.background {
+            "&H99000000"
+        } else {
+            "&H00000000"
+        },
         style.stroke_width,
     );
 
     for (item, range) in items.iter().zip(sentence_ranges.iter()) {
-        let seg_words: Vec<&WordTimestamp> = word_timestamps[range.start_idx..range.end_idx.min(word_timestamps.len())].iter().collect();
+        let seg_words: Vec<&WordTimestamp> = word_timestamps
+            [range.start_idx..range.end_idx.min(word_timestamps.len())]
+            .iter()
+            .collect();
         if seg_words.is_empty() {
             continue;
         }
 
-        let emoji = if auto_emojis { get_sentence_emoji(&item.sentence) } else { None };
+        let emoji = if auto_emojis {
+            get_sentence_emoji(&item.sentence)
+        } else {
+            None
+        };
 
         // Group words into lines by max_words_per_line
         let mut line_groups: Vec<Vec<&WordTimestamp>> = Vec::new();
@@ -1991,7 +2483,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     let we = target.end.max(ws + 0.1);
                     let mut line_formatted = String::new();
                     for (j, w) in line_words.iter().enumerate() {
-                        let mut text = if style.uppercase { w.word.to_uppercase() } else { w.word.clone() };
+                        let mut text = if style.uppercase {
+                            w.word.to_uppercase()
+                        } else {
+                            w.word.clone()
+                        };
                         if let Some(e) = emoji {
                             if i == line_words.len() - 1 && j == line_words.len() - 1 {
                                 text.push(' ');
@@ -2014,17 +2510,26 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     }
                     ass.push_str(&format!(
                         "Dialogue: 0,{},{},Default,,0,0,0,,{{\\pos({},{})}}{}\n",
-                        ass_timestamp(ws), ass_timestamp(we),
-                        width / 2, y_pos,
+                        ass_timestamp(ws),
+                        ass_timestamp(we),
+                        width / 2,
+                        y_pos,
                         line_formatted.trim_end()
                     ));
                 }
             } else {
                 let start = line_words[0].start.max(0.0);
                 let end = line_words.last().unwrap().end.max(start + 0.1);
-                let mut text_parts: Vec<String> = line_words.iter().map(|w| {
-                    if style.uppercase { w.word.to_uppercase() } else { w.word.clone() }
-                }).collect();
+                let mut text_parts: Vec<String> = line_words
+                    .iter()
+                    .map(|w| {
+                        if style.uppercase {
+                            w.word.to_uppercase()
+                        } else {
+                            w.word.clone()
+                        }
+                    })
+                    .collect();
                 if let Some(e) = emoji {
                     if let Some(last) = text_parts.last_mut() {
                         last.push(' ');
@@ -2034,8 +2539,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 let full_line = text_parts.join(" ");
                 ass.push_str(&format!(
                     "Dialogue: 0,{},{},Default,,0,0,0,,{{\\pos({},{})\\c{}}}{}\n",
-                    ass_timestamp(start), ass_timestamp(end),
-                    width / 2, y_pos,
+                    ass_timestamp(start),
+                    ass_timestamp(end),
+                    width / 2,
+                    y_pos,
                     style.primary_color,
                     escape_ass(&full_line)
                 ));
@@ -2047,15 +2554,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     Ok(())
 }
 
-
-
 /// Get audio duration in seconds via ffprobe
 async fn get_audio_duration(path: &Path) -> Option<f64> {
     let output = Command::new("ffprobe")
         .args([
-            "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "csv=p=0",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
             path.to_str().unwrap(),
         ])
         .output()
@@ -2081,13 +2589,18 @@ async fn generate_bgm(output: &Path, style: &str, duration: f64) -> anyhow::Resu
     let status = Command::new("ffmpeg")
         .args([
             "-y",
-            "-f", "lavfi",
-            "-i", &filter,
-            "-c:a", "libmp3lame",
-            "-b:a", "128k",
+            "-f",
+            "lavfi",
+            "-i",
+            &filter,
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
             output.to_str().unwrap(),
         ])
-        .status().await?;
+        .status()
+        .await?;
     if !status.success() {
         anyhow::bail!("FFmpeg BGM generation failed");
     }
@@ -2099,15 +2612,20 @@ async fn mix_audio(tts_path: &Path, bgm_path: &Path, output: &Path) -> anyhow::R
     let status = Command::new("ffmpeg")
         .args([
             "-y",
-            "-i", tts_path.to_str().unwrap(),
-            "-i", bgm_path.to_str().unwrap(),
+            "-i",
+            tts_path.to_str().unwrap(),
+            "-i",
+            bgm_path.to_str().unwrap(),
             "-filter_complex",
             "[1:a]volume=0.15[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2",
-            "-c:a", "libmp3lame",
-            "-b:a", "128k",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
             output.to_str().unwrap(),
         ])
-        .status().await?;
+        .status()
+        .await?;
     if !status.success() {
         anyhow::bail!("FFmpeg audio mix failed");
     }
@@ -2124,7 +2642,11 @@ async fn stitch_media_audio(
     height: u32,
     vibe: &str,
 ) -> anyhow::Result<()> {
-    let ext = media_path.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase();
+    let ext = media_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4")
+        .to_lowercase();
     let is_video = matches!(ext.as_str(), "mp4" | "mov" | "webm" | "avi" | "mkv");
 
     // Vibe-based color grading filter
@@ -2143,20 +2665,31 @@ async fn stitch_media_audio(
         Command::new("ffmpeg")
             .args([
                 "-y",
-                "-i", media_path.to_str().unwrap(),
-                "-i", audio_path.to_str().unwrap(),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-c:v", "libx264",
-                "-preset", "fast",
-                "-crf", "18",
-                "-vf", &vf,
-                "-c:a", "aac",
+                "-i",
+                media_path.to_str().unwrap(),
+                "-i",
+                audio_path.to_str().unwrap(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "18",
+                "-vf",
+                &vf,
+                "-c:a",
+                "aac",
                 "-shortest",
-                "-movflags", "+faststart",
+                "-movflags",
+                "+faststart",
                 output.to_str().unwrap(),
             ])
-            .status().await
+            .status()
+            .await
     } else {
         // Photo: create video with Ken Burns zoom-in effect
         let dur_str = format!("{}", audio_duration);
@@ -2169,33 +2702,57 @@ async fn stitch_media_audio(
         Command::new("ffmpeg")
             .args([
                 "-y",
-                "-loop", "1",
-                "-i", media_path.to_str().unwrap(),
-                "-i", audio_path.to_str().unwrap(),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-c:v", "libx264",
-                "-preset", "fast",
-                "-crf", "18",
-                "-vf", &vf,
-                "-c:a", "aac",
-                "-t", &dur_str,
+                "-loop",
+                "1",
+                "-i",
+                media_path.to_str().unwrap(),
+                "-i",
+                audio_path.to_str().unwrap(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "18",
+                "-vf",
+                &vf,
+                "-c:a",
+                "aac",
+                "-t",
+                &dur_str,
                 "-shortest",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
                 output.to_str().unwrap(),
             ])
-            .status().await
+            .status()
+            .await
     };
 
     match status {
         Ok(s) if s.success() => Ok(()),
-        _ => anyhow::bail!("FFmpeg stitch failed for {:?} + {:?}", media_path, audio_path),
+        _ => anyhow::bail!(
+            "FFmpeg stitch failed for {:?} + {:?}",
+            media_path,
+            audio_path
+        ),
     }
 }
 
 /// Apply watermark overlay using FFmpeg
-async fn apply_watermark(input: &Path, output: &Path, position: &str, opacity: f64, watermark_path: &Path) -> anyhow::Result<()> {
+async fn apply_watermark(
+    input: &Path,
+    output: &Path,
+    position: &str,
+    opacity: f64,
+    watermark_path: &Path,
+) -> anyhow::Result<()> {
     let pos_filter = match position {
         "top_left" => "10:10",
         "top_right" => "W-w-10:10",
@@ -2225,15 +2782,24 @@ async fn apply_watermark(input: &Path, output: &Path, position: &str, opacity: f
 }
 
 /// Extract a segment of audio from a file using ffmpeg
-async fn extract_audio_segment(input: &Path, start: f64, end: f64, output: &Path) -> anyhow::Result<()> {
+async fn extract_audio_segment(
+    input: &Path,
+    start: f64,
+    end: f64,
+    output: &Path,
+) -> anyhow::Result<()> {
     let duration = end - start;
     let status = Command::new("ffmpeg")
         .args([
             "-y",
-            "-i", input.to_str().unwrap(),
-            "-ss", &format!("{:.3}", start),
-            "-t", &format!("{:.3}", duration),
-            "-c", "copy",
+            "-i",
+            input.to_str().unwrap(),
+            "-ss",
+            &format!("{:.3}", start),
+            "-t",
+            &format!("{:.3}", duration),
+            "-c",
+            "copy",
             output.to_str().unwrap(),
         ])
         .status()
@@ -2247,39 +2813,87 @@ async fn extract_audio_segment(input: &Path, start: f64, end: f64, output: &Path
 }
 
 /// Build a simple word-level array from a sentence for caption burning
-fn build_simple_words(sentence: &str, total_duration: f64) -> Vec<crate::pipeline::transcribe::DeepgramWord> {
+fn build_simple_words(
+    sentence: &str,
+    total_duration: f64,
+) -> Vec<crate::pipeline::transcribe::DeepgramWord> {
     let words: Vec<&str> = sentence.split_whitespace().collect();
     let n = words.len().max(1) as f64;
     let word_dur = total_duration / n;
-    words.iter().enumerate().map(|(i, w)| {
-        let start = i as f64 * word_dur;
-        crate::pipeline::transcribe::DeepgramWord {
-            word: w.to_string(),
-            start,
-            end: start + word_dur,
-            confidence: 0.99,
-            punctuated_word: Some(w.to_string()),
-            speaker: None,
-        }
-    }).collect()
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let start = i as f64 * word_dur;
+            crate::pipeline::transcribe::DeepgramWord {
+                word: w.to_string(),
+                start,
+                end: start + word_dur,
+                confidence: 0.99,
+                punctuated_word: Some(w.to_string()),
+                speaker: None,
+            }
+        })
+        .collect()
 }
 
 fn get_sentence_emoji(text: &str) -> Option<&'static str> {
     let pairs = [
-        ("love", "❤️"), ("fire", "🔥"), ("money", "💰"), ("mind", "🧠"),
-        ("brain", "🧠"), ("rocket", "🚀"), ("fast", "⚡"), ("power", "💪"),
-        ("strong", "💪"), ("winner", "🏆"), ("win", "🏆"), ("goal", "🎯"),
-        ("star", "⭐"), ("shining", "✨"), ("sparkle", "✨"), ("magic", "✨"),
-        ("heart", "❤️"), ("cool", "😎"), ("awesome", "🔥"), ("amazing", "🔥"),
-        ("crazy", "🤯"), ("wow", "😮"), ("shock", "😱"), ("laugh", "😂"),
-        ("funny", "😂"), ("sad", "😢"), ("cry", "😭"), ("idea", "💡"),
-        ("lightbulb", "💡"), ("book", "📚"), ("music", "🎵"), ("camera", "📷"),
-        ("video", "🎥"), ("film", "🎬"), ("game", "🎮"), ("phone", "📱"),
-        ("computer", "💻"), ("code", "💻"), ("web", "🌐"), ("world", "🌍"),
-        ("travel", "✈️"), ("car", "🚗"), ("food", "🍔"), ("coffee", "☕"),
-        ("sun", "☀️"), ("moon", "🌙"), ("nature", "🌿"), ("dog", "🐶"),
-        ("cat", "🐱"), ("robot", "🤖"), ("alien", "👽"), ("100", "💯"),
-        ("perfect", "💯"), ("time", "⏰"), ("clock", "⏰"),
+        ("love", "❤️"),
+        ("fire", "🔥"),
+        ("money", "💰"),
+        ("mind", "🧠"),
+        ("brain", "🧠"),
+        ("rocket", "🚀"),
+        ("fast", "⚡"),
+        ("power", "💪"),
+        ("strong", "💪"),
+        ("winner", "🏆"),
+        ("win", "🏆"),
+        ("goal", "🎯"),
+        ("star", "⭐"),
+        ("shining", "✨"),
+        ("sparkle", "✨"),
+        ("magic", "✨"),
+        ("heart", "❤️"),
+        ("cool", "😎"),
+        ("awesome", "🔥"),
+        ("amazing", "🔥"),
+        ("crazy", "🤯"),
+        ("wow", "😮"),
+        ("shock", "😱"),
+        ("laugh", "😂"),
+        ("funny", "😂"),
+        ("sad", "😢"),
+        ("cry", "😭"),
+        ("idea", "💡"),
+        ("lightbulb", "💡"),
+        ("book", "📚"),
+        ("music", "🎵"),
+        ("camera", "📷"),
+        ("video", "🎥"),
+        ("film", "🎬"),
+        ("game", "🎮"),
+        ("phone", "📱"),
+        ("computer", "💻"),
+        ("code", "💻"),
+        ("web", "🌐"),
+        ("world", "🌍"),
+        ("travel", "✈️"),
+        ("car", "🚗"),
+        ("food", "🍔"),
+        ("coffee", "☕"),
+        ("sun", "☀️"),
+        ("moon", "🌙"),
+        ("nature", "🌿"),
+        ("dog", "🐶"),
+        ("cat", "🐱"),
+        ("robot", "🤖"),
+        ("alien", "👽"),
+        ("100", "💯"),
+        ("perfect", "💯"),
+        ("time", "⏰"),
+        ("clock", "⏰"),
     ];
     let lower = text.to_lowercase();
     for (keyword, emoji) in &pairs {

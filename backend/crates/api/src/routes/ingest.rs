@@ -16,8 +16,14 @@ pub fn ingest_router() -> Router<AppState> {
         .route("/tasks/probe", post(probe_handler))
         .route("/api/v1/ingest/probe", post(probe_handler))
         .route("/api/v1/ingest/support", get(ingest_support_handler))
-        .route("/api/v1/settings/link-access", get(get_link_access).put(update_link_access))
-        .route("/api/v1/settings/link-access/cookies", delete(clear_cookies))
+        .route(
+            "/api/v1/settings/link-access",
+            get(get_link_access).put(update_link_access),
+        )
+        .route(
+            "/api/v1/settings/link-access/cookies",
+            delete(clear_cookies),
+        )
         .route("/api/v1/doctor", get(doctor_handler))
 }
 
@@ -63,7 +69,9 @@ async fn get_link_access(
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
 
-    if let Some((cookies_enc, cookies_updated_at, browser, pot, proxy, cobalt, height, max_dur)) = row {
+    if let Some((cookies_enc, cookies_updated_at, browser, pot, proxy, cobalt, height, max_dur)) =
+        row
+    {
         Ok(Json(json!({
             "has_cookies": cookies_enc.as_deref().map(|s| !s.is_empty()).unwrap_or(false),
             "cookies_updated_at": cookies_updated_at,
@@ -136,7 +144,12 @@ async fn update_link_access(
     .bind(req.max_duration_seconds.map(|d| d.clamp(60, 43200)))
     .execute(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
 
     get_link_access(State(state)).await
 }
@@ -167,16 +180,18 @@ async fn ingest_support_handler(
     if !rows.is_empty() {
         let platforms: Vec<Value> = rows
             .into_iter()
-            .map(|(platform, status, ytdlp_version, sample_url, notes, checked_at)| {
-                json!({
-                    "platform": platform,
-                    "status": status,
-                    "ytdlp_version": ytdlp_version,
-                    "sample_url": sample_url,
-                    "notes": notes,
-                    "checked_at": checked_at,
-                })
-            })
+            .map(
+                |(platform, status, ytdlp_version, sample_url, notes, checked_at)| {
+                    json!({
+                        "platform": platform,
+                        "status": status,
+                        "ytdlp_version": ytdlp_version,
+                        "sample_url": sample_url,
+                        "notes": notes,
+                        "checked_at": checked_at,
+                    })
+                },
+            )
             .collect();
         return Ok(Json(json!({ "platforms": platforms })));
     }

@@ -1,10 +1,10 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::{Duration, SystemTime};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tracing::{info, warn};
@@ -155,7 +155,9 @@ pub fn detect_platform(raw_url: &str) -> (&'static str, &'static str, bool) {
     if lower.contains("youtube.com/shorts") {
         return ("youtube_shorts", "YouTube Shorts", false);
     }
-    if lower.contains("youtube.com/playlist") || (lower.contains("youtube.com") && lower.contains("list=")) {
+    if lower.contains("youtube.com/playlist")
+        || (lower.contains("youtube.com") && lower.contains("list="))
+    {
         return ("youtube_playlist", "YouTube Playlist", false);
     }
     if lower.contains("youtube.com") || lower.contains("youtu.be") {
@@ -326,7 +328,10 @@ pub async fn validate_public_url(raw_url: &str) -> Result<url::Url, IngestError>
         });
     }
 
-    if let Ok(ip) = host.trim_matches(|c| c == '[' || c == ']').parse::<IpAddr>() {
+    if let Ok(ip) = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .parse::<IpAddr>()
+    {
         if is_disallowed_ip(ip) {
             return Err(IngestError {
                 code: IngestErrorCode::UnsupportedSite,
@@ -343,7 +348,9 @@ pub async fn validate_public_url(raw_url: &str) -> Result<url::Url, IngestError>
                 if is_disallowed_ip(addr.ip()) {
                     return Err(IngestError {
                         code: IngestErrorCode::UnsupportedSite,
-                        message: "That link resolves to a private network address and cannot be fetched.".into(),
+                        message:
+                            "That link resolves to a private network address and cannot be fetched."
+                                .into(),
                         action_label: "Upload a file instead".into(),
                         action_type: "upload".into(),
                         details: format!("Resolved {} -> {}", host, addr.ip()),
@@ -485,7 +492,9 @@ pub async fn detect_js_runtime() -> Option<JsRuntimeInfo> {
 
 pub fn classify_ytdlp_error(stderr: &str, platform: &str) -> IngestError {
     let lower = stderr.to_lowercase();
-    if lower.contains("no supported javascript runtime") || lower.contains("js challenge") && lower.contains("unavailable") {
+    if lower.contains("no supported javascript runtime")
+        || lower.contains("js challenge") && lower.contains("unavailable")
+    {
         return IngestError {
             code: IngestErrorCode::NoJsRuntime,
             message: "A JavaScript runtime (Deno or Node) is missing so YouTube challenges could not run.".into(),
@@ -520,10 +529,15 @@ pub fn classify_ytdlp_error(stderr: &str, platform: &str) -> IngestError {
             details: stderr.to_string(),
         };
     }
-    if lower.contains("sign in to confirm your age") || lower.contains("age-restricted") || lower.contains("age gate") {
+    if lower.contains("sign in to confirm your age")
+        || lower.contains("age-restricted")
+        || lower.contains("age gate")
+    {
         return IngestError {
             code: IngestErrorCode::AgeGated,
-            message: "This video is age-restricted. Add signed-in cookies or upload the file instead.".into(),
+            message:
+                "This video is age-restricted. Add signed-in cookies or upload the file instead."
+                    .into(),
             action_label: "Add cookies".into(),
             action_type: "open_link_access".into(),
             details: stderr.to_string(),
@@ -568,7 +582,10 @@ pub fn classify_ytdlp_error(stderr: &str, platform: &str) -> IngestError {
             details: stderr.to_string(),
         };
     }
-    if lower.contains("drm") || lower.contains("widevine") || lower.contains("encrypted") && lower.contains("fairplay") {
+    if lower.contains("drm")
+        || lower.contains("widevine")
+        || lower.contains("encrypted") && lower.contains("fairplay")
+    {
         return IngestError {
             code: IngestErrorCode::Drm,
             message: "This stream is DRM-protected and cannot be downloaded.".into(),
@@ -577,7 +594,10 @@ pub fn classify_ytdlp_error(stderr: &str, platform: &str) -> IngestError {
             details: stderr.to_string(),
         };
     }
-    if lower.contains("http error 429") || lower.contains("too many requests") || lower.contains("rate limit") {
+    if lower.contains("http error 429")
+        || lower.contains("too many requests")
+        || lower.contains("rate limit")
+    {
         return IngestError {
             code: IngestErrorCode::RateLimited,
             message: "The platform rate-limited requests temporarily. Wait a moment or add cookies/proxy.".into(),
@@ -608,7 +628,8 @@ pub fn classify_ytdlp_error(stderr: &str, platform: &str) -> IngestError {
             details: stderr.to_string(),
         };
     }
-    if lower.contains("ffmpeg") && (lower.contains("not found") || lower.contains("not installed")) {
+    if lower.contains("ffmpeg") && (lower.contains("not found") || lower.contains("not installed"))
+    {
         return IngestError {
             code: IngestErrorCode::FfmpegMissing,
             message: "FFmpeg is missing from the server PATH.".into(),
@@ -628,7 +649,9 @@ pub fn classify_ytdlp_error(stderr: &str, platform: &str) -> IngestError {
     }
     IngestError {
         code: IngestErrorCode::Network,
-        message: "Could not fetch that video link. Check the link or upload the video file directly.".into(),
+        message:
+            "Could not fetch that video link. Check the link or upload the video file directly."
+                .into(),
         action_label: "Upload a file instead".into(),
         action_type: "upload".into(),
         details: stderr.to_string(),
@@ -683,7 +706,10 @@ pub async fn maybe_auto_update_ytdlp(temp_dir: &str, force: bool) -> Result<Stri
     }
 }
 
-pub async fn write_temp_cookies(temp_dir: &str, cookies_text: &str) -> Result<PathBuf, std::io::Error> {
+pub async fn write_temp_cookies(
+    temp_dir: &str,
+    cookies_text: &str,
+) -> Result<PathBuf, std::io::Error> {
     tokio::fs::create_dir_all(temp_dir).await?;
     let p = Path::new(temp_dir).join(format!("cookies_{}.txt", uuid::Uuid::new_v4()));
     tokio::fs::write(&p, cookies_text.as_bytes()).await?;
@@ -720,7 +746,11 @@ pub async fn apply_common_ytdlp_args(
     if let Some(cookies_file) = use_cookies_path {
         args.push("--cookies".into());
         args.push(cookies_file.to_string_lossy().to_string());
-    } else if let Some(browser) = opts.cookies_from_browser.as_deref().filter(|s| !s.trim().is_empty()) {
+    } else if let Some(browser) = opts
+        .cookies_from_browser
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         args.push("--cookies-from-browser".into());
         args.push(browser.trim().to_string());
     }
@@ -734,7 +764,11 @@ pub async fn apply_common_ytdlp_args(
         .pot_provider_url
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::env::var("BGUTIL_POT_PROVIDER_URL").ok().filter(|s| !s.trim().is_empty()));
+        .or_else(|| {
+            std::env::var("BGUTIL_POT_PROVIDER_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
     if let Some(pot) = pot_url {
         args.push("--extractor-args".into());
         args.push(format!("youtubepot-bgutilhttp:base_url={}", pot.trim()));
@@ -842,7 +876,8 @@ impl YtDlpResolver {
         if is_live {
             warnings.push(ProbeWarning {
                 code: "live_in_progress".into(),
-                message: "This stream appears to be live. Clipping works best once the VOD ends.".into(),
+                message: "This stream appears to be live. Clipping works best once the VOD ends."
+                    .into(),
             });
         }
         let max_dur = if opts.max_duration_seconds > 0 {
@@ -854,7 +889,11 @@ impl YtDlpResolver {
             if d as i64 > max_dur {
                 warnings.push(ProbeWarning {
                     code: "too_long".into(),
-                    message: format!("Video is {:.0} min long (limit is {} min).", d / 60.0, max_dur / 60),
+                    message: format!(
+                        "Video is {:.0} min long (limit is {} min).",
+                        d / 60.0,
+                        max_dur / 60
+                    ),
                 });
             }
         }
@@ -902,7 +941,11 @@ impl YtDlpResolver {
         // Use a filename-only output template with current_dir(&opts.temp_dir) so non-ASCII
         // workspace paths (e.g. <project-path>\...) never break yt-dlp/ffmpeg child argv encoding on Windows.
         let output_template = format!("{}.%(ext)s", id);
-        let height = if opts.source_height > 0 { opts.source_height } else { 1080 };
+        let height = if opts.source_height > 0 {
+            opts.source_height
+        } else {
+            1080
+        };
         let format_spec = format!(
             "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
             height, height
@@ -941,11 +984,16 @@ impl YtDlpResolver {
         .await;
         args.push(url.to_string());
 
-        let abs_ytdlp = if Path::new(&ytdlp).is_relative() && (ytdlp.contains('/') || ytdlp.contains('\\')) {
-            std::env::current_dir().unwrap_or_default().join(&ytdlp).to_string_lossy().to_string()
-        } else {
-            ytdlp.clone()
-        };
+        let abs_ytdlp =
+            if Path::new(&ytdlp).is_relative() && (ytdlp.contains('/') || ytdlp.contains('\\')) {
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .join(&ytdlp)
+                    .to_string_lossy()
+                    .to_string()
+            } else {
+                ytdlp.clone()
+            };
         let mut cmd = Command::new(&abs_ytdlp);
         cmd.current_dir(&opts.temp_dir)
             .args(&args)
@@ -1014,7 +1062,11 @@ impl LinkResolver for YtDlpResolver {
                 return self.run_probe_attempt(url, opts, None, None).await;
             }
 
-            let cookies_path = match opts.cookies_text.as_deref().filter(|s| !s.trim().is_empty()) {
+            let cookies_path = match opts
+                .cookies_text
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 Some(c) => write_temp_cookies(&opts.temp_dir, c).await.ok(),
                 None => None,
             };
@@ -1069,7 +1121,11 @@ impl LinkResolver for YtDlpResolver {
                 return self.run_download_attempt(url, opts, None, None).await;
             }
 
-            let cookies_path = match opts.cookies_text.as_deref().filter(|s| !s.trim().is_empty()) {
+            let cookies_path = match opts
+                .cookies_text
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 Some(c) => write_temp_cookies(&opts.temp_dir, c).await.ok(),
                 None => None,
             };
@@ -1265,13 +1321,15 @@ impl LinkResolver for CobaltResolver {
                 })?
                 .bytes_stream();
 
-            let mut file = tokio::fs::File::create(&out_path).await.map_err(|e| IngestError {
-                code: IngestErrorCode::DiskFull,
-                message: "Could not write downloaded file to disk.".into(),
-                action_label: "Free space & retry".into(),
-                action_type: "retry".into(),
-                details: e.to_string(),
-            })?;
+            let mut file = tokio::fs::File::create(&out_path)
+                .await
+                .map_err(|e| IngestError {
+                    code: IngestErrorCode::DiskFull,
+                    message: "Could not write downloaded file to disk.".into(),
+                    action_label: "Free space & retry".into(),
+                    action_type: "retry".into(),
+                    details: e.to_string(),
+                })?;
 
             use futures::StreamExt;
             while let Some(chunk) = stream.next().await {
@@ -1322,14 +1380,21 @@ fn resolver_chain(opts: &LinkAccessOptions) -> Vec<Box<dyn LinkResolver>> {
         .cobalt_api_url
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::env::var("COBALT_API_URL").ok().filter(|s| !s.trim().is_empty()));
+        .or_else(|| {
+            std::env::var("COBALT_API_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
     if let Some(url) = cobalt_url {
         chain.push(Box::new(CobaltResolver { api_url: url }));
     }
     chain
 }
 
-pub async fn probe_link(raw_url: &str, opts: &LinkAccessOptions) -> Result<ProbeResult, IngestError> {
+pub async fn probe_link(
+    raw_url: &str,
+    opts: &LinkAccessOptions,
+) -> Result<ProbeResult, IngestError> {
     validate_public_url(raw_url).await?;
     let chain = resolver_chain(opts);
     let mut last_err = None;
@@ -1351,7 +1416,10 @@ pub async fn probe_link(raw_url: &str, opts: &LinkAccessOptions) -> Result<Probe
     }))
 }
 
-pub async fn download_link(raw_url: &str, opts: &LinkAccessOptions) -> Result<PathBuf, IngestError> {
+pub async fn download_link(
+    raw_url: &str,
+    opts: &LinkAccessOptions,
+) -> Result<PathBuf, IngestError> {
     validate_public_url(raw_url).await?;
     check_ffmpeg_present().await?;
 
@@ -1384,7 +1452,11 @@ pub async fn download_link(raw_url: &str, opts: &LinkAccessOptions) -> Result<Pa
     let chain = resolver_chain(opts);
     let mut last_err = None;
     for resolver in chain {
-        info!("Trying download resolver '{}' for {}", resolver.name(), raw_url);
+        info!(
+            "Trying download resolver '{}' for {}",
+            resolver.name(),
+            raw_url
+        );
         match resolver.download(raw_url, opts).await {
             Ok(path) => return Ok(path),
             Err(e) => {
@@ -1409,7 +1481,8 @@ pub async fn check_ffmpeg_present() -> Result<(), IngestError> {
         (Ok(a), Ok(b)) if a.status.success() && b.status.success() => Ok(()),
         _ => Err(IngestError {
             code: IngestErrorCode::FfmpegMissing,
-            message: "FFmpeg or ffprobe is missing from PATH. Install FFmpeg to process videos.".into(),
+            message: "FFmpeg or ffprobe is missing from PATH. Install FFmpeg to process videos."
+                .into(),
             action_label: "Check System Doctor".into(),
             action_type: "open_link_access".into(),
             details: "ffmpeg -version or ffprobe -version failed".into(),
@@ -1423,8 +1496,16 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
     checks.push(DoctorCheck {
         name: "ffmpeg".into(),
         status: if ffmpeg_ok { "PASS" } else { "FAIL" }.into(),
-        detail: if ffmpeg_ok { "ffmpeg and ffprobe reachable".into() } else { "ffmpeg/ffprobe missing".into() },
-        fix: if ffmpeg_ok { None } else { Some("Install FFmpeg and add it to PATH".into()) },
+        detail: if ffmpeg_ok {
+            "ffmpeg and ffprobe reachable".into()
+        } else {
+            "ffmpeg/ffprobe missing".into()
+        },
+        fix: if ffmpeg_ok {
+            None
+        } else {
+            Some("Install FFmpeg and add it to PATH".into())
+        },
     });
 
     let ytdlp = find_ytdlp_cmd();
@@ -1448,9 +1529,15 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
         detail: format!(
             "{} (age: {})",
             ytdlp_ver.as_deref().unwrap_or("missing"),
-            ytdlp_age_days.map(|d| format!("{}d", d)).unwrap_or_else(|| "unknown".into())
+            ytdlp_age_days
+                .map(|d| format!("{}d", d))
+                .unwrap_or_else(|| "unknown".into())
         ),
-        fix: if ytdlp_status == "PASS" { None } else { Some("Run yt-dlp -U or enable YTDLP_AUTO_UPDATE".into()) },
+        fix: if ytdlp_status == "PASS" {
+            None
+        } else {
+            Some("Run yt-dlp -U or enable YTDLP_AUTO_UPDATE".into())
+        },
     });
 
     let js_runtime = detect_js_runtime().await;
@@ -1461,15 +1548,28 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
             .as_ref()
             .map(|r| format!("{} ({})", r.runtime, r.version))
             .unwrap_or_else(|| "No Deno/Node/Bun/QuickJS runtime found".into()),
-        fix: if js_runtime.is_some() { None } else { Some("Install Deno 2.3+ (winget install DenoLand.Deno)".into()) },
+        fix: if js_runtime.is_some() {
+            None
+        } else {
+            Some("Install Deno 2.3+ (winget install DenoLand.Deno)".into())
+        },
     });
 
     let ejs_solver = ytdlp_ver.is_some(); // Standalone / yt-dlp[default] bundles yt_dlp_ejs; remote-components enabled
     checks.push(DoctorCheck {
         name: "ejs_solver".into(),
-        status: if ejs_solver && js_runtime.is_some() { "PASS" } else { "WARN" }.into(),
+        status: if ejs_solver && js_runtime.is_some() {
+            "PASS"
+        } else {
+            "WARN"
+        }
+        .into(),
         detail: "EJS solver configured (--remote-components ejs:github)".into(),
-        fix: if ejs_solver { None } else { Some("Install yt-dlp[default] or latest standalone binary".into()) },
+        fix: if ejs_solver {
+            None
+        } else {
+            Some("Install yt-dlp[default] or latest standalone binary".into())
+        },
     });
 
     let cookies_present = opts
@@ -1485,15 +1585,27 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
     checks.push(DoctorCheck {
         name: "cookies".into(),
         status: if cookies_present { "PASS" } else { "WARN" }.into(),
-        detail: if cookies_present { "Cookies configured for gated links".into() } else { "No cookies configured (optional; needed for Instagram/bot-check IPs)".into() },
-        fix: if cookies_present { None } else { Some("Upload secondary-account cookies.txt in Settings -> Link access".into()) },
+        detail: if cookies_present {
+            "Cookies configured for gated links".into()
+        } else {
+            "No cookies configured (optional; needed for Instagram/bot-check IPs)".into()
+        },
+        fix: if cookies_present {
+            None
+        } else {
+            Some("Upload secondary-account cookies.txt in Settings -> Link access".into())
+        },
     });
 
     let pot_url = opts
         .pot_provider_url
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::env::var("BGUTIL_POT_PROVIDER_URL").ok().filter(|s| !s.trim().is_empty()));
+        .or_else(|| {
+            std::env::var("BGUTIL_POT_PROVIDER_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
     let pot_reachable = if let Some(u) = pot_url {
         let ok = reqwest::Client::new()
             .get(&u)
@@ -1505,7 +1617,11 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
             name: "pot_provider".into(),
             status: if ok { "PASS" } else { "WARN" }.into(),
             detail: format!("{} ({})", u, if ok { "reachable" } else { "unreachable" }),
-            fix: if ok { None } else { Some("Start bgutil-provider compose profile".into()) },
+            fix: if ok {
+                None
+            } else {
+                Some("Start bgutil-provider compose profile".into())
+            },
         });
         Some(ok)
     } else {
@@ -1541,11 +1657,23 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
     });
     checks.push(DoctorCheck {
         name: "stt_models".into(),
-        status: if !stt_doc.cached_models.is_empty() { "PASS" } else { "WARN" }.into(),
-        detail: if stt_doc.cached_models.is_empty() {
-            format!("No cached models in {} (auto-downloads on first run)", stt_doc.models_dir)
+        status: if !stt_doc.cached_models.is_empty() {
+            "PASS"
         } else {
-            format!("Cached in {}: {}", stt_doc.models_dir, stt_doc.cached_models.join(", "))
+            "WARN"
+        }
+        .into(),
+        detail: if stt_doc.cached_models.is_empty() {
+            format!(
+                "No cached models in {} (auto-downloads on first run)",
+                stt_doc.models_dir
+            )
+        } else {
+            format!(
+                "Cached in {}: {}",
+                stt_doc.models_dir,
+                stt_doc.cached_models.join(", ")
+            )
         },
         fix: if !stt_doc.cached_models.is_empty() {
             None
@@ -1555,9 +1683,21 @@ pub async fn run_doctor(opts: &LinkAccessOptions) -> DoctorReport {
     });
     checks.push(DoctorCheck {
         name: "disk_space".into(),
-        status: if stt_doc.free_disk_gb >= 2.0 { "PASS" } else { "WARN" }.into(),
-        detail: format!("{:.2} GB free in workspace/cache disk", stt_doc.free_disk_gb),
-        fix: if stt_doc.free_disk_gb >= 2.0 { None } else { Some("Free at least 2 GB disk space for long videos".into()) },
+        status: if stt_doc.free_disk_gb >= 2.0 {
+            "PASS"
+        } else {
+            "WARN"
+        }
+        .into(),
+        detail: format!(
+            "{:.2} GB free in workspace/cache disk",
+            stt_doc.free_disk_gb
+        ),
+        fix: if stt_doc.free_disk_gb >= 2.0 {
+            None
+        } else {
+            Some("Free at least 2 GB disk space for long videos".into())
+        },
     });
 
     let healthy = ffmpeg_ok && ytdlp_ver.is_some() && js_runtime.is_some();

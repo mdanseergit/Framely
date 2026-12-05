@@ -18,9 +18,10 @@ pub async fn translate_words(
         return Ok(words.iter().map(|w| (*w).clone()).collect());
     }
 
-    let words_json: Vec<Value> = words.iter().map(|w| {
-        json!({"word": w.word, "start": w.start, "end": w.end})
-    }).collect();
+    let words_json: Vec<Value> = words
+        .iter()
+        .map(|w| json!({"word": w.word, "start": w.start, "end": w.end}))
+        .collect();
 
     let body = json!({
         "systemInstruction": {
@@ -55,7 +56,10 @@ pub async fn translate_words(
         anyhow::bail!("Gemini translate error: {}", response.status());
     }
 
-    let resp: Value = response.json().await.context("Failed to parse Gemini translate response")?;
+    let resp: Value = response
+        .json()
+        .await
+        .context("Failed to parse Gemini translate response")?;
     let content_text = resp
         .pointer("/candidates/0/content/parts/0/text")
         .and_then(|v| v.as_str())
@@ -68,10 +72,11 @@ pub async fn translate_words(
         .trim_end_matches("```")
         .trim();
 
-    let translated: Vec<Value> = serde_json::from_str(clean)
-        .context("Failed to parse translated words JSON")?;
+    let translated: Vec<Value> =
+        serde_json::from_str(clean).context("Failed to parse translated words JSON")?;
 
-    let result: Vec<crate::pipeline::transcribe::DeepgramWord> = translated.iter()
+    let result: Vec<crate::pipeline::transcribe::DeepgramWord> = translated
+        .iter()
         .filter_map(|v| {
             Some(crate::pipeline::transcribe::DeepgramWord {
                 word: v["word"].as_str()?.to_string(),

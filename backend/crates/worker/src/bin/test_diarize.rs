@@ -1,6 +1,6 @@
-use std::path::PathBuf;
+use novaclip_worker::pipeline::transcribe::{diarize_words_local, transcribe_with_whisper};
 use novaclip_worker::pipeline::PipelineConfig;
-use novaclip_worker::pipeline::transcribe::{transcribe_with_whisper, diarize_words_local};
+use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -72,13 +72,17 @@ async fn main() -> anyhow::Result<()> {
     let emb_model = PathBuf::from(&cfg.pyannote_embedding_model_path);
 
     println!("Transcribing audio with Whisper and Diarizing...");
-    let mut transcript = transcribe_with_whisper(&audio_path, &whisper_model, &seg_model, &emb_model).await?;
+    let mut transcript =
+        transcribe_with_whisper(&audio_path, &whisper_model, &seg_model, &emb_model).await?;
     diarize_words_local(&audio_path, &mut transcript.words, &seg_model, &emb_model).await?;
 
     println!("\n--- RESULTS ---");
     for w in transcript.words {
-        println!("[{:.2}s - {:.2}s] Speaker {:?}: {}", w.start, w.end, w.speaker, w.word);
+        println!(
+            "[{:.2}s - {:.2}s] Speaker {:?}: {}",
+            w.start, w.end, w.speaker, w.word
+        );
     }
-    
+
     Ok(())
 }

@@ -1,3 +1,4 @@
+use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -9,14 +10,16 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use uuid::Uuid;
-use crate::state::AppState;
 
 pub fn clips_router() -> Router<AppState> {
     Router::new()
         .route("/tasks/{id}/clips/{clip_id}/file", get(serve_clip))
         .route("/tasks/{id}/clips/{clip_id}/export", get(export_clip))
         .route("/tasks/{id}/clips/{clip_id}/srt", get(serve_clip_srt))
-        .route("/tasks/{id}/clips/{clip_id}/thumbnail", get(serve_clip_thumbnail))
+        .route(
+            "/tasks/{id}/clips/{clip_id}/thumbnail",
+            get(serve_clip_thumbnail),
+        )
 }
 
 pub fn meaningful_clip_filename(clip: &novaclip_db::GeneratedClip, ext: &str) -> String {
@@ -35,7 +38,11 @@ pub fn meaningful_clip_filename(clip: &novaclip_db::GeneratedClip, ext: &str) ->
         .take(6)
         .collect::<Vec<_>>()
         .join("-");
-    let slug = if slug.is_empty() { "clip".to_string() } else { slug };
+    let slug = if slug.is_empty() {
+        "clip".to_string()
+    } else {
+        slug
+    };
     format!("{}-{}.{}", slug, clip.virality_score, ext)
 }
 
@@ -51,8 +58,18 @@ async fn load_clip(
     .bind(task_id.to_string())
     .fetch_optional(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?
-    .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Clip not found"}))))
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?
+    .ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Clip not found"})),
+        )
+    })
 }
 
 fn parse_range_header(range_val: &str, total: u64) -> Option<(u64, u64)> {
@@ -96,16 +113,27 @@ async fn serve_clip(
     }
     let path = std::path::Path::new(&clip.file_path);
     if !path.exists() {
-        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Clip file not found on disk"}))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Clip file not found on disk"})),
+        ));
     }
 
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    let mut file = tokio::fs::File::open(path).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
     let total_len = file
         .metadata()
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?
         .len();
 
     let dl_name = meaningful_clip_filename(&clip, "mp4");
@@ -122,7 +150,12 @@ async fn serve_clip(
             let chunk_len = end - start + 1;
             file.seek(std::io::SeekFrom::Start(start))
                 .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"error": e.to_string()})),
+                    )
+                })?;
             let limited = file.take(chunk_len);
             let stream = tokio_util::io::ReaderStream::new(limited);
             return Response::builder()
@@ -130,16 +163,29 @@ async fn serve_clip(
                 .header(header::CONTENT_TYPE, "video/mp4")
                 .header(header::ACCEPT_RANGES, "bytes")
                 .header(header::CONTENT_LENGTH, chunk_len.to_string())
-                .header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", start, end, total_len))
+                .header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {}-{}/{}", start, end, total_len),
+                )
                 .header(header::CONTENT_DISPOSITION, content_disp)
                 .body(axum::body::Body::from_stream(stream))
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))));
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"error": e.to_string()})),
+                    )
+                });
         }
         return Response::builder()
             .status(StatusCode::RANGE_NOT_SATISFIABLE)
             .header(header::CONTENT_RANGE, format!("bytes */{}", total_len))
             .body(axum::body::Body::empty())
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))));
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            });
     }
 
     let stream = tokio_util::io::ReaderStream::new(file);
@@ -150,7 +196,12 @@ async fn serve_clip(
         .header(header::CONTENT_LENGTH, total_len.to_string())
         .header(header::CONTENT_DISPOSITION, content_disp)
         .body(axum::body::Body::from_stream(stream))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 async fn export_clip(
@@ -176,24 +227,54 @@ async fn export_clip(
     );
     let status = tokio::process::Command::new("ffmpeg")
         .args([
-            "-y", "-i", &clip.file_path, "-vf", &scale,
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-            "-maxrate", bitrate, "-bufsize", "20M",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart", &temp_output_str,
+            "-y",
+            "-i",
+            &clip.file_path,
+            "-vf",
+            &scale,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            "-maxrate",
+            bitrate,
+            "-bufsize",
+            "20M",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            &temp_output_str,
         ])
         .status()
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     if !status.success() {
         tokio::fs::remove_file(&temp_output).await.ok();
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Export failed"}))));
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "Export failed"})),
+        ));
     }
 
-    let file = tokio::fs::File::open(&temp_output)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    let file = tokio::fs::File::open(&temp_output).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
     let mut reader = tokio_util::io::ReaderStream::new(file);
     let temp_for_cleanup = temp_output.clone();
 
@@ -205,13 +286,22 @@ async fn export_clip(
         tokio::fs::remove_file(&temp_for_cleanup).await.ok();
     };
 
-    let dl_name = meaningful_clip_filename(&clip, "mp4").replace(".mp4", &format!("-{}.mp4", preset));
+    let dl_name =
+        meaningful_clip_filename(&clip, "mp4").replace(".mp4", &format!("-{}.mp4", preset));
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "video/mp4")
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", dl_name))
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", dl_name),
+        )
         .body(axum::body::Body::from_stream(stream))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 pub fn build_clip_srt(clip: &novaclip_db::GeneratedClip) -> String {
@@ -258,9 +348,17 @@ async fn serve_clip_srt(
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/x-subrip; charset=utf-8")
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", dl_name))
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", dl_name),
+        )
         .body(axum::body::Body::from(srt))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 async fn serve_clip_thumbnail(
@@ -270,31 +368,60 @@ async fn serve_clip_thumbnail(
     let clip = load_clip(&state, task_id, clip_id).await?;
     let clip_path = std::path::Path::new(&clip.file_path);
     if !clip_path.exists() {
-        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Clip file not found"}))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Clip file not found"})),
+        ));
     }
     let thumb_path = clip_path.with_extension("jpg");
     if !thumb_path.exists() {
         let status = tokio::process::Command::new("ffmpeg")
             .args([
-                "-y", "-ss", "1", "-i", &clip.file_path,
-                "-frames:v", "1", "-q:v", "3",
+                "-y",
+                "-ss",
+                "1",
+                "-i",
+                &clip.file_path,
+                "-frames:v",
+                "1",
+                "-q:v",
+                "3",
                 thumb_path.to_str().unwrap_or_default(),
             ])
             .status()
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
         if !status.success() || !thumb_path.exists() {
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Thumbnail generation failed"}))));
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "Thumbnail generation failed"})),
+            ));
         }
     }
-    let bytes = tokio::fs::read(&thumb_path)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    let bytes = tokio::fs::read(&thumb_path).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
     let dl_name = meaningful_clip_filename(&clip, "jpg");
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "image/jpeg")
-        .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{}\"", dl_name))
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("inline; filename=\"{}\"", dl_name),
+        )
         .body(axum::body::Body::from(bytes))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }

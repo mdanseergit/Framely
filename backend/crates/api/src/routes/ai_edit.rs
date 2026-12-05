@@ -1,4 +1,9 @@
-use axum::{extract::{Path, State}, http::StatusCode, routing::post, Json, Router};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    routing::post,
+    Json, Router,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -55,7 +60,14 @@ async fn ai_edit_handler(
     Path(task_id): Path<Uuid>,
     Json(req): Json<AiEditRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    execute_ai_edit(&state, &task_id, req.clip_ids, req.instruction, req.gemini_api_key).await
+    execute_ai_edit(
+        &state,
+        &task_id,
+        req.clip_ids,
+        req.instruction,
+        req.gemini_api_key,
+    )
+    .await
 }
 
 /// Shared NovaEdit implementation — used by the REST route and by the MCP
@@ -70,16 +82,22 @@ pub async fn execute_ai_edit(
     let gemini_key = api_key
         .filter(|k| !k.trim().is_empty())
         .or_else(|| {
-            std::env::var("GEMINI_API_KEY").ok().filter(|k| !k.trim().is_empty())
+            std::env::var("GEMINI_API_KEY")
+                .ok()
+                .filter(|k| !k.trim().is_empty())
         })
         .ok_or_else(|| {
-            (StatusCode::BAD_REQUEST, Json(json!({"error": "Gemini API key required"})))
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "Gemini API key required"})),
+            )
         })?;
 
-    let gemini_model = std::env::var("GEMINI_MODEL")
-        .unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
+    let gemini_model =
+        std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-3.1-flash-lite".into());
 
-    let clip_ids_str = clip_ids.iter()
+    let clip_ids_str = clip_ids
+        .iter()
         .map(|id| id.to_string())
         .collect::<Vec<_>>()
         .join(", ");
@@ -117,24 +135,36 @@ pub async fn execute_ai_edit(
         .send()
         .await
         .map_err(|e| {
-            (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini request failed: {}", e)})))
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Gemini request failed: {}", e)})),
+            )
         })?;
 
     if !response.status().is_success() {
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
-        return Err((StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Gemini error {}: {}", status, text)}))));
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Gemini error {}: {}", status, text)})),
+        ));
     }
 
     let resp: Value = response.json().await.map_err(|e| {
-        (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Failed to parse Gemini response: {}", e)})))
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Failed to parse Gemini response: {}", e)})),
+        )
     })?;
 
     let content_text = resp
         .pointer("/candidates/0/content/parts/0/text")
         .and_then(|v| v.as_str())
         .ok_or_else(|| {
-            (StatusCode::BAD_GATEWAY, Json(json!({"error": "No text in Gemini response"})))
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": "No text in Gemini response"})),
+            )
         })?;
 
     let clean = content_text
@@ -145,7 +175,10 @@ pub async fn execute_ai_edit(
         .trim();
 
     let parsed: Value = serde_json::from_str(clean).map_err(|e| {
-        (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Failed to parse action JSON: {}", e)})))
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": format!("Failed to parse action JSON: {}", e)})),
+        )
     })?;
 
     // Execute actions
@@ -162,9 +195,14 @@ pub async fn execute_ai_edit(
             "trim" => {
                 let clip_id = action["clip_id"].as_str().unwrap_or("");
                 // Delegate to existing trim logic via DB update
-                let _ = trim_clip_simple(state, task_id, clip_id,
+                let _ = trim_clip_simple(
+                    state,
+                    task_id,
+                    clip_id,
                     action["start_offset"].as_f64().unwrap_or(0.0),
-                    action["end_offset"].as_f64().unwrap_or(0.0)).await;
+                    action["end_offset"].as_f64().unwrap_or(0.0),
+                )
+                .await;
                 results.push(json!({"action": "trim", "clip_id": clip_id, "status": "applied"}));
             }
             "delete" => {
@@ -172,7 +210,9 @@ pub async fn execute_ai_edit(
                 sqlx::query("DELETE FROM generated_clips WHERE id = ? AND task_id = ?")
                     .bind(clip_id)
                     .bind(task_id.to_string())
-                    .execute(&state.db).await.ok();
+                    .execute(&state.db)
+                    .await
+                    .ok();
                 results.push(json!({"action": "delete", "clip_id": clip_id, "status": "applied"}));
             }
             "change_captions" => {
@@ -184,30 +224,43 @@ pub async fn execute_ai_edit(
                     .execute(&state.db)
                     .await
                     .ok();
-                let rendered = reburn_captions_simple(state, task_id, clip_id, style).await.is_ok();
+                let rendered = reburn_captions_simple(state, task_id, clip_id, style)
+                    .await
+                    .is_ok();
                 results.push(json!({"action": "change_captions", "clip_id": clip_id, "style": style, "status": if rendered { "applied" } else { "updated_settings" }}));
             }
             "reframe" => {
                 let clip_id = action["clip_id"].as_str().unwrap_or("");
                 let preset = action["preset"].as_str().unwrap_or("talking_head");
-                let ok = reframe_clip_simple(state, task_id, clip_id, preset).await.is_ok();
+                let ok = reframe_clip_simple(state, task_id, clip_id, preset)
+                    .await
+                    .is_ok();
                 results.push(json!({"action": "reframe", "clip_id": clip_id, "preset": preset, "status": if ok { "applied" } else { "failed" }}));
             }
             "boost_originality" => {
                 let clip_id = action["clip_id"].as_str().unwrap_or("");
                 let intensity = action["intensity"].as_str().unwrap_or("balanced");
-                let ok = boost_clip_simple(state, task_id, clip_id, intensity).await.is_ok();
+                let ok = boost_clip_simple(state, task_id, clip_id, intensity)
+                    .await
+                    .is_ok();
                 results.push(json!({"action": "boost_originality", "clip_id": clip_id, "intensity": intensity, "status": if ok { "applied" } else { "failed" }}));
             }
             "add_meme" => {
                 let clip_id = action["clip_id"].as_str().unwrap_or("");
                 let mood = action["mood"].as_str().unwrap_or("fire");
-                let ok = add_emoji_overlay_simple(state, task_id, clip_id, mood).await.is_ok();
+                let ok = add_emoji_overlay_simple(state, task_id, clip_id, mood)
+                    .await
+                    .is_ok();
                 results.push(json!({"action": "add_meme", "clip_id": clip_id, "mood": mood, "status": if ok { "applied" } else { "failed" }}));
             }
             "merge" => {
-                let ids: Vec<String> = action["clip_ids"].as_array()
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                let ids: Vec<String> = action["clip_ids"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let merged_id = merge_clips_simple(state, task_id, &ids).await.ok();
                 results.push(json!({"action": "merge", "clip_ids": ids, "merged_clip_id": merged_id, "status": if merged_id.is_some() { "applied" } else { "failed" }}));
@@ -236,7 +289,7 @@ async fn trim_clip_simple(
     end_offset: f64,
 ) -> anyhow::Result<()> {
     let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?"
+        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
     )
     .bind(clip_id)
     .bind(task_id.to_string())
@@ -254,10 +307,26 @@ async fn trim_clip_simple(
         let output_path = parent.join(&output_name);
 
         let status = tokio::process::Command::new("ffmpeg")
-            .args(["-y", "-ss", &start_offset.to_string(), "-i", &clip.file_path,
-                   "-t", &duration.to_string(), "-c:v", "libx264", "-crf", "18",
-                   "-preset", "fast", "-c:a", "aac", output_path.to_str().unwrap()])
-            .status().await?;
+            .args([
+                "-y",
+                "-ss",
+                &start_offset.to_string(),
+                "-i",
+                &clip.file_path,
+                "-t",
+                &duration.to_string(),
+                "-c:v",
+                "libx264",
+                "-crf",
+                "18",
+                "-preset",
+                "fast",
+                "-c:a",
+                "aac",
+                output_path.to_str().unwrap(),
+            ])
+            .status()
+            .await?;
 
         if status.success() {
             sqlx::query(
@@ -273,7 +342,12 @@ async fn trim_clip_simple(
     Ok(())
 }
 
-async fn reburn_captions_simple(state: &AppState, task_id: &Uuid, clip_id: &str, style_name: &str) -> anyhow::Result<()> {
+async fn reburn_captions_simple(
+    state: &AppState,
+    task_id: &Uuid,
+    clip_id: &str,
+    style_name: &str,
+) -> anyhow::Result<()> {
     let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
         "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
     )
@@ -292,18 +366,27 @@ async fn reburn_captions_simple(state: &AppState, task_id: &Uuid, clip_id: &str,
     let words: Vec<novaclip_worker::pipeline::transcribe::DeepgramWord> = words_raw
         .into_iter()
         .enumerate()
-        .map(|(i, w)| novaclip_worker::pipeline::transcribe::DeepgramWord {
-            word: w.to_string(),
-            start: i as f64 * step,
-            end: (i + 1) as f64 * step,
-            confidence: 1.0,
-            punctuated_word: Some(w.to_string()),
-            speaker: None,
-        })
+        .map(
+            |(i, w)| novaclip_worker::pipeline::transcribe::DeepgramWord {
+                word: w.to_string(),
+                start: i as f64 * step,
+                end: (i + 1) as f64 * step,
+                confidence: 1.0,
+                punctuated_word: Some(w.to_string()),
+                speaker: None,
+            },
+        )
         .collect();
     let refs: Vec<&novaclip_worker::pipeline::transcribe::DeepgramWord> = words.iter().collect();
-    let style = novaclip_worker::pipeline::caption::get_caption_style(style_name, "THEBOLDFONT", 44, "#FFFFFF");
-    let out_dir = std::path::Path::new(&clip.file_path).parent().unwrap_or(std::path::Path::new("."));
+    let style = novaclip_worker::pipeline::caption::get_caption_style(
+        style_name,
+        "THEBOLDFONT",
+        44,
+        "#FFFFFF",
+    );
+    let out_dir = std::path::Path::new(&clip.file_path)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
     let new_path = novaclip_worker::pipeline::caption::burn_captions(
         std::path::Path::new(&clip.file_path),
         out_dir,
@@ -316,7 +399,11 @@ async fn reburn_captions_simple(state: &AppState, task_id: &Uuid, clip_id: &str,
         1920,
     )
     .await?;
-    let fname = new_path.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let fname = new_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
         .bind(new_path.to_string_lossy().to_string())
         .bind(fname)
@@ -327,7 +414,12 @@ async fn reburn_captions_simple(state: &AppState, task_id: &Uuid, clip_id: &str,
     Ok(())
 }
 
-async fn reframe_clip_simple(state: &AppState, task_id: &Uuid, clip_id: &str, preset: &str) -> anyhow::Result<()> {
+async fn reframe_clip_simple(
+    state: &AppState,
+    task_id: &Uuid,
+    clip_id: &str,
+    preset: &str,
+) -> anyhow::Result<()> {
     let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
         "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
     )
@@ -337,11 +429,21 @@ async fn reframe_clip_simple(state: &AppState, task_id: &Uuid, clip_id: &str, pr
     .await?
     .ok_or_else(|| anyhow::anyhow!("Clip not found"))?;
     let input = std::path::Path::new(&clip.file_path);
-    let out = input.parent().unwrap_or(std::path::Path::new("."))
-        .join(format!("reframe_{}.mp4", Uuid::new_v4().to_string().replace("-", "")));
+    let out = input
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join(format!(
+            "reframe_{}.mp4",
+            Uuid::new_v4().to_string().replace("-", "")
+        ));
     let opts = novaclip_worker::pipeline::reframe::ReframeOptions::default();
-    novaclip_worker::pipeline::reframe::apply_vertical_reframe(input, &out, preset, 1, &opts).await?;
-    let fname = out.file_name().unwrap_or_default().to_string_lossy().to_string();
+    novaclip_worker::pipeline::reframe::apply_vertical_reframe(input, &out, preset, 1, &opts)
+        .await?;
+    let fname = out
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
         .bind(out.to_string_lossy().to_string())
         .bind(fname)
@@ -352,7 +454,12 @@ async fn reframe_clip_simple(state: &AppState, task_id: &Uuid, clip_id: &str, pr
     Ok(())
 }
 
-async fn boost_clip_simple(state: &AppState, task_id: &Uuid, clip_id: &str, intensity: &str) -> anyhow::Result<()> {
+async fn boost_clip_simple(
+    state: &AppState,
+    task_id: &Uuid,
+    clip_id: &str,
+    intensity: &str,
+) -> anyhow::Result<()> {
     let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
         "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
     )
@@ -362,10 +469,19 @@ async fn boost_clip_simple(state: &AppState, task_id: &Uuid, clip_id: &str, inte
     .await?
     .ok_or_else(|| anyhow::anyhow!("Clip not found"))?;
     let input = std::path::Path::new(&clip.file_path);
-    let out = input.parent().unwrap_or(std::path::Path::new("."))
-        .join(format!("boost_{}.mp4", Uuid::new_v4().to_string().replace("-", "")));
+    let out = input
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join(format!(
+            "boost_{}.mp4",
+            Uuid::new_v4().to_string().replace("-", "")
+        ));
     novaclip_worker::pipeline::originality::apply_originality_boost(input, &out, intensity).await?;
-    let fname = out.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let fname = out
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
         .bind(out.to_string_lossy().to_string())
         .bind(fname)
@@ -376,7 +492,12 @@ async fn boost_clip_simple(state: &AppState, task_id: &Uuid, clip_id: &str, inte
     Ok(())
 }
 
-async fn add_emoji_overlay_simple(state: &AppState, task_id: &Uuid, clip_id: &str, mood: &str) -> anyhow::Result<()> {
+async fn add_emoji_overlay_simple(
+    state: &AppState,
+    task_id: &Uuid,
+    clip_id: &str,
+    mood: &str,
+) -> anyhow::Result<()> {
     let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
         "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
     )
@@ -392,15 +513,39 @@ async fn add_emoji_overlay_simple(state: &AppState, task_id: &Uuid, clip_id: &st
         _ => "HIGHLIGHT",
     };
     let input = std::path::Path::new(&clip.file_path);
-    let out = input.parent().unwrap_or(std::path::Path::new("."))
-        .join(format!("meme_{}.mp4", Uuid::new_v4().to_string().replace("-", "")));
+    let out = input
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join(format!(
+            "meme_{}.mp4",
+            Uuid::new_v4().to_string().replace("-", "")
+        ));
     let vf = format!("drawtext=text='{}':fontsize=42:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=10:x=(w-text_w)/2:y=120", badge);
     let status = tokio::process::Command::new("ffmpeg")
-        .args(["-y", "-i", &clip.file_path, "-vf", &vf, "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-c:a", "copy", out.to_str().unwrap_or_default()])
+        .args([
+            "-y",
+            "-i",
+            &clip.file_path,
+            "-vf",
+            &vf,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            "-c:a",
+            "copy",
+            out.to_str().unwrap_or_default(),
+        ])
         .status()
         .await?;
     if status.success() {
-        let fname = out.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let fname = out
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
             .bind(out.to_string_lossy().to_string())
             .bind(fname)
@@ -412,7 +557,11 @@ async fn add_emoji_overlay_simple(state: &AppState, task_id: &Uuid, clip_id: &st
     Ok(())
 }
 
-async fn merge_clips_simple(state: &AppState, task_id: &Uuid, clip_ids: &[String]) -> anyhow::Result<String> {
+async fn merge_clips_simple(
+    state: &AppState,
+    task_id: &Uuid,
+    clip_ids: &[String],
+) -> anyhow::Result<String> {
     if clip_ids.len() < 2 {
         anyhow::bail!("Need at least 2 clips to merge");
     }
@@ -434,14 +583,30 @@ async fn merge_clips_simple(state: &AppState, task_id: &Uuid, clip_ids: &[String
     if paths.len() < 2 {
         anyhow::bail!("Not enough valid clips to merge");
     }
-    let parent = std::path::Path::new(&paths[0]).parent().unwrap_or(std::path::Path::new("."));
+    let parent = std::path::Path::new(&paths[0])
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
     let list_file = parent.join(format!("concat_{}.txt", Uuid::new_v4()));
-    let list_body = paths.iter().map(|p| format!("file '{}'\n", p.replace('\'', "'\\''"))).collect::<String>();
+    let list_body = paths
+        .iter()
+        .map(|p| format!("file '{}'\n", p.replace('\'', "'\\''")))
+        .collect::<String>();
     tokio::fs::write(&list_file, list_body).await?;
     let merged_name = format!("merged_{}.mp4", Uuid::new_v4().to_string().replace("-", ""));
     let merged_path = parent.join(&merged_name);
     let status = tokio::process::Command::new("ffmpeg")
-        .args(["-y", "-f", "concat", "-safe", "0", "-i", list_file.to_str().unwrap_or_default(), "-c", "copy", merged_path.to_str().unwrap_or_default()])
+        .args([
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            list_file.to_str().unwrap_or_default(),
+            "-c",
+            "copy",
+            merged_path.to_str().unwrap_or_default(),
+        ])
         .status()
         .await?;
     tokio::fs::remove_file(&list_file).await.ok();

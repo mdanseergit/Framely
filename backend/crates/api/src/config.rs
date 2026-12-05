@@ -1,5 +1,5 @@
-use std::env;
 use anyhow::Result;
+use std::env;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -52,7 +52,9 @@ impl Config {
             spaces_endpoint: env::var("SPACES_ENDPOINT").ok().filter(|s| !s.is_empty()),
             spaces_key: env::var("SPACES_KEY").ok().filter(|s| !s.is_empty()),
             spaces_secret: env::var("SPACES_SECRET").ok().filter(|s| !s.is_empty()),
-            spaces_bucket: env::var("SPACES_BUCKET_NAME").ok().filter(|s| !s.is_empty()),
+            spaces_bucket: env::var("SPACES_BUCKET_NAME")
+                .ok()
+                .filter(|s| !s.is_empty()),
             spaces_public_url: env::var("SPACES_PUBLIC_URL").ok().filter(|s| !s.is_empty()),
             max_concurrent_jobs: env::var("MAX_CONCURRENT_JOBS")
                 .ok()

@@ -1,15 +1,18 @@
-use std::net::SocketAddr;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use novaclip_api::{build_app_router, AppState, Config};
 use novaclip_db::pool::create_pool;
+use std::net::SocketAddr;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenv::dotenv().ok();
 
     tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "novaclip_api=info,novaclip_worker=info,tower_http=info".into()))
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "novaclip_api=info,novaclip_worker=info,tower_http=info".into()
+            }),
+        )
         .with(tracing_subscriber::fmt::layer())
         .init();
 

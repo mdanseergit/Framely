@@ -25,11 +25,7 @@ fn parse_originality(intensity: &str) -> Option<(f64, f64, f64)> {
 
 /// Apply originality boost filters (brightness/contrast/saturation) via ffmpeg.
 /// Returns the path to the processed file.
-pub async fn apply_originality_boost(
-    input: &Path,
-    output: &Path,
-    intensity: &str,
-) -> Result<()> {
+pub async fn apply_originality_boost(input: &Path, output: &Path, intensity: &str) -> Result<()> {
     let (brightness, contrast, saturation) = match parse_originality(intensity) {
         Some(v) => v,
         None => return Ok(()), // "none" or unknown — skip
@@ -37,7 +33,11 @@ pub async fn apply_originality_boost(
 
     info!(
         "Applying originality boost ({}): b={}, c={}, s={} on {}",
-        intensity, brightness, contrast, saturation, input.display()
+        intensity,
+        brightness,
+        contrast,
+        saturation,
+        input.display()
     );
 
     let filter = format!(
@@ -47,13 +47,25 @@ pub async fn apply_originality_boost(
 
     let status = tokio::process::Command::new("ffmpeg")
         .args([
-            "-y", "-i",
+            "-y",
+            "-i",
             input.to_str().unwrap(),
-            "-vf", &filter,
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart",
+            "-vf",
+            &filter,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
             output.to_str().unwrap(),
         ])
         .status()

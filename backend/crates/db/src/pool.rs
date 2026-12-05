@@ -17,4 +17,3 @@ pub async fn create_pool(database_url: &str) -> Result<DbPool> {
         .await?;
     Ok(pool)
 }
-

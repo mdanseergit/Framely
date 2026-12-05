@@ -1,3 +1,4 @@
+use crate::state::AppState;
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, State},
@@ -9,7 +10,6 @@ use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use crate::state::AppState;
 
 pub fn media_router() -> Router<AppState> {
     Router::new()
@@ -18,7 +18,10 @@ pub fn media_router() -> Router<AppState> {
         .route("/media/broll/status", get(broll_status))
         .route("/media/upload", post(upload_video))
         .route("/api/v1/uploads", post(create_resumable_upload))
-        .route("/api/v1/uploads/{id}", head(head_resumable_upload).patch(patch_resumable_upload))
+        .route(
+            "/api/v1/uploads/{id}",
+            head(head_resumable_upload).patch(patch_resumable_upload),
+        )
         .layer(DefaultBodyLimit::max(5 * 1024 * 1024 * 1024))
 }
 
@@ -70,7 +73,8 @@ async fn get_fonts(State(_state): State<AppState>) -> Json<Value> {
 }
 
 async fn broll_status(State(state): State<AppState>) -> Json<Value> {
-    let configured = state.config.pexels_api_key.is_some() || state.config.pixabay_api_key.is_some();
+    let configured =
+        state.config.pexels_api_key.is_some() || state.config.pixabay_api_key.is_some();
     Json(json!({
         "configured": configured,
         "provider": if state.config.pexels_api_key.is_some() { Some("pexels") } else if state.config.pixabay_api_key.is_some() { Some("pixabay") } else { None::<&str> }
@@ -85,31 +89,58 @@ async fn upload_video(
     let uploads_dir = format!("{}/uploads", state.config.temp_dir);
     tokio::fs::create_dir_all(&uploads_dir).await.ok();
 
-    while let Some(mut field) = multipart.next_field().await
-        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))? {
+    while let Some(mut field) = multipart.next_field().await.map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": e.to_string()})),
+        )
+    })? {
         if field.name().unwrap_or("") == "video" {
             let filename = field.file_name().unwrap_or("upload.mp4").to_string();
             let ext = std::path::Path::new(&filename)
-                .extension().and_then(|e| e.to_str()).unwrap_or("mp4")
-                .chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
-            let ext = if ext.is_empty() { "mp4".to_string() } else { ext };
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("mp4")
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>();
+            let ext = if ext.is_empty() {
+                "mp4".to_string()
+            } else {
+                ext
+            };
             let unique_name = format!("{}.{}", uuid::Uuid::new_v4(), ext);
             let path = format!("{}/{}", uploads_dir, unique_name);
 
-            let mut file = tokio::fs::File::create(&path).await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+            let mut file = tokio::fs::File::create(&path).await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
 
             let mut total_written: u64 = 0;
-            while let Some(chunk) = field.chunk().await
-                .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))? {
+            while let Some(chunk) = field.chunk().await.map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })? {
                 total_written += chunk.len() as u64;
                 if total_written > state.config.max_video_upload_bytes {
                     drop(file);
                     tokio::fs::remove_file(&path).await.ok();
-                    return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "File exceeds maximum upload limit"}))));
+                    return Err((
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        Json(json!({"error": "File exceeds maximum upload limit"})),
+                    ));
                 }
-                file.write_all(&chunk).await
-                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+                file.write_all(&chunk).await.map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"error": e.to_string()})),
+                    )
+                })?;
             }
             file.flush().await.ok();
 
@@ -120,7 +151,10 @@ async fn upload_video(
             })));
         }
     }
-    Err((StatusCode::BAD_REQUEST, Json(json!({"error": "No video field in form"}))))
+    Err((
+        StatusCode::BAD_REQUEST,
+        Json(json!({"error": "No video field in form"})),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -144,7 +178,9 @@ async fn create_resumable_upload(
     if req.total_bytes == 0 || req.total_bytes > state.config.max_video_upload_bytes {
         return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({"error": format!("Upload size must be 1..{} bytes", state.config.max_video_upload_bytes)})),
+            Json(
+                json!({"error": format!("Upload size must be 1..{} bytes", state.config.max_video_upload_bytes)}),
+            ),
         ));
     }
     let uploads_dir = format!("{}/uploads", state.config.temp_dir);
@@ -152,18 +188,40 @@ async fn create_resumable_upload(
 
     let id = uuid::Uuid::new_v4().to_string();
     let ext = std::path::Path::new(&req.filename)
-        .extension().and_then(|e| e.to_str()).unwrap_or("mp4")
-        .chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
-    let ext = if ext.is_empty() { "mp4".to_string() } else { ext };
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>();
+    let ext = if ext.is_empty() {
+        "mp4".to_string()
+    } else {
+        ext
+    };
     let stored_name = format!("{}.{}", id, ext);
     let data_path = format!("{}/{}", uploads_dir, stored_name);
     let meta_path = format!("{}/{}.meta.json", uploads_dir, id);
 
-    tokio::fs::File::create(&data_path).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
-    let meta = UploadMeta { filename: req.filename, stored_name: stored_name.clone(), total_bytes: req.total_bytes };
-    tokio::fs::write(&meta_path, serde_json::to_vec(&meta).unwrap_or_default()).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    tokio::fs::File::create(&data_path).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
+    let meta = UploadMeta {
+        filename: req.filename,
+        stored_name: stored_name.clone(),
+        total_bytes: req.total_bytes,
+    };
+    tokio::fs::write(&meta_path, serde_json::to_vec(&meta).unwrap_or_default())
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     Ok((
         StatusCode::CREATED,
@@ -192,8 +250,14 @@ async fn head_resumable_upload(
     Ok((
         StatusCode::NO_CONTENT,
         [
-            (header::HeaderName::from_static("upload-offset"), file_meta.len().to_string()),
-            (header::HeaderName::from_static("upload-length"), meta.total_bytes.to_string()),
+            (
+                header::HeaderName::from_static("upload-offset"),
+                file_meta.len().to_string(),
+            ),
+            (
+                header::HeaderName::from_static("upload-length"),
+                meta.total_bytes.to_string(),
+            ),
         ],
     ))
 }
@@ -207,9 +271,18 @@ async fn patch_resumable_upload(
     let uploads_dir = format!("{}/uploads", state.config.temp_dir);
     let meta_raw = tokio::fs::read(format!("{}/{}.meta.json", uploads_dir, id))
         .await
-        .map_err(|_| (StatusCode::NOT_FOUND, Json(json!({"error": "Upload session not found"}))))?;
-    let meta: UploadMeta = serde_json::from_slice(&meta_raw)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Corrupt upload metadata"}))))?;
+        .map_err(|_| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "Upload session not found"})),
+            )
+        })?;
+    let meta: UploadMeta = serde_json::from_slice(&meta_raw).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "Corrupt upload metadata"})),
+        )
+    })?;
 
     let offset: u64 = headers
         .get("upload-offset")
@@ -222,7 +295,12 @@ async fn patch_resumable_upload(
         .write(true)
         .open(&data_path)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     let cur_len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
     if offset != cur_len {
@@ -232,25 +310,45 @@ async fn patch_resumable_upload(
         ));
     }
 
-    file.seek(std::io::SeekFrom::Start(offset)).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    file.seek(std::io::SeekFrom::Start(offset))
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
 
     let mut written = offset;
     let mut stream = body.into_data_stream();
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+        let chunk = chunk_res.map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
         written += chunk.len() as u64;
         if written > meta.total_bytes || written > state.config.max_video_upload_bytes {
-            return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "Chunk exceeds declared upload size"}))));
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({"error": "Chunk exceeds declared upload size"})),
+            ));
         }
-        file.write_all(&chunk).await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        file.write_all(&chunk).await.map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
     }
     file.flush().await.ok();
 
     let completed = written >= meta.total_bytes;
     if completed {
-        tokio::fs::remove_file(format!("{}/{}.meta.json", uploads_dir, id)).await.ok();
+        tokio::fs::remove_file(format!("{}/{}.meta.json", uploads_dir, id))
+            .await
+            .ok();
     }
 
     Ok(Json(json!({

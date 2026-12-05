@@ -55,16 +55,16 @@ impl WavespeedClient {
         if let Some(body) = data {
             builder = client.post(url).headers(self.headers()).json(body);
         }
-        let response = builder
-            .send()
-            .await
-            .context("WaveSpeed request failed")?;
+        let response = builder.send().await.context("WaveSpeed request failed")?;
         if !response.status().is_success() {
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
             anyhow::bail!("WaveSpeed API error {}: {}", status, text);
         }
-        Ok(response.json().await.context("WaveSpeed JSON parse failed")?)
+        Ok(response
+            .json()
+            .await
+            .context("WaveSpeed JSON parse failed")?)
     }
 
     fn parse_task(body: &serde_json::Value) -> WavespeedTask {
@@ -75,7 +75,10 @@ impl WavespeedClient {
                 .pointer("/urls/get")
                 .and_then(|v| v.as_str())
                 .map(String::from),
-            status: task.get("status").and_then(|v| v.as_str()).map(String::from),
+            status: task
+                .get("status")
+                .and_then(|v| v.as_str())
+                .map(String::from),
             outputs: task
                 .get("outputs")
                 .and_then(|v| v.as_array())
@@ -100,14 +103,21 @@ impl WavespeedClient {
         info!(
             "[WaveSpeed] Requesting {}: {}",
             model,
-            serde_json::to_string(&payload).unwrap_or_default().chars().take(200).collect::<String>()
+            serde_json::to_string(&payload)
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect::<String>()
         );
         let body = self.request_json(client, &url, Some(&payload)).await?;
         let task = Self::parse_task(&body);
-        let result_url = task
-            .get_url
-            .clone()
-            .unwrap_or_else(|| format!("{}/api/v3/{}/result", WAVESPEED_BASE_URL, task.id.clone().unwrap_or_default()));
+        let result_url = task.get_url.clone().unwrap_or_else(|| {
+            format!(
+                "{}/api/v3/{}/result",
+                WAVESPEED_BASE_URL,
+                task.id.clone().unwrap_or_default()
+            )
+        });
         if result_url.contains("result") && task.id.is_none() && task.get_url.is_none() {
             anyhow::bail!(
                 "WaveSpeed submission response did not contain a prediction id: {}",
@@ -142,11 +152,7 @@ impl WavespeedClient {
     }
 
     /// Trigger WaveSpeed Lyria background music generation.
-    pub async fn trigger_music(
-        &self,
-        client: &reqwest::Client,
-        prompt: &str,
-    ) -> Result<String> {
+    pub async fn trigger_music(&self, client: &reqwest::Client, prompt: &str) -> Result<String> {
         self.submit(
             client,
             "google/lyria-3-clip/music",
@@ -257,17 +263,27 @@ impl WavespeedClient {
 /// it. The host must accept a `PUT` request with the raw file bytes and return
 /// the public URL in the response body. Override with `WAVESPEED_TEMP_HOST`.
 pub async fn upload_to_temp_host(path: &Path) -> Result<String> {
-    let bytes = tokio::fs::read(path)
-        .await
-        .with_context(|| format!("Failed to read file for temp host upload: {}", path.display()))?;
-    let raw_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("clip.mp3");
+    let bytes = tokio::fs::read(path).await.with_context(|| {
+        format!(
+            "Failed to read file for temp host upload: {}",
+            path.display()
+        )
+    })?;
+    let raw_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("clip.mp3");
     let name: String = raw_name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
         .collect();
-    let name = if name.is_empty() { "clip.mp3".to_string() } else { name };
-    let base = std::env::var("WAVESPEED_TEMP_HOST")
-        .unwrap_or_else(|_| "https://transfer.sh".to_string());
+    let name = if name.is_empty() {
+        "clip.mp3".to_string()
+    } else {
+        name
+    };
+    let base =
+        std::env::var("WAVESPEED_TEMP_HOST").unwrap_or_else(|_| "https://transfer.sh".to_string());
     let url = format!("{}/{}", base.trim_end_matches('/'), name);
 
     let client = reqwest::Client::new();
@@ -287,12 +303,19 @@ pub async fn upload_to_temp_host(path: &Path) -> Result<String> {
         anyhow::bail!("Temp host upload error {}: {}", status, text);
     }
 
-    let hosted = resp.text().await
+    let hosted = resp
+        .text()
+        .await
         .context("Temp host returned no response body")?
         .trim()
         .to_string();
     if hosted.starts_with("http://") || hosted.starts_with("https://") {
-        info!("[WaveSpeed] Hosted {} ({} bytes) -> {}", path.display(), upload_len, hosted);
+        info!(
+            "[WaveSpeed] Hosted {} ({} bytes) -> {}",
+            path.display(),
+            upload_len,
+            hosted
+        );
         Ok(hosted)
     } else {
         anyhow::bail!("Temp host returned an invalid URL: {}", hosted)
@@ -356,7 +379,10 @@ pub async fn generate_ai_actor(
             },
         };
         match hosted {
-            Some(audio) => ws.trigger_infinitetalk(&client, portrait_url, &audio).await?,
+            Some(audio) => {
+                ws.trigger_infinitetalk(&client, portrait_url, &audio)
+                    .await?
+            }
             None => {
                 warn!(
                     "[WaveSpeed] Premium talking head needs a hosted audio URL (actor_audio_url / WAVESPEED_AUDIO_URL / generated hook audio) — falling back to AI Talking Photos"
@@ -393,7 +419,10 @@ pub async fn download_to_file(url: &str, dest: &Path) -> Result<()> {
     if !response.status().is_success() {
         anyhow::bail!("Download failed {}: {}", response.status(), url);
     }
-    let bytes = response.bytes().await.context("Failed to read download body")?;
+    let bytes = response
+        .bytes()
+        .await
+        .context("Failed to read download body")?;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -424,7 +453,16 @@ pub async fn generate_background_music(
     let ws = WavespeedClient::new(api_key.to_string());
     let dest = temp_dir.join(format!("music_lyria_{}.mp3", uuid::Uuid::new_v4()));
 
-    match ws.trigger_music(&client, &format!("instrumental cinematic background music inspired by {}", topic)).await {
+    match ws
+        .trigger_music(
+            &client,
+            &format!(
+                "instrumental cinematic background music inspired by {}",
+                topic
+            ),
+        )
+        .await
+    {
         Ok(result_url) => match ws.poll_prediction(&client, &result_url, 600).await {
             Ok(outputs) => {
                 if let Some(url) = outputs.first() {
@@ -434,11 +472,17 @@ pub async fn generate_background_music(
                 anyhow::bail!("Lyria returned no outputs");
             }
             Err(e) => {
-                warn!("[WaveSpeed] Lyria music failed: {} — falling back to SoundHelix", e);
+                warn!(
+                    "[WaveSpeed] Lyria music failed: {} — falling back to SoundHelix",
+                    e
+                );
             }
         },
         Err(e) => {
-            warn!("[WaveSpeed] Lyria music request failed: {} — falling back to SoundHelix", e);
+            warn!(
+                "[WaveSpeed] Lyria music request failed: {} — falling back to SoundHelix",
+                e
+            );
         }
     }
 
@@ -526,7 +570,11 @@ pub async fn generate_ai_media_paths(
                         None => None,
                     },
                     Err(e) => {
-                        warn!("[WaveSpeed] clip {} generation failed: {} — trying Pexels", idx + 1, e);
+                        warn!(
+                            "[WaveSpeed] clip {} generation failed: {} — trying Pexels",
+                            idx + 1,
+                            e
+                        );
                         // Fall back to a stock clip via the scraper
                         let keyword = keywords.get(idx).cloned().unwrap_or(prompt);
                         match crate::pipeline::scraper::StudioScraper::new(
@@ -550,4 +598,3 @@ pub async fn generate_ai_media_paths(
 
     results
 }
-

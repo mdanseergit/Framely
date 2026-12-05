@@ -81,21 +81,77 @@ pub fn resegment_punctuation(words: &mut [DeepgramWord]) {
             .to_lowercase();
         let is_non_terminal_pos = matches!(
             clean_low.as_str(),
-            "a" | "an" | "the" | "to" | "of" | "in" | "for" | "with" | "on" | "at" | "by"
-                | "from" | "and" | "but" | "or" | "so" | "because" | "if" | "when" | "while"
-                | "that" | "which" | "who" | "whose" | "where" | "is" | "are" | "was" | "were"
-                | "will" | "can" | "could" | "would" | "should" | "may" | "might" | "have"
-                | "has" | "had" | "we're" | "they're" | "you're" | "it's" | "very" | "quite"
+            "a" | "an"
+                | "the"
+                | "to"
+                | "of"
+                | "in"
+                | "for"
+                | "with"
+                | "on"
+                | "at"
+                | "by"
+                | "from"
+                | "and"
+                | "but"
+                | "or"
+                | "so"
+                | "because"
+                | "if"
+                | "when"
+                | "while"
+                | "that"
+                | "which"
+                | "who"
+                | "whose"
+                | "where"
+                | "is"
+                | "are"
+                | "was"
+                | "were"
+                | "will"
+                | "can"
+                | "could"
+                | "would"
+                | "should"
+                | "may"
+                | "might"
+                | "have"
+                | "has"
+                | "had"
+                | "we're"
+                | "they're"
+                | "you're"
+                | "it's"
+                | "very"
+                | "quite"
         );
-        let next_is_opener = words.get(i + 1).map(|nw| {
-            let nl = nw.word.to_lowercase();
-            matches!(
-                nl.as_str(),
-                "so" | "now" | "okay" | "well" | "actually" | "look" | "first" | "second"
-                    | "however" | "because" | "here's" | "why" | "how" | "what"
-            )
-        }).unwrap_or(false);
-        let should_break = ((gap >= 0.35 && since_break >= 5) || (next_is_opener && gap >= 0.18 && since_break >= 8) || since_break >= 24 || i == len - 1)
+        let next_is_opener = words
+            .get(i + 1)
+            .map(|nw| {
+                let nl = nw.word.to_lowercase();
+                matches!(
+                    nl.as_str(),
+                    "so" | "now"
+                        | "okay"
+                        | "well"
+                        | "actually"
+                        | "look"
+                        | "first"
+                        | "second"
+                        | "however"
+                        | "because"
+                        | "here's"
+                        | "why"
+                        | "how"
+                        | "what"
+                )
+            })
+            .unwrap_or(false);
+        let should_break = ((gap >= 0.35 && since_break >= 5)
+            || (next_is_opener && gap >= 0.18 && since_break >= 8)
+            || since_break >= 24
+            || i == len - 1)
             && !is_non_terminal_pos;
         if should_break || i == len - 1 {
             if !pw.ends_with('.') && !pw.ends_with('?') && !pw.ends_with('!') {
@@ -149,7 +205,10 @@ pub fn parse_json3(raw: &str, expected_duration: f64) -> Option<TimestampedTrans
         let Some(t_start_ms) = ev.get("tStartMs").and_then(|v| v.as_f64()) else {
             continue;
         };
-        let d_ms = ev.get("dDurationMs").and_then(|v| v.as_f64()).unwrap_or(2000.0);
+        let d_ms = ev
+            .get("dDurationMs")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(2000.0);
         let next_start_ms = events
             .get(idx + 1)
             .and_then(|n| n.get("tStartMs"))
@@ -164,7 +223,11 @@ pub fn parse_json3(raw: &str, expected_duration: f64) -> Option<TimestampedTrans
         let mut has_word_offsets = false;
         let mut ev_text = String::new();
         for (s_i, seg) in segs.iter().enumerate() {
-            let txt = seg.get("utf8").and_then(|v| v.as_str()).unwrap_or("").replace('\n', " ");
+            let txt = seg
+                .get("utf8")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .replace('\n', " ");
             let trimmed = txt.trim();
             if trimmed.is_empty() {
                 continue;
@@ -301,8 +364,18 @@ pub fn parse_vtt_or_srt(raw: &str, expected_duration: f64) -> Option<Timestamped
         if line.contains("-->") {
             flush(cur_start, cur_end, &mut buf, &mut last_cue_text, &mut words);
             let mut halves = line.split("-->");
-            let s_tok = halves.next().unwrap_or("").split_whitespace().next().unwrap_or("");
-            let e_tok = halves.next().unwrap_or("").split_whitespace().next().unwrap_or("");
+            let s_tok = halves
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            let e_tok = halves
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
             cur_start = parse_timestamp_token(s_tok);
             cur_end = parse_timestamp_token(e_tok);
             continue;
@@ -361,7 +434,10 @@ pub fn parse_and_validate_captions(
         .filter(|w| !is_music_or_tag_only(&w.word))
         .count();
     if speech_words < 4 {
-        anyhow::bail!("Caption track only has {} speech words (likely music-only)", speech_words);
+        anyhow::bail!(
+            "Caption track only has {} speech words (likely music-only)",
+            speech_words
+        );
     }
 
     if expected_duration > 20.0 {
@@ -400,7 +476,11 @@ fn pick_best_caption_file(dir: &Path, expected_lang: &str) -> Option<PathBuf> {
         .filter_map(|e| e.ok().map(|x| x.path()))
         .filter(|p| {
             matches!(
-                p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str(),
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .as_str(),
                 "json3" | "vtt" | "srt"
             )
         })
@@ -411,7 +491,11 @@ fn pick_best_caption_file(dir: &Path, expected_lang: &str) -> Option<PathBuf> {
 
     let wanted = expected_lang.split('-').next().unwrap_or("").to_lowercase();
     let score = |p: &Path| -> i32 {
-        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        let name = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
         let mut sc = 0;
         if !wanted.is_empty() && name.contains(&format!(".{}.", wanted)) {
             sc += 40;
@@ -438,8 +522,17 @@ pub async fn fetch_and_validate_platform_captions(
 ) -> Result<(TimestampedTranscript, String)> {
     let ytdlp = find_ytdlp_cmd();
     let js_runtime = detect_js_runtime().await;
-    let base = expected_lang.trim().split('-').next().unwrap_or("en").trim();
-    let primary_lang = if base.is_empty() { "en".to_string() } else { base.to_string() };
+    let base = expected_lang
+        .trim()
+        .split('-')
+        .next()
+        .unwrap_or("en")
+        .trim();
+    let primary_lang = if base.is_empty() {
+        "en".to_string()
+    } else {
+        base.to_string()
+    };
     let fallback_langs = match primary_lang.as_str() {
         "en" => "en-orig,en-US,en-GB".to_string(),
         "es" => "es-orig,es-419,es-ES".to_string(),
@@ -449,7 +542,11 @@ pub async fn fetch_and_validate_platform_captions(
         other => format!("{}-orig,{}", other, other),
     };
 
-    let cookies_path = if let Some(ct) = opts.cookies_text.as_deref().filter(|s| !s.trim().is_empty()) {
+    let cookies_path = if let Some(ct) = opts
+        .cookies_text
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         write_temp_cookies(&opts.temp_dir, ct).await.ok()
     } else {
         None
@@ -460,9 +557,18 @@ pub async fn fetch_and_validate_platform_captions(
 
     let attempts: Vec<(Option<&str>, &str)> = vec![
         (None, primary_lang.as_str()),
-        (Some("youtube:player-client=tv_simply,mweb;player_skip=webpage,configs"), primary_lang.as_str()),
-        (Some("youtube:player-client=tv_simply,mweb;player_skip=webpage,configs"), fallback_langs.as_str()),
-        (Some("youtube:player-client=android_vr,web_safari;player_skip=webpage,configs"), fallback_langs.as_str()),
+        (
+            Some("youtube:player-client=tv_simply,mweb;player_skip=webpage,configs"),
+            primary_lang.as_str(),
+        ),
+        (
+            Some("youtube:player-client=tv_simply,mweb;player_skip=webpage,configs"),
+            fallback_langs.as_str(),
+        ),
+        (
+            Some("youtube:player-client=android_vr,web_safari;player_skip=webpage,configs"),
+            fallback_langs.as_str(),
+        ),
     ];
 
     let mut last_err = anyhow::anyhow!("No subtitle files downloaded");
@@ -506,7 +612,10 @@ pub async fn fetch_and_validate_platform_captions(
         .await;
 
         match out_res {
-            Ok(Ok(out)) if out.status.success() || pick_best_caption_file(&sub_dir, expected_lang).is_some() => {
+            Ok(Ok(out))
+                if out.status.success()
+                    || pick_best_caption_file(&sub_dir, expected_lang).is_some() =>
+            {
                 let stderr_str = String::from_utf8_lossy(&out.stderr);
                 let source_label = if stderr_str.contains("automatic captions") {
                     "platform_auto_captions"
@@ -546,7 +655,8 @@ pub async fn fetch_and_validate_platform_captions(
                     stderr.chars().take(200).collect::<String>()
                 );
                 let lower = stderr.to_lowercase();
-                if lower.contains("429") || lower.contains("not a bot") || lower.contains("sign in") {
+                if lower.contains("429") || lower.contains("not a bot") || lower.contains("sign in")
+                {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 }
             }

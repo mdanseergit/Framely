@@ -16,8 +16,8 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "sqlite://novaclip.db".into());
+    let database_url =
+        std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://novaclip.db".into());
 
     info!("Connecting to SQLite: {}", database_url);
     let db = create_pool(&database_url).await?;

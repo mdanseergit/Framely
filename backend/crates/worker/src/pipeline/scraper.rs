@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
+use reqwest::Client;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
 use tracing::info;
-use reqwest::Client;
-use serde_json::Value;
 
 pub struct StudioScraper {
     pub download_dir: PathBuf,
@@ -13,15 +13,27 @@ pub struct StudioScraper {
 
 impl StudioScraper {
     pub fn new(download_dir: PathBuf, pexels_key: String, pixabay_key: String) -> Self {
-        Self { download_dir, pexels_key, pixabay_key }
+        Self {
+            download_dir,
+            pexels_key,
+            pixabay_key,
+        }
     }
 
     /// Fetches background videos or photos matching search keyword
-    pub async fn fetch_media(&self, keyword: &str, source: &str, media_type: &str) -> Result<PathBuf> {
+    pub async fn fetch_media(
+        &self,
+        keyword: &str,
+        source: &str,
+        media_type: &str,
+    ) -> Result<PathBuf> {
         let folder = self.download_dir.join(keyword.replace(" ", "_"));
         tokio::fs::create_dir_all(&folder).await?;
 
-        info!("Fetching {} media for keyword '{}' from source '{}'", media_type, keyword, source);
+        info!(
+            "Fetching {} media for keyword '{}' from source '{}'",
+            media_type, keyword, source
+        );
 
         match source {
             "pinterest" => self.fetch_pinterest(keyword, media_type, &folder).await,
@@ -55,16 +67,28 @@ impl StudioScraper {
         }
     }
 
-    async fn fetch_pexels(&self, keyword: &str, media_type: &str, folder: &Path) -> Result<PathBuf> {
+    async fn fetch_pexels(
+        &self,
+        keyword: &str,
+        media_type: &str,
+        folder: &Path,
+    ) -> Result<PathBuf> {
         let client = Client::new();
         let is_video = media_type == "video";
         let url = if is_video {
-            format!("https://api.pexels.com/videos/search?query={}&per_page=1", keyword)
+            format!(
+                "https://api.pexels.com/videos/search?query={}&per_page=1",
+                keyword
+            )
         } else {
-            format!("https://api.pexels.com/v1/search?query={}&per_page=1", keyword)
+            format!(
+                "https://api.pexels.com/v1/search?query={}&per_page=1",
+                keyword
+            )
         };
 
-        let resp: Value = client.get(&url)
+        let resp: Value = client
+            .get(&url)
             .header("Authorization", &self.pexels_key)
             .send()
             .await?
@@ -72,9 +96,11 @@ impl StudioScraper {
             .await?;
 
         let media_url = if is_video {
-            resp.pointer("/videos/0/video_files/0/link").and_then(|v| v.as_str())
+            resp.pointer("/videos/0/video_files/0/link")
+                .and_then(|v| v.as_str())
         } else {
-            resp.pointer("/photos/0/src/large2x").and_then(|v| v.as_str())
+            resp.pointer("/photos/0/src/large2x")
+                .and_then(|v| v.as_str())
         };
 
         if let Some(m_url) = media_url {
@@ -87,21 +113,34 @@ impl StudioScraper {
         }
     }
 
-    async fn fetch_pixabay(&self, keyword: &str, media_type: &str, folder: &Path) -> Result<PathBuf> {
+    async fn fetch_pixabay(
+        &self,
+        keyword: &str,
+        media_type: &str,
+        folder: &Path,
+    ) -> Result<PathBuf> {
         let client = Client::new();
         let is_video = media_type == "video";
         let url = if is_video {
-            format!("https://pixabay.com/api/videos/?key={}&q={}&per_page=3", self.pixabay_key, keyword)
+            format!(
+                "https://pixabay.com/api/videos/?key={}&q={}&per_page=3",
+                self.pixabay_key, keyword
+            )
         } else {
-            format!("https://pixabay.com/api/?key={}&q={}&per_page=3", self.pixabay_key, keyword)
+            format!(
+                "https://pixabay.com/api/?key={}&q={}&per_page=3",
+                self.pixabay_key, keyword
+            )
         };
 
         let resp: Value = client.get(&url).send().await?.json().await?;
 
         let media_url = if is_video {
-            resp.pointer("/hits/0/videos/medium/url").and_then(|v| v.as_str())
+            resp.pointer("/hits/0/videos/medium/url")
+                .and_then(|v| v.as_str())
         } else {
-            resp.pointer("/hits/0/largeImageURL").and_then(|v| v.as_str())
+            resp.pointer("/hits/0/largeImageURL")
+                .and_then(|v| v.as_str())
         };
 
         if let Some(m_url) = media_url {
@@ -114,7 +153,12 @@ impl StudioScraper {
         }
     }
 
-    async fn fetch_pinterest(&self, keyword: &str, media_type: &str, folder: &Path) -> Result<PathBuf> {
+    async fn fetch_pinterest(
+        &self,
+        keyword: &str,
+        media_type: &str,
+        folder: &Path,
+    ) -> Result<PathBuf> {
         info!("Executing Pinterest scraper for keyword '{}'", keyword);
         let is_video = media_type == "video";
         let out_file = folder.join(if is_video { "clip.mp4" } else { "photo.jpg" });
@@ -133,16 +177,24 @@ impl StudioScraper {
             script_path
         } else {
             let alt = PathBuf::from("pinterest_scraper.py");
-            if alt.exists() { alt }
-            else {
+            if alt.exists() {
+                alt
+            } else {
                 anyhow::bail!("pinterest_scraper.py not found — cannot scrape Pinterest");
             }
         };
 
         let mt = if is_video { "video" } else { "photo" };
 
-        let venv_python = PathBuf::from("novaclip_reframe").join("venv").join("Scripts").join("python.exe");
-        let python_bin = if venv_python.exists() { venv_python } else { PathBuf::from("python") };
+        let venv_python = PathBuf::from("novaclip_reframe")
+            .join("venv")
+            .join("Scripts")
+            .join("python.exe");
+        let python_bin = if venv_python.exists() {
+            venv_python
+        } else {
+            PathBuf::from("python")
+        };
 
         let output = Command::new(&python_bin)
             .arg(script.to_str().unwrap())
@@ -169,6 +221,10 @@ impl StudioScraper {
         }
 
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("Pinterest scraper failed for '{}': {}", keyword, stderr.trim())
+        anyhow::bail!(
+            "Pinterest scraper failed for '{}': {}",
+            keyword,
+            stderr.trim()
+        )
     }
 }

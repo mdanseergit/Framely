@@ -47,21 +47,58 @@ pub fn api_v1_router() -> Router<AppState> {
         .route("/llms.txt", get(llms_txt))
         .route("/agent-manifest.json", get(agent_manifest))
         .route("/api/v1/estimate", get(estimate_route))
-        .route("/api/v1/templates", get(list_templates_route).post(save_template_route))
-        .route("/api/v1/templates/{id}/preview", get(template_preview_route))
-        .route("/api/v1/templates/extract-lab", post(extract_template_lab_route).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
+        .route(
+            "/api/v1/templates",
+            get(list_templates_route).post(save_template_route),
+        )
+        .route(
+            "/api/v1/templates/{id}/preview",
+            get(template_preview_route),
+        )
+        .route(
+            "/api/v1/templates/extract-lab",
+            post(extract_template_lab_route)
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/api/v1/tasks/{id}/bulk-edit", post(bulk_edit_route))
-        .route("/api/v1/tasks/{id}/clips/{clip_id}/undo-edit", post(undo_clip_edit_route))
-        .route("/api/v1/tasks/{id}/clips/{clip_id}/preview-frame", post(preview_clip_frame_route))
-        .route("/api/v1/ai/providers", get(list_ai_providers_route).post(save_ai_provider_route))
-        .route("/api/v1/ai/providers/{id}", delete(delete_ai_provider_route))
-        .route("/api/v1/ai/providers/fetch-models", post(fetch_ai_models_route))
+        .route(
+            "/api/v1/tasks/{id}/clips/{clip_id}/undo-edit",
+            post(undo_clip_edit_route),
+        )
+        .route(
+            "/api/v1/tasks/{id}/clips/{clip_id}/preview-frame",
+            post(preview_clip_frame_route),
+        )
+        .route(
+            "/api/v1/ai/providers",
+            get(list_ai_providers_route).post(save_ai_provider_route),
+        )
+        .route(
+            "/api/v1/ai/providers/{id}",
+            delete(delete_ai_provider_route),
+        )
+        .route(
+            "/api/v1/ai/providers/fetch-models",
+            post(fetch_ai_models_route),
+        )
         .route("/api/v1/ai/providers/test", post(test_ai_provider_route))
-        .route("/api/v1/ai/settings", get(get_ai_settings_route).put(save_ai_settings_route))
+        .route(
+            "/api/v1/ai/settings",
+            get(get_ai_settings_route).put(save_ai_settings_route),
+        )
         .route("/api/v1/ai/complete", post(ai_complete_route))
-        .route("/api/v1/tasks/{id}/clips/{clip_id}/feedback", post(clip_feedback_route))
-        .route("/api/v1/tasks/{id}/clips/{clip_id}/story-edit", post(story_edit_clip_route))
-        .route("/api/v1/tasks/{id}/show-relaxed", post(show_relaxed_clips_route))
+        .route(
+            "/api/v1/tasks/{id}/clips/{clip_id}/feedback",
+            post(clip_feedback_route),
+        )
+        .route(
+            "/api/v1/tasks/{id}/clips/{clip_id}/story-edit",
+            post(story_edit_clip_route),
+        )
+        .route(
+            "/api/v1/tasks/{id}/show-relaxed",
+            post(show_relaxed_clips_route),
+        )
 }
 
 fn signing_key() -> Vec<u8> {
@@ -100,12 +137,22 @@ pub fn verify_export_sig(task_id: &str, clip_id: &str, exp: i64, sig: &str) -> b
         return false;
     };
     mac.update(payload.as_bytes());
-    let expected: String = mac.finalize().into_bytes().iter().map(|b| format!("{:02x}", b)).collect();
+    let expected: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
     expected == sig
 }
 
 /// Service-layer moment finder over transcript (token-efficient, grounded timestamps).
-pub async fn find_moments_service(state: &AppState, task_id: &str, query: &str, limit: usize) -> Result<Value, String> {
+pub async fn find_moments_service(
+    state: &AppState,
+    task_id: &str,
+    query: &str,
+    limit: usize,
+) -> Result<Value, String> {
     let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
         .bind(task_id)
         .fetch_optional(&state.db)
@@ -114,7 +161,9 @@ pub async fn find_moments_service(state: &AppState, task_id: &str, query: &str, 
     let task = task.ok_or_else(|| "Video/task not found".to_string())?;
     let transcript = task.transcript_cache.unwrap_or_default();
     if transcript.trim().is_empty() {
-        return Ok(json!({ "task_id": task_id, "query": query, "moments": [], "note": "Transcript not ready yet" }));
+        return Ok(
+            json!({ "task_id": task_id, "query": query, "moments": [], "note": "Transcript not ready yet" }),
+        );
     }
 
     let q_terms: Vec<String> = query
@@ -129,7 +178,10 @@ pub async fn find_moments_service(state: &AppState, task_id: &str, query: &str, 
         if let Some(rest) = line.strip_prefix('[') {
             if let Some((range, text)) = rest.split_once(']') {
                 let lower = text.to_lowercase();
-                let hits = q_terms.iter().filter(|t| lower.contains(t.as_str())).count();
+                let hits = q_terms
+                    .iter()
+                    .filter(|t| lower.contains(t.as_str()))
+                    .count();
                 if hits > 0 || q_terms.is_empty() {
                     let conf = if q_terms.is_empty() {
                         0.6
@@ -203,7 +255,11 @@ pub async fn summarize_service(state: &AppState, task_id: &str) -> Result<Value,
     }))
 }
 
-pub async fn chat_with_video_service(state: &AppState, task_id: &str, question: &str) -> Result<Value, String> {
+pub async fn chat_with_video_service(
+    state: &AppState,
+    task_id: &str,
+    question: &str,
+) -> Result<Value, String> {
     let moments = find_moments_service(state, task_id, question, 5).await?;
     let items = moments["moments"].as_array().cloned().unwrap_or_default();
     let answer = if items.is_empty() {
@@ -229,7 +285,11 @@ pub async fn chat_with_video_service(state: &AppState, task_id: &str, question: 
     }))
 }
 
-pub async fn wait_for_job_service(state: &AppState, task_id: &str, timeout_secs: u64) -> Result<Value, String> {
+pub async fn wait_for_job_service(
+    state: &AppState,
+    task_id: &str,
+    timeout_secs: u64,
+) -> Result<Value, String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.clamp(1, 45));
     loop {
         let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
@@ -299,7 +359,11 @@ async fn create_video(
     Json(req): Json<CreateVideoReq>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let task_id = Uuid::new_v4();
-    let source_type = if req.url.starts_with("upload://") { "upload" } else { "video_url" };
+    let source_type = if req.url.starts_with("upload://") {
+        "upload"
+    } else {
+        "video_url"
+    };
     sqlx::query(
         r#"INSERT INTO tasks
            (id, source_url, source_title, source_type, aspect_ratio, num_clips, font_family, font_size,
@@ -322,96 +386,212 @@ async fn create_video(
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
 
     state.job_tx.send(task_id).await.ok();
-    Ok((StatusCode::CREATED, Json(json!({"job_id": task_id, "video_id": task_id, "status": "queued"}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"job_id": task_id, "video_id": task_id, "status": "queued"})),
+    ))
 }
 
-async fn get_video(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?").bind(&id).fetch_optional(&state.db).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+async fn get_video(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
     let Some(t) = task else {
-        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Video not found"}))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Video not found"})),
+        ));
     };
-    let clips: Vec<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC")
-        .bind(&id).fetch_all(&state.db).await.unwrap_or_default();
-    Ok(Json(json!({"id": t.id, "status": t.status, "progress": t.progress, "title": t.source_title, "clips": clips})))
+    let clips: Vec<GeneratedClip> =
+        sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC")
+            .bind(&id)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
+    Ok(Json(
+        json!({"id": t.id, "status": t.status, "progress": t.progress, "title": t.source_title, "clips": clips}),
+    ))
 }
 
 async fn delete_video(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
-    sqlx::query("DELETE FROM tasks WHERE id = ?").bind(&id).execute(&state.db).await.ok();
+    sqlx::query("DELETE FROM tasks WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await
+        .ok();
     Json(json!({ "deleted": true, "id": id }))
 }
 
 #[derive(Deserialize)]
-struct FindMomentsReq { query: String, limit: Option<usize> }
+struct FindMomentsReq {
+    query: String,
+    limit: Option<usize>,
+}
 
-async fn find_moments_route(State(state): State<AppState>, Path(id): Path<String>, Json(req): Json<FindMomentsReq>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn find_moments_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<FindMomentsReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     find_moments_service(&state, &id, &req.query, req.limit.unwrap_or(8))
         .await
         .map(Json)
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))
 }
 
-async fn summarize_route(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn summarize_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     summarize_service(&state, &id)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))
 }
 
-async fn notes_route(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let s = summarize_service(&state, &id).await.map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
-    Ok(Json(json!({"task_id": id, "notes_markdown": format!("# Notes: {}\n\n{}", s["title"].as_str().unwrap_or("Video"), s["summary_excerpt"].as_str().unwrap_or(""))})))
+async fn notes_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let s = summarize_service(&state, &id)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
+    Ok(Json(
+        json!({"task_id": id, "notes_markdown": format!("# Notes: {}\n\n{}", s["title"].as_str().unwrap_or("Video"), s["summary_excerpt"].as_str().unwrap_or(""))}),
+    ))
 }
 
-async fn mind_map_route(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let s = summarize_service(&state, &id).await.map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
+async fn mind_map_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let s = summarize_service(&state, &id)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
     let nodes: Vec<Value> = s["highlights"].as_array().cloned().unwrap_or_default();
-    Ok(Json(json!({"task_id": id, "root": s["title"], "branches": nodes})))
+    Ok(Json(
+        json!({"task_id": id, "root": s["title"], "branches": nodes}),
+    ))
 }
 
 #[derive(Deserialize)]
-struct ChatReq { question: String }
+struct ChatReq {
+    question: String,
+}
 
-async fn chat_route(State(state): State<AppState>, Path(id): Path<String>, Json(req): Json<ChatReq>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn chat_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ChatReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     chat_with_video_service(&state, &id, &req.question)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))
 }
 
-async fn transcript_route(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<HashMap<String, usize>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?").bind(&id).fetch_optional(&state.db).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
-    let Some(t) = task else { return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Not found"})))); };
+async fn transcript_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, usize>>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
+    let Some(t) = task else {
+        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))));
+    };
     let text = t.transcript_cache.unwrap_or_default();
     let offset = *q.get("offset_lines").unwrap_or(&0);
     let limit = (*q.get("limit_lines").unwrap_or(&80)).min(200);
     let all_lines: Vec<&str> = text.lines().collect();
     let slice: Vec<&str> = all_lines.iter().skip(offset).take(limit).copied().collect();
-    Ok(Json(json!({"task_id": id, "total_lines": all_lines.len(), "offset_lines": offset, "lines": slice})))
+    Ok(Json(
+        json!({"task_id": id, "total_lines": all_lines.len(), "offset_lines": offset, "lines": slice}),
+    ))
 }
 
 #[derive(Deserialize)]
-struct EnhanceReq { speech: Option<bool>, video: Option<bool>, upscale_2x: Option<bool> }
+struct EnhanceReq {
+    speech: Option<bool>,
+    video: Option<bool>,
+    upscale_2x: Option<bool>,
+}
 
-async fn enhance_route(State(state): State<AppState>, Path(id): Path<String>, Json(req): Json<EnhanceReq>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let clips: Vec<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ?").bind(&id).fetch_all(&state.db).await.unwrap_or_default();
+async fn enhance_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<EnhanceReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let clips: Vec<GeneratedClip> =
+        sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ?")
+            .bind(&id)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
     let mut enhanced = 0usize;
     let speech = req.speech.unwrap_or(true);
     let video = req.video.unwrap_or(true);
     let mut af = Vec::new();
-    if speech { af.push("afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11"); }
+    if speech {
+        af.push("afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11");
+    }
     let mut vf = Vec::new();
-    if video { vf.push("hqdn3d=1.5:1.5:6:6,unsharp=5:5:0.8:5:5:0.0"); }
-    if req.upscale_2x.unwrap_or(false) { vf.push("scale=iw*2:ih*2:flags=lanczos"); }
+    if video {
+        vf.push("hqdn3d=1.5:1.5:6:6,unsharp=5:5:0.8:5:5:0.0");
+    }
+    if req.upscale_2x.unwrap_or(false) {
+        vf.push("scale=iw*2:ih*2:flags=lanczos");
+    }
 
     for clip in clips {
         let p = std::path::Path::new(&clip.file_path);
-        if !p.exists() { continue; }
+        if !p.exists() {
+            continue;
+        }
         let out = p.with_file_name(format!("enh_{}.mp4", Uuid::new_v4().simple()));
         let mut args = vec!["-y".to_string(), "-i".into(), clip.file_path.clone()];
-        if !vf.is_empty() { args.extend(["-vf".into(), vf.join(",")]); }
-        if !af.is_empty() { args.extend(["-af".into(), af.join(",")]); }
-        args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "fast".into(), "-crf".into(), "18".into(), "-c:a".into(), "aac".into(), out.to_string_lossy().to_string()]);
-        if tokio::process::Command::new("ffmpeg").args(&args).status().await.map(|s| s.success()).unwrap_or(false) {
+        if !vf.is_empty() {
+            args.extend(["-vf".into(), vf.join(",")]);
+        }
+        if !af.is_empty() {
+            args.extend(["-af".into(), af.join(",")]);
+        }
+        args.extend([
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "fast".into(),
+            "-crf".into(),
+            "18".into(),
+            "-c:a".into(),
+            "aac".into(),
+            out.to_string_lossy().to_string(),
+        ]);
+        if tokio::process::Command::new("ffmpeg")
+            .args(&args)
+            .status()
+            .await
+            .map(|s| s.success())
+            .unwrap_or(false)
+        {
             sqlx::query("UPDATE generated_clips SET file_path = ?, updated_at = datetime('now') WHERE id = ?")
                 .bind(out.to_string_lossy().to_string())
                 .bind(&clip.id)
@@ -422,16 +602,32 @@ async fn enhance_route(State(state): State<AppState>, Path(id): Path<String>, Js
     Ok(Json(json!({"task_id": id, "enhanced_clips": enhanced})))
 }
 
-async fn get_job_route(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    wait_for_job_service(&state, &id, 1).await.map(Json).map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))
+async fn get_job_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    wait_for_job_service(&state, &id, 1)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))
 }
 
-async fn wait_job_route(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    wait_for_job_service(&state, &id, 45).await.map(Json).map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))
+async fn wait_job_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    wait_for_job_service(&state, &id, 45)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))
 }
 
 async fn cancel_job_route(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
-    sqlx::query("UPDATE tasks SET cancel_requested = 1, status = 'cancelled' WHERE id = ?").bind(&id).execute(&state.db).await.ok();
+    sqlx::query("UPDATE tasks SET cancel_requested = 1, status = 'cancelled' WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await
+        .ok();
     Json(json!({"cancelled": true, "job_id": id}))
 }
 
@@ -440,10 +636,7 @@ async fn estimate_route(Query(q): Query<HashMap<String, String>>) -> Json<Value>
         .get("duration_seconds")
         .and_then(|s| s.parse().ok())
         .unwrap_or(600.0);
-    let req_clips: i32 = q
-        .get("num_clips")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+    let req_clips: i32 = q.get("num_clips").and_then(|s| s.parse().ok()).unwrap_or(0);
     let quality_mode = q.get("quality_mode").map(|s| s.as_str()).unwrap_or("fast");
     let resolved_clips = if req_clips <= 0 {
         novaclip_worker::pipeline::analyze::resolve_auto_clip_count(dur_s)
@@ -451,7 +644,12 @@ async fn estimate_route(Query(q): Query<HashMap<String, String>>) -> Json<Value>
         req_clips.clamp(1, 30)
     };
     let sched = novaclip_worker::pipeline::perf::get_scheduler().await;
-    let est = novaclip_worker::pipeline::perf::estimate_upfront_eta(dur_s, resolved_clips, quality_mode, &sched.profile);
+    let est = novaclip_worker::pipeline::perf::estimate_upfront_eta(
+        dur_s,
+        resolved_clips,
+        quality_mode,
+        &sched.profile,
+    );
     Json(json!({
         "resolved_num_clips": resolved_clips,
         "low_seconds": est.low_seconds,
@@ -462,9 +660,23 @@ async fn estimate_route(Query(q): Query<HashMap<String, String>>) -> Json<Value>
     }))
 }
 
-async fn resume_job_route(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let uuid = Uuid::parse_str(&id).map_err(|_| (StatusCode::BAD_REQUEST, Json(json!({"error": "Invalid job ID"}))))?;
-    sqlx::query("UPDATE tasks SET status = 'queued', cancel_requested = 0, progress = 0 WHERE id = ?").bind(&id).execute(&state.db).await.ok();
+async fn resume_job_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let uuid = Uuid::parse_str(&id).map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Invalid job ID"})),
+        )
+    })?;
+    sqlx::query(
+        "UPDATE tasks SET status = 'queued', cancel_requested = 0, progress = 0 WHERE id = ?",
+    )
+    .bind(&id)
+    .execute(&state.db)
+    .await
+    .ok();
     state.job_tx.send(uuid).await.ok();
     Ok(Json(json!({"resumed": true, "job_id": id})))
 }
@@ -478,22 +690,42 @@ async fn signed_download(
     let exp: i64 = q.get("exp").and_then(|s| s.parse().ok()).unwrap_or(0);
     let sig = q.get("sig").cloned().unwrap_or_default();
     if !verify_export_sig(&task_id, &clip_id, exp, &sig) {
-        return Err((StatusCode::FORBIDDEN, Json(json!({"error": "Expired or invalid signed download URL"}))));
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "Expired or invalid signed download URL"})),
+        ));
     }
-    let clip: Option<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
-        .bind(&clip_id).bind(&task_id).fetch_optional(&state.db).await.unwrap_or(None);
+    let clip: Option<GeneratedClip> =
+        sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+            .bind(&clip_id)
+            .bind(&task_id)
+            .fetch_optional(&state.db)
+            .await
+            .unwrap_or(None);
     let Some(c) = clip else {
-        return Err((StatusCode::NOT_FOUND, Json(json!({"error": "Clip not found"}))));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "Clip not found"})),
+        ));
     };
-    let file = tokio::fs::File::open(&c.file_path).await
+    let file = tokio::fs::File::open(&c.file_path)
+        .await
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
     let stream = tokio_util::io::ReaderStream::new(file);
     let name = crate::routes::clips::meaningful_clip_filename(&c, "mp4");
     Response::builder()
         .header("Content-Type", "video/mp4")
-        .header("Content-Disposition", format!("attachment; filename=\"{}\"", name))
+        .header(
+            "Content-Disposition",
+            format!("attachment; filename=\"{}\"", name),
+        )
         .body(axum::body::Body::from_stream(stream))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 async fn list_agents(State(state): State<AppState>) -> Json<Value> {
@@ -507,14 +739,24 @@ async fn list_agents(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn revoke_agent(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
-    sqlx::query("UPDATE agent_tokens SET revoked = 1 WHERE id = ?").bind(&id).execute(&state.db).await.ok();
+    sqlx::query("UPDATE agent_tokens SET revoked = 1 WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await
+        .ok();
     Json(json!({ "revoked": true, "id": id }))
 }
 
 #[derive(Deserialize)]
-struct CreateKeyReq { name: String, scope: Option<String> }
+struct CreateKeyReq {
+    name: String,
+    scope: Option<String>,
+}
 
-async fn create_api_key(State(state): State<AppState>, Json(req): Json<CreateKeyReq>) -> Json<Value> {
+async fn create_api_key(
+    State(state): State<AppState>,
+    Json(req): Json<CreateKeyReq>,
+) -> Json<Value> {
     let id = Uuid::new_v4().to_string();
     let raw_key = format!("fr_key_{}", Uuid::new_v4().simple());
     let scope = req.scope.unwrap_or_else(|| "read clip".into());
@@ -537,7 +779,10 @@ async fn list_agent_logs(State(state): State<AppState>) -> Json<Value> {
 async fn list_webhooks(State(state): State<AppState>) -> Json<Value> {
     let rows: Vec<(String, String, String, i64, String)> = sqlx::query_as(
         "SELECT id, url, events, active, created_at FROM webhooks ORDER BY created_at DESC",
-    ).fetch_all(&state.db).await.unwrap_or_default();
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
     let hooks: Vec<Value> = rows.into_iter().map(|(id, url, events, active, created_at)| {
         json!({"id": id, "url": url, "events": events, "active": active != 0, "created_at": created_at})
     }).collect();
@@ -545,27 +790,48 @@ async fn list_webhooks(State(state): State<AppState>) -> Json<Value> {
 }
 
 #[derive(Deserialize)]
-struct CreateWebhookReq { url: String, secret: Option<String>, events: Option<Vec<String>> }
+struct CreateWebhookReq {
+    url: String,
+    secret: Option<String>,
+    events: Option<Vec<String>>,
+}
 
-async fn create_webhook(State(state): State<AppState>, Json(req): Json<CreateWebhookReq>) -> Json<Value> {
+async fn create_webhook(
+    State(state): State<AppState>,
+    Json(req): Json<CreateWebhookReq>,
+) -> Json<Value> {
     let id = Uuid::new_v4().to_string();
-    let secret = req.secret.unwrap_or_else(|| format!("whsec_{}", Uuid::new_v4().simple()));
+    let secret = req
+        .secret
+        .unwrap_or_else(|| format!("whsec_{}", Uuid::new_v4().simple()));
     let enc = novaclip_db::encrypt_secret(&secret);
-    let events = req.events.unwrap_or_else(|| vec!["job.completed".into(), "clip.ready".into()]).join(",");
+    let events = req
+        .events
+        .unwrap_or_else(|| vec!["job.completed".into(), "clip.ready".into()])
+        .join(",");
     sqlx::query("INSERT INTO webhooks (id, url, secret_encrypted, events) VALUES (?,?,?,?)")
-        .bind(&id).bind(&req.url).bind(&enc).bind(&events)
-        .execute(&state.db).await.ok();
+        .bind(&id)
+        .bind(&req.url)
+        .bind(&enc)
+        .bind(&events)
+        .execute(&state.db)
+        .await
+        .ok();
     Json(json!({ "id": id, "url": req.url, "events": events, "secret": secret }))
 }
 
 async fn delete_webhook(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
-    sqlx::query("DELETE FROM webhooks WHERE id = ?").bind(&id).execute(&state.db).await.ok();
+    sqlx::query("DELETE FROM webhooks WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await
+        .ok();
     Json(json!({ "deleted": true, "id": id }))
 }
 
 fn install_instructions_md(host: &str) -> String {
     format!(
-r#"# Install & Authorize Framely Plugin (`framely`)
+        r#"# Install & Authorize Framely Plugin (`framely`)
 
 1. **Detect your client** (Claude Code, Codex, Cursor, VS Code, OpenCode, Gemini CLI, Antigravity, Windsurf, Cline, Zed, Kiro).
 2. **Check for an existing Framely install** first so you never register duplicate tools.
@@ -590,8 +856,14 @@ r#"# Install & Authorize Framely Plugin (`framely`)
 }
 
 async fn install_plugin_md(headers: HeaderMap) -> String {
-    let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("localhost:8000");
-    let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost:8000");
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("http");
     install_instructions_md(&format!("{}://{}", proto, host))
 }
 
@@ -608,8 +880,14 @@ async fn llms_txt(headers: HeaderMap) -> String {
 }
 
 async fn agent_manifest(headers: HeaderMap) -> Json<Value> {
-    let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("localhost:8000");
-    let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost:8000");
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("http");
     let base = format!("{}://{}", proto, host);
     Json(json!({
         "name": "framely",
@@ -624,14 +902,16 @@ async fn agent_manifest(headers: HeaderMap) -> Json<Value> {
 
 async fn list_templates_route(State(state): State<AppState>) -> Json<Value> {
     let mut all = novaclip_worker::pipeline::templates::builtin_templates();
-    let custom_rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, definition_json FROM custom_templates ORDER BY created_at DESC",
-    )
-    .fetch_all(&state.db)
-    .await
-    .unwrap_or_default();
+    let custom_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, definition_json FROM custom_templates ORDER BY created_at DESC")
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
     for (_cid, def_json) in custom_rows {
-        if let Ok(tpl) = serde_json::from_str::<novaclip_worker::pipeline::templates::TemplateDefinition>(&def_json) {
+        if let Ok(tpl) = serde_json::from_str::<
+            novaclip_worker::pipeline::templates::TemplateDefinition,
+        >(&def_json)
+        {
             all.push(tpl);
         }
     }
@@ -640,8 +920,14 @@ async fn list_templates_route(State(state): State<AppState>) -> Json<Value> {
         .map(|t| {
             let mut v = serde_json::to_value(&t).unwrap_or_else(|_| json!({}));
             if let Some(obj) = v.as_object_mut() {
-                obj.insert("preview_mp4_url".into(), json!(format!("/api/v1/templates/{}/preview", t.id)));
-                obj.insert("preview_jpg_url".into(), json!(format!("/api/v1/templates/{}/preview?format=jpg", t.id)));
+                obj.insert(
+                    "preview_mp4_url".into(),
+                    json!(format!("/api/v1/templates/{}/preview", t.id)),
+                );
+                obj.insert(
+                    "preview_jpg_url".into(),
+                    json!(format!("/api/v1/templates/{}/preview?format=jpg", t.id)),
+                );
             }
             v
         })
@@ -656,7 +942,12 @@ async fn save_template_route(
     if tpl.id.trim().is_empty() {
         tpl.id = format!("custom-{}", &Uuid::new_v4().to_string()[..8]);
     }
-    let def_json = serde_json::to_string(&tpl).map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+    let def_json = serde_json::to_string(&tpl).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
     sqlx::query(
         "INSERT INTO custom_templates (id, name, category, intensity, definition_json) VALUES (?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category, definition_json=excluded.definition_json",
@@ -680,15 +971,31 @@ async fn template_preview_route(
     let intensity = q.get("intensity").map(|s| s.as_str()).unwrap_or("balanced");
     let fmt = q.get("format").map(|s| s.as_str()).unwrap_or("mp4");
     let dir = std::path::PathBuf::from(&state.config.output_dir).join("_template_previews");
-    let safe_id: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let safe_id: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     let mp4_path = dir.join(format!("{}_{}.mp4", safe_id, intensity));
     let jpg_path = dir.join(format!("{}_{}.jpg", safe_id, intensity));
 
     if !mp4_path.exists() || !jpg_path.exists() {
         let tmp = std::path::PathBuf::from(&state.config.temp_dir).join("tpl_prev");
-        novaclip_worker::pipeline::shorts_render::render_template_sample_clip(&id, intensity, &mp4_path, &jpg_path, &tmp)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+        novaclip_worker::pipeline::shorts_render::render_template_sample_clip(
+            &id, intensity, &mp4_path, &jpg_path, &tmp,
+        )
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })?;
     }
 
     let (target_path, ctype) = if fmt == "jpg" {
@@ -703,7 +1010,12 @@ async fn template_preview_route(
         .header("Content-Type", ctype)
         .header("Cache-Control", "public, max-age=3600")
         .body(axum::body::Body::from(bytes))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.to_string()})),
+            )
+        })
 }
 
 async fn extract_template_lab_route(
@@ -716,42 +1028,70 @@ async fn extract_template_lab_route(
     let mut category = String::from("Framely Signature");
     let mut saved_video: Option<std::path::PathBuf> = None;
 
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": format!("Multipart read error: {}", e)}))))?
-    {
+    while let Some(field) = multipart.next_field().await.map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("Multipart read error: {}", e)})),
+        )
+    })? {
         let field_name = field.name().unwrap_or("").to_string();
         if field_name == "name" {
             if let Ok(t) = field.text().await {
-                if !t.trim().is_empty() { name = t.trim().to_string(); }
+                if !t.trim().is_empty() {
+                    name = t.trim().to_string();
+                }
             }
         } else if field_name == "category" {
             if let Ok(t) = field.text().await {
-                if !t.trim().is_empty() { category = t.trim().to_string(); }
+                if !t.trim().is_empty() {
+                    category = t.trim().to_string();
+                }
             }
         } else if field_name == "file" {
             let fname = field.file_name().unwrap_or("ref.mp4").to_string();
-            let ext = std::path::Path::new(&fname).extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+            let ext = std::path::Path::new(&fname)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("mp4");
             let dest = tmp_dir.join(format!("lab_{}.{}", Uuid::new_v4().simple(), ext));
-            let bytes = field
-                .bytes()
-                .await
-                .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": format!("Upload stream error: {}", e)}))))?;
-            tokio::fs::write(&dest, &bytes)
-                .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("Temp write error: {}", e)}))))?;
+            let bytes = field.bytes().await.map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": format!("Upload stream error: {}", e)})),
+                )
+            })?;
+            tokio::fs::write(&dest, &bytes).await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": format!("Temp write error: {}", e)})),
+                )
+            })?;
             saved_video = Some(dest);
         }
     }
 
     let Some(ref video_path) = saved_video else {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Upload a short reference clip (MP4/MOV) in field 'file'."}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Upload a short reference clip (MP4/MOV) in field 'file'."})),
+        ));
     };
 
     // Measure color & luminance signalstats on 3 sampled frames via ffprobe/ffmpeg (style-only: no frames/logos kept)
     let probe_out = tokio::process::Command::new("ffprobe")
-        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-show_entries", "format=duration", "-of", "json", video_path.to_str().unwrap_or_default()])
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
+            video_path.to_str().unwrap_or_default(),
+        ])
         .output()
         .await
         .ok();
@@ -760,18 +1100,36 @@ async fn extract_template_lab_route(
         .unwrap_or_else(|| json!({}));
     let w = probe_json["streams"][0]["width"].as_u64().unwrap_or(1080);
     let h = probe_json["streams"][0]["height"].as_u64().unwrap_or(1920);
-    let dur = probe_json["format"]["duration"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(10.0);
+    let dur = probe_json["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(10.0);
 
     let sig_out = tokio::process::Command::new("ffmpeg")
         .args([
-            "-hide_banner", "-ss", "0.5", "-i", video_path.to_str().unwrap_or_default(),
-            "-vf", "select='eq(n\\,0)+eq(n\\,15)+eq(n\\,30)',signalstats", "-frames:v", "3", "-f", "null", "-"
+            "-hide_banner",
+            "-ss",
+            "0.5",
+            "-i",
+            video_path.to_str().unwrap_or_default(),
+            "-vf",
+            "select='eq(n\\,0)+eq(n\\,15)+eq(n\\,30)',signalstats",
+            "-frames:v",
+            "3",
+            "-f",
+            "null",
+            "-",
         ])
         .output()
         .await
         .ok();
-    let stderr_str = sig_out.as_ref().map(|o| String::from_utf8_lossy(&o.stderr).to_string()).unwrap_or_default();
-    let dark_mood = stderr_str.contains("YAVG:4") || stderr_str.contains("YAVG:5") || stderr_str.contains("YAVG:6");
+    let stderr_str = sig_out
+        .as_ref()
+        .map(|o| String::from_utf8_lossy(&o.stderr).to_string())
+        .unwrap_or_default();
+    let dark_mood = stderr_str.contains("YAVG:4")
+        || stderr_str.contains("YAVG:5")
+        || stderr_str.contains("YAVG:6");
     let layout = if w > h { "fit" } else { "full" };
     let slug = novaclip_worker::pipeline::shorts_render::slugify_title(&name);
     let tpl_id = format!("lab-{}-{}", slug, &Uuid::new_v4().to_string()[..4]);
@@ -837,14 +1195,32 @@ struct BulkEditReq {
     clip_ids: Option<Vec<String>>,
 }
 
-fn resolve_cached_source_for_clip(state: &AppState, task: &Task, clip: &GeneratedClip) -> (std::path::PathBuf, f64) {
+fn resolve_cached_source_for_clip(
+    state: &AppState,
+    task: &Task,
+    clip: &GeneratedClip,
+) -> (std::path::PathBuf, f64) {
     let url_p = std::path::PathBuf::from(&task.source_url);
-    if url_p.exists() && std::fs::metadata(&url_p).map(|m| m.len() > 20_000).unwrap_or(false) {
+    if url_p.exists()
+        && std::fs::metadata(&url_p)
+            .map(|m| m.len() > 20_000)
+            .unwrap_or(false)
+    {
         return (url_p, 0.0);
     }
-    if let Some(cached) = novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full_source", None, "mp4")
-        .or_else(|| novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full_src", None, "mp4"))
-        .or_else(|| novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full", None, "mp4"))
+    if let Some(cached) =
+        novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full_source", None, "mp4")
+            .or_else(|| {
+                novaclip_worker::pipeline::perf::cache_lookup(
+                    &task.source_url,
+                    "full_src",
+                    None,
+                    "mp4",
+                )
+            })
+            .or_else(|| {
+                novaclip_worker::pipeline::perf::cache_lookup(&task.source_url, "full", None, "mp4")
+            })
     {
         if cached.exists() {
             return (cached, 0.0);
@@ -854,7 +1230,10 @@ fn resolve_cached_source_for_clip(state: &AppState, task: &Task, clip: &Generate
     if temp_src.exists() {
         return (temp_src, 0.0);
     }
-    (std::path::PathBuf::from(&clip.file_path), crate::routes::brain_mcp::parse_ts(&clip.start_time))
+    (
+        std::path::PathBuf::from(&clip.file_path),
+        crate::routes::brain_mcp::parse_ts(&clip.start_time),
+    )
 }
 
 async fn bulk_edit_route(
@@ -865,23 +1244,40 @@ async fn bulk_edit_route(
     let (task, tr) = crate::routes::brain_mcp::load_video_words(&state, &id)
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
-    let all_clips: Vec<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC")
-        .bind(&id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default();
+    let all_clips: Vec<GeneratedClip> =
+        sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC")
+            .bind(&id)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
 
     let target_clips: Vec<GeneratedClip> = match req.clip_ids {
-        Some(ref ids) if !ids.is_empty() => all_clips.into_iter().filter(|c| ids.contains(&c.id)).collect(),
+        Some(ref ids) if !ids.is_empty() => all_clips
+            .into_iter()
+            .filter(|c| ids.contains(&c.id))
+            .collect(),
         _ => all_clips,
     };
     if target_clips.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "No matching clips found"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "No matching clips found"})),
+        ));
     }
 
     let intensity = req.intensity.clone().unwrap_or_else(|| "balanced".into());
-    let base_tpl_id = req.template_id.clone().unwrap_or_else(|| "framely-brutal-pink".into());
-    let ai_picks = ["bold-pop", "framely-brutal-pink", "podcast-duo-clean", "editorial-clean", "headline-ticker", "gaming-rage-pop"];
+    let base_tpl_id = req
+        .template_id
+        .clone()
+        .unwrap_or_else(|| "framely-brutal-pink".into());
+    let ai_picks = [
+        "bold-pop",
+        "framely-brutal-pink",
+        "podcast-duo-clean",
+        "editorial-clean",
+        "headline-ticker",
+        "gaming-rage-pop",
+    ];
     let let_ai = req.let_ai_choose.unwrap_or(false);
 
     let out_dir = std::path::PathBuf::from(&state.config.output_dir).join(&id);
@@ -896,18 +1292,28 @@ async fn bulk_edit_route(
         } else {
             base_tpl_id.clone()
         };
-        let tpl_def = novaclip_worker::pipeline::templates::resolve_template_with_intensity(&chosen_tpl_id, &intensity);
+        let tpl_def = novaclip_worker::pipeline::templates::resolve_template_with_intensity(
+            &chosen_tpl_id,
+            &intensity,
+        );
         let plan = novaclip_worker::pipeline::templates::EditPlan {
             template_id: tpl_def.id.clone(),
             intensity: intensity.clone(),
             hook_text: clip.hook_title.clone(),
-            lower_third_name: req.brand_kit.as_ref().and_then(|b| b.lower_third_name.clone()),
+            lower_third_name: req
+                .brand_kit
+                .as_ref()
+                .and_then(|b| b.lower_third_name.clone()),
             emphasis_words: Vec::new(),
             zoom_cues: Vec::new(),
             sfx_cues: Vec::new(),
             broll_queries: Vec::new(),
             music_mood: Some(tpl_def.music_mood.clone()),
-            transition: if tpl_def.fade_transitions { Some("fade".into()) } else { None },
+            transition: if tpl_def.fade_transitions {
+                Some("fade".into())
+            } else {
+                None
+            },
             color_grade: Some(tpl_def.color_grade.clone()),
             profanity_mask: false,
             trim_silences: tpl_def.trim_silences,
@@ -916,18 +1322,21 @@ async fn bulk_edit_route(
         };
 
         // Snapshot prior EditPlan for Undo
-        let prev_ver: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM clip_edit_versions WHERE clip_id = ?")
-            .bind(&clip.id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap_or(0);
-        let prev_json: Option<String> = sqlx::query_scalar("SELECT edit_plan_json FROM generated_clips WHERE id = ?")
-            .bind(&clip.id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten()
-            .flatten();
+        let prev_ver: i32 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(version), 0) FROM clip_edit_versions WHERE clip_id = ?",
+        )
+        .bind(&clip.id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(0);
+        let prev_json: Option<String> =
+            sqlx::query_scalar("SELECT edit_plan_json FROM generated_clips WHERE id = ?")
+                .bind(&clip.id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten()
+                .flatten();
         sqlx::query("INSERT INTO clip_edit_versions (id, clip_id, task_id, version, edit_plan_json, template_id, intensity) VALUES (?,?,?,?,?,?,?)")
             .bind(Uuid::new_v4().to_string())
             .bind(&clip.id)
@@ -943,7 +1352,8 @@ async fn bulk_edit_route(
         let s = crate::routes::brain_mcp::parse_ts(&clip.start_time);
         let e = crate::routes::brain_mcp::parse_ts(&clip.end_time);
         let (src_path, local_off) = resolve_cached_source_for_clip(&state, &task, clip);
-        let using_clip_itself = local_off > 0.0 && src_path == std::path::PathBuf::from(&clip.file_path);
+        let using_clip_itself =
+            local_off > 0.0 && src_path == std::path::PathBuf::from(&clip.file_path);
 
         let font_fam = req
             .brand_kit
@@ -955,7 +1365,10 @@ async fn bulk_edit_route(
             task_id: id.clone(),
             start: s,
             end: e,
-            title: clip.hook_title.clone().unwrap_or_else(|| format!("Clip {}", i + 1)),
+            title: clip
+                .hook_title
+                .clone()
+                .unwrap_or_else(|| format!("Clip {}", i + 1)),
             score: clip.virality_score,
             clip_order: (clip.clip_order.max(0) as usize) + 1,
             ratio: task.aspect_ratio.clone(),
@@ -984,17 +1397,16 @@ async fn bulk_edit_route(
         };
 
         if let Ok((new_mp4, _)) = novaclip_worker::pipeline::shorts_render::render_single_pass_clip(
-            &src_path,
-            &out_dir,
-            &tmp_dir,
-            &tr.words,
-            &opts,
-            &pass,
+            &src_path, &out_dir, &tmp_dir, &tr.words, &opts, &pass,
         )
         .await
         {
             let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".into());
-            let fname = new_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let fname = new_mp4
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             sqlx::query(
                 "UPDATE generated_clips SET file_path = ?, filename = ?, template_id = ?, edit_plan_json = ?, render_status = 'final', updated_at = datetime('now') WHERE id = ?",
             )
@@ -1006,7 +1418,9 @@ async fn bulk_edit_route(
             .execute(&state.db)
             .await
             .ok();
-            updated.push(json!({ "clip_id": clip.id, "template_id": tpl_def.id, "intensity": intensity }));
+            updated.push(
+                json!({ "clip_id": clip.id, "template_id": tpl_def.id, "intensity": intensity }),
+            );
         }
     }
 
@@ -1032,7 +1446,10 @@ async fn undo_clip_edit_route(
     .unwrap_or(None);
 
     let Some((ver_id, ver_num, prev_json, prev_tpl, prev_intensity)) = prev else {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "Nothing to undo for this clip"}))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Nothing to undo for this clip"})),
+        ));
     };
 
     sqlx::query("UPDATE clip_edit_versions SET undone = 1 WHERE id = ?")
@@ -1074,17 +1491,24 @@ async fn preview_clip_frame_route(
     let (task, tr) = crate::routes::brain_mcp::load_video_words(&state, &id)
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
-    let clip: GeneratedClip = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
-        .bind(&clip_id)
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .unwrap_or(None)
-        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Clip not found"}))))?;
+    let clip: GeneratedClip =
+        sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+            .bind(&clip_id)
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await
+            .unwrap_or(None)
+            .ok_or_else(|| {
+                (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error": "Clip not found"})),
+                )
+            })?;
 
     let tpl_id = req.template_id.unwrap_or_else(|| clip.template_id.clone());
     let intensity = req.intensity.unwrap_or_else(|| "balanced".into());
-    let tpl_def = novaclip_worker::pipeline::templates::resolve_template_with_intensity(&tpl_id, &intensity);
+    let tpl_def =
+        novaclip_worker::pipeline::templates::resolve_template_with_intensity(&tpl_id, &intensity);
     let plan = novaclip_worker::pipeline::templates::EditPlan {
         template_id: tpl_def.id.clone(),
         intensity: intensity.clone(),
@@ -1106,7 +1530,8 @@ async fn preview_clip_frame_route(
     let s = crate::routes::brain_mcp::parse_ts(&clip.start_time);
     let e = crate::routes::brain_mcp::parse_ts(&clip.end_time);
     let (src_path, local_off) = resolve_cached_source_for_clip(&state, &task, &clip);
-    let using_clip_itself = local_off > 0.0 && src_path == std::path::PathBuf::from(&clip.file_path);
+    let using_clip_itself =
+        local_off > 0.0 && src_path == std::path::PathBuf::from(&clip.file_path);
 
     let tmp_dir = std::path::PathBuf::from(&state.config.temp_dir).join("preview_frames");
     let out_jpg = tmp_dir.join(format!("pf_{}_{}.jpg", clip_id, tpl_def.id));
@@ -1153,11 +1578,19 @@ async fn preview_clip_frame_route(
         &pass,
     )
     .await
-    .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err.to_string()}))))?;
+    .map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+    })?;
 
-    let bytes = tokio::fs::read(&out_jpg)
-        .await
-        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err.to_string()}))))?;
+    let bytes = tokio::fs::read(&out_jpg).await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+    })?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(Json(json!({
         "data_url": format!("data:image/jpeg;base64,{}", b64),
@@ -1169,13 +1602,18 @@ async fn preview_clip_frame_route(
 fn mask_key_hint(raw: &str) -> String {
     let t = raw.trim();
     if t.len() <= 8 {
-        if t.is_empty() { return String::new(); }
+        if t.is_empty() {
+            return String::new();
+        }
         return "***".into();
     }
     format!("{}...{}", &t[..4], &t[t.len() - 4..])
 }
 
-async fn load_provider_config_by_id(state: &AppState, provider_id: &str) -> Option<novaclip_worker::pipeline::llm_gateway::ProviderConfig> {
+async fn load_provider_config_by_id(
+    state: &AppState,
+    provider_id: &str,
+) -> Option<novaclip_worker::pipeline::llm_gateway::ProviderConfig> {
     let row: Option<(String, String, String, String, Option<String>, String, String)> = sqlx::query_as(
         "SELECT id, kind, label, base_url, encrypted_api_key, default_model, custom_headers_json FROM llm_providers WHERE id = ?",
     )
@@ -1185,22 +1623,25 @@ async fn load_provider_config_by_id(state: &AppState, provider_id: &str) -> Opti
     .ok()
     .flatten();
 
-    row.map(|(id, kind, label, base_url, enc_key, model, headers_json)| {
-        let api_key = enc_key
-            .as_deref()
-            .and_then(novaclip_db::decrypt_secret)
-            .unwrap_or_default();
-        let custom_headers: HashMap<String, String> = serde_json::from_str(&headers_json).unwrap_or_default();
-        novaclip_worker::pipeline::llm_gateway::ProviderConfig {
-            id,
-            kind,
-            label,
-            base_url,
-            api_key,
-            model,
-            custom_headers,
-        }
-    })
+    row.map(
+        |(id, kind, label, base_url, enc_key, model, headers_json)| {
+            let api_key = enc_key
+                .as_deref()
+                .and_then(novaclip_db::decrypt_secret)
+                .unwrap_or_default();
+            let custom_headers: HashMap<String, String> =
+                serde_json::from_str(&headers_json).unwrap_or_default();
+            novaclip_worker::pipeline::llm_gateway::ProviderConfig {
+                id,
+                kind,
+                label,
+                base_url,
+                api_key,
+                model,
+                custom_headers,
+            }
+        },
+    )
 }
 
 async fn list_ai_providers_route(State(state): State<AppState>) -> Json<Value> {
@@ -1263,13 +1704,14 @@ async fn save_ai_provider_route(
         .id
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("prov-{}", &Uuid::new_v4().to_string()[..8]));
-    let existing_enc: Option<String> = sqlx::query_scalar("SELECT encrypted_api_key FROM llm_providers WHERE id = ?")
-        .bind(&pid)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
+    let existing_enc: Option<String> =
+        sqlx::query_scalar("SELECT encrypted_api_key FROM llm_providers WHERE id = ?")
+            .bind(&pid)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
 
     let new_enc = match req.api_key.as_deref().map(str::trim) {
         Some(k) if !k.is_empty() => Some(novaclip_db::encrypt_secret(k)),
@@ -1278,8 +1720,13 @@ async fn save_ai_provider_route(
 
     let caps = novaclip_worker::pipeline::llm_gateway::infer_model_capabilities(&req.default_model);
     let caps_json = serde_json::to_string(&caps).unwrap_or_else(|_| "{}".into());
-    let headers_json = serde_json::to_string(&req.custom_headers.unwrap_or_default()).unwrap_or_else(|_| "{}".into());
-    let enabled = if req.enabled.unwrap_or(true) { 1i32 } else { 0i32 };
+    let headers_json = serde_json::to_string(&req.custom_headers.unwrap_or_default())
+        .unwrap_or_else(|_| "{}".into());
+    let enabled = if req.enabled.unwrap_or(true) {
+        1i32
+    } else {
+        0i32
+    };
 
     sqlx::query(
         "INSERT INTO llm_providers (id, kind, label, base_url, encrypted_api_key, default_model, vision_model, capabilities_json, custom_headers_json, enabled, updated_at)
@@ -1305,7 +1752,11 @@ async fn save_ai_provider_route(
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
 
-    let has_key = new_enc.as_deref().and_then(novaclip_db::decrypt_secret).map(|s| !s.is_empty()).unwrap_or(false);
+    let has_key = new_enc
+        .as_deref()
+        .and_then(novaclip_db::decrypt_secret)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
     Ok(Json(json!({
         "saved": true,
         "provider": {
@@ -1321,7 +1772,10 @@ async fn save_ai_provider_route(
     })))
 }
 
-async fn delete_ai_provider_route(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
+async fn delete_ai_provider_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Json<Value> {
     sqlx::query("DELETE FROM llm_providers WHERE id = ?")
         .bind(&id)
         .execute(&state.db)
@@ -1340,12 +1794,21 @@ struct ProviderProbeReq {
     custom_headers: Option<HashMap<String, String>>,
 }
 
-async fn resolve_probe_config(state: &AppState, req: ProviderProbeReq) -> Result<novaclip_worker::pipeline::llm_gateway::ProviderConfig, String> {
+async fn resolve_probe_config(
+    state: &AppState,
+    req: ProviderProbeReq,
+) -> Result<novaclip_worker::pipeline::llm_gateway::ProviderConfig, String> {
     if let Some(ref pid) = req.provider_id {
         if let Some(mut cfg) = load_provider_config_by_id(state, pid).await {
-            if let Some(m) = req.model.filter(|s| !s.is_empty()) { cfg.model = m; }
-            if let Some(k) = req.api_key.filter(|s| !s.is_empty()) { cfg.api_key = k; }
-            if let Some(u) = req.base_url.filter(|s| !s.is_empty()) { cfg.base_url = u; }
+            if let Some(m) = req.model.filter(|s| !s.is_empty()) {
+                cfg.model = m;
+            }
+            if let Some(k) = req.api_key.filter(|s| !s.is_empty()) {
+                cfg.api_key = k;
+            }
+            if let Some(u) = req.base_url.filter(|s| !s.is_empty()) {
+                cfg.base_url = u;
+            }
             return Ok(cfg);
         }
     }
@@ -1353,7 +1816,9 @@ async fn resolve_probe_config(state: &AppState, req: ProviderProbeReq) -> Result
         id: "ad-hoc".into(),
         kind: req.kind.unwrap_or_else(|| "openai_compatible".into()),
         label: "Custom".into(),
-        base_url: req.base_url.ok_or_else(|| "base_url required".to_string())?,
+        base_url: req
+            .base_url
+            .ok_or_else(|| "base_url required".to_string())?,
         api_key: req.api_key.unwrap_or_default(),
         model: req.model.unwrap_or_else(|| "gpt-4o-mini".into()),
         custom_headers: req.custom_headers.unwrap_or_default(),
@@ -1370,7 +1835,10 @@ async fn fetch_ai_models_route(
     let models = novaclip_worker::pipeline::llm_gateway::fetch_provider_models(&cfg)
         .await
         .map_err(|e| {
-            let safe = novaclip_worker::pipeline::llm_gateway::redact_secrets(&e.to_string(), &[&cfg.api_key]);
+            let safe = novaclip_worker::pipeline::llm_gateway::redact_secrets(
+                &e.to_string(),
+                &[&cfg.api_key],
+            );
             (StatusCode::BAD_GATEWAY, Json(json!({"error": safe})))
         })?;
     Ok(Json(json!({ "models": models, "count": models.len() })))
@@ -1400,7 +1868,10 @@ async fn load_ai_settings_map(state: &AppState) -> Value {
                 .and_then(|s| novaclip_db::decrypt_secret(&s))
                 .map(|s| !s.is_empty())
                 .unwrap_or(false);
-            map.insert(format!("has_{}", k.trim_end_matches("_secret")), json!(decrypted_nonempty));
+            map.insert(
+                format!("has_{}", k.trim_end_matches("_secret")),
+                json!(decrypted_nonempty),
+            );
             continue;
         }
         if let Ok(v) = serde_json::from_str::<Value>(&vj) {
@@ -1421,7 +1892,9 @@ async fn save_ai_settings_route(
     for (k, v) in payload {
         let store_val = if k.ends_with("_secret") {
             let raw = v.as_str().unwrap_or("");
-            if raw.trim().is_empty() { continue; }
+            if raw.trim().is_empty() {
+                continue;
+            }
             json!(novaclip_db::encrypt_secret(raw.trim())).to_string()
         } else {
             v.to_string()
@@ -1436,7 +1909,9 @@ async fn save_ai_settings_route(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
     }
-    Ok(Json(json!({ "saved": true, "settings": load_ai_settings_map(&state).await })))
+    Ok(Json(
+        json!({ "saved": true, "settings": load_ai_settings_map(&state).await }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1462,34 +1937,60 @@ async fn ai_complete_route(
     let mut cfg = if resolved_pid != "auto" {
         load_provider_config_by_id(&state, &resolved_pid)
             .await
-            .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Configured AI provider not found"}))))?
+            .ok_or_else(|| {
+                (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error": "Configured AI provider not found"})),
+                )
+            })?
     } else {
         // Auto resolves first enabled saved provider cleanly
-        let first_id: Option<String> = sqlx::query_scalar("SELECT id FROM llm_providers WHERE enabled = 1 ORDER BY updated_at DESC LIMIT 1")
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-        let pid = first_id.ok_or_else(|| (StatusCode::BAD_REQUEST, Json(json!({"error": "No AI provider configured"}))))?;
+        let first_id: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM llm_providers WHERE enabled = 1 ORDER BY updated_at DESC LIMIT 1",
+        )
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
+        let pid = first_id.ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "No AI provider configured"})),
+            )
+        })?;
         load_provider_config_by_id(&state, &pid)
             .await
-            .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Provider load error"}))))?
+            .ok_or_else(|| {
+                (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error": "Provider load error"})),
+                )
+            })?
     };
     if let Some(m) = req.model.filter(|s| !s.is_empty()) {
         cfg.model = m;
     }
 
-    let hash = novaclip_worker::pipeline::llm_gateway::prompt_cache_key(&cfg.id, &cfg.model, &req.system_prompt, &req.user_prompt);
+    let hash = novaclip_worker::pipeline::llm_gateway::prompt_cache_key(
+        &cfg.id,
+        &cfg.model,
+        &req.system_prompt,
+        &req.user_prompt,
+    );
     if req.use_cache.unwrap_or(true) {
-        let cached: Option<String> = sqlx::query_scalar("SELECT response_json FROM llm_response_cache WHERE prompt_hash = ?")
-            .bind(&hash)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
+        let cached: Option<String> = sqlx::query_scalar(
+            "SELECT response_json FROM llm_response_cache WHERE prompt_hash = ?",
+        )
+        .bind(&hash)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
         if let Some(cj) = cached {
             if let Ok(parsed) = serde_json::from_str::<Value>(&cj) {
-                return Ok(Json(json!({ "ok": true, "cached": true, "provider_id": cfg.id, "model": cfg.model, "result": parsed })));
+                return Ok(Json(
+                    json!({ "ok": true, "cached": true, "provider_id": cfg.id, "model": cfg.model, "result": parsed }),
+                ));
             }
         }
     }
@@ -1504,7 +2005,8 @@ async fn ai_complete_route(
     )
     .await
     .map_err(|e| {
-        let safe = novaclip_worker::pipeline::llm_gateway::redact_secrets(&e.to_string(), &[&cfg.api_key]);
+        let safe =
+            novaclip_worker::pipeline::llm_gateway::redact_secrets(&e.to_string(), &[&cfg.api_key]);
         (StatusCode::BAD_GATEWAY, Json(json!({"error": safe})))
     })?;
 
@@ -1517,7 +2019,9 @@ async fn ai_complete_route(
         .await
         .ok();
 
-    Ok(Json(json!({ "ok": true, "cached": false, "provider_id": cfg.id, "model": cfg.model, "result": val })))
+    Ok(Json(
+        json!({ "ok": true, "cached": false, "provider_id": cfg.id, "model": cfg.model, "result": val }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1532,16 +2036,25 @@ async fn clip_feedback_route(
     Json(req): Json<ClipFeedbackReq>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let thumb_val = if req.thumb >= 0 { 1 } else { -1 };
-    sqlx::query("INSERT INTO clip_feedback (id, clip_id, task_id, thumb, reason) VALUES (?,?,?,?,?)")
-        .bind(Uuid::new_v4().to_string())
-        .bind(&clip_id)
-        .bind(&id)
-        .bind(thumb_val)
-        .bind(req.reason.as_deref())
-        .execute(&state.db)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
-    Ok(Json(json!({ "saved": true, "clip_id": clip_id, "thumb": thumb_val })))
+    sqlx::query(
+        "INSERT INTO clip_feedback (id, clip_id, task_id, thumb, reason) VALUES (?,?,?,?,?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&clip_id)
+    .bind(&id)
+    .bind(thumb_val)
+    .bind(req.reason.as_deref())
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
+    Ok(Json(
+        json!({ "saved": true, "clip_id": clip_id, "thumb": thumb_val }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1556,13 +2069,19 @@ async fn story_edit_clip_route(
     Path((id, clip_id)): Path<(String, String)>,
     Json(req): Json<StoryEditReq>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let clip: GeneratedClip = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
-        .bind(&clip_id)
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .unwrap_or(None)
-        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Clip not found"}))))?;
+    let clip: GeneratedClip =
+        sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+            .bind(&clip_id)
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await
+            .unwrap_or(None)
+            .ok_or_else(|| {
+                (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error": "Clip not found"})),
+                )
+            })?;
 
     let mut bp_val: Value = clip
         .blueprint_json
@@ -1570,16 +2089,36 @@ async fn story_edit_clip_route(
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_else(|| json!({}));
 
-    let new_hook = req.hook_text.clone().or_else(|| clip.hook_title.clone()).unwrap_or_default();
-    let new_tech = req.hook_technique.clone().or_else(|| clip.hook_technique.clone()).unwrap_or_else(|| "hook_card".into());
-    let new_outro = req.outro_type.clone().or_else(|| clip.outro_type.clone()).unwrap_or_else(|| "natural".into());
+    let new_hook = req
+        .hook_text
+        .clone()
+        .or_else(|| clip.hook_title.clone())
+        .unwrap_or_default();
+    let new_tech = req
+        .hook_technique
+        .clone()
+        .or_else(|| clip.hook_technique.clone())
+        .unwrap_or_else(|| "hook_card".into());
+    let new_outro = req
+        .outro_type
+        .clone()
+        .or_else(|| clip.outro_type.clone())
+        .unwrap_or_else(|| "natural".into());
 
     if let Some(obj) = bp_val.as_object_mut() {
-        let mut h = obj.get("hook").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+        let mut h = obj
+            .get("hook")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
         h.insert("text".into(), json!(new_hook));
         h.insert("technique".into(), json!(new_tech));
         obj.insert("hook".into(), Value::Object(h));
-        let mut o = obj.get("outro").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+        let mut o = obj
+            .get("outro")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
         o.insert("type".into(), json!(new_outro));
         obj.insert("outro".into(), Value::Object(o));
     }
@@ -1628,24 +2167,39 @@ async fn show_relaxed_clips_route(
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e}))))?;
     let sents = novaclip_worker::pipeline::story::build_sentences(&tr.words);
-    let dig = novaclip_worker::pipeline::story::build_video_digest(&sents, tr.duration, task.source_title.as_deref());
-    let cands = novaclip_worker::pipeline::story::generate_story_candidates(&sents, &dig, task.num_clips.max(6) as usize);
-    let (relaxed, _) = novaclip_worker::pipeline::story::select_story_blueprints(cands, tr.duration, task.num_clips.max(6) as usize, true);
+    let dig = novaclip_worker::pipeline::story::build_video_digest(
+        &sents,
+        tr.duration,
+        task.source_title.as_deref(),
+    );
+    let cands = novaclip_worker::pipeline::story::generate_story_candidates(
+        &sents,
+        &dig,
+        task.num_clips.max(6) as usize,
+    );
+    let (relaxed, _) = novaclip_worker::pipeline::story::select_story_blueprints(
+        cands,
+        tr.duration,
+        task.num_clips.max(6) as usize,
+        true,
+    );
 
     let items: Vec<Value> = relaxed
         .into_iter()
-        .map(|bp| json!({
-            "sentence_start_id": bp.sentence_start_id,
-            "sentence_end_id": bp.sentence_end_id,
-            "start_time": bp.start_time,
-            "end_time": bp.end_time,
-            "duration": bp.duration,
-            "title": bp.title,
-            "overall": bp.scores.overall,
-            "fatal_flaws": bp.fatal_flaws,
-            "why_it_works": bp.why_it_works,
-            "transcript_text": bp.transcript_text,
-        }))
+        .map(|bp| {
+            json!({
+                "sentence_start_id": bp.sentence_start_id,
+                "sentence_end_id": bp.sentence_end_id,
+                "start_time": bp.start_time,
+                "end_time": bp.end_time,
+                "duration": bp.duration,
+                "title": bp.title,
+                "overall": bp.scores.overall,
+                "fatal_flaws": bp.fatal_flaws,
+                "why_it_works": bp.why_it_works,
+                "transcript_text": bp.transcript_text,
+            })
+        })
         .collect();
     Ok(Json(json!({ "task_id": id, "relaxed_candidates": items })))
 }

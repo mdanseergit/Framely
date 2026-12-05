@@ -31,7 +31,9 @@ pub struct HardwareProfile {
 
 impl Default for HardwareProfile {
     fn default() -> Self {
-        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
         let conc = (cores / 3).clamp(2, 4);
         let threads = (cores / conc.max(1)).clamp(2, 4);
         Self {
@@ -83,18 +85,32 @@ mod hex {
 }
 
 /// Look up cached media artifact by URL + variant + range, touching mtime on hit.
-pub fn cache_lookup(url: &str, variant: &str, range: Option<(f64, f64)>, ext: &str) -> Option<PathBuf> {
+pub fn cache_lookup(
+    url: &str,
+    variant: &str,
+    range: Option<(f64, f64)>,
+    ext: &str,
+) -> Option<PathBuf> {
     let key = cache_key_hex(url, variant, range);
     let root = cache_root_dir();
     let candidate = root.join(format!("{}_{}.{}", variant, key, ext));
-    if candidate.exists() && std::fs::metadata(&candidate).map(|m| m.len() > 4096).unwrap_or(false) {
+    if candidate.exists()
+        && std::fs::metadata(&candidate)
+            .map(|m| m.len() > 4096)
+            .unwrap_or(false)
+    {
         return Some(candidate);
     }
     None
 }
 
 /// Persist file into content-addressed ~/.framely/cache with LRU cleanup above 10 GB.
-pub fn cache_store(url: &str, variant: &str, range: Option<(f64, f64)>, src: &Path) -> Option<PathBuf> {
+pub fn cache_store(
+    url: &str,
+    variant: &str,
+    range: Option<(f64, f64)>,
+    src: &Path,
+) -> Option<PathBuf> {
     if !src.exists() {
         return None;
     }
@@ -111,7 +127,9 @@ pub fn cache_store(url: &str, variant: &str, range: Option<(f64, f64)>, src: &Pa
 }
 
 fn enforce_cache_lru(root: &Path, max_bytes: u64) {
-    let Ok(rd) = std::fs::read_dir(root) else { return };
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return;
+    };
     let mut items: Vec<(PathBuf, u64, std::time::SystemTime)> = rd
         .flatten()
         .filter_map(|e| {
@@ -266,7 +284,9 @@ pub async fn run_hardware_benchmark(force: bool) -> HardwareProfile {
         }
     }
 
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
     let tmp_dir = framely_home_dir().join("bench_tmp");
     let _ = std::fs::create_dir_all(&tmp_dir);
 
@@ -279,7 +299,13 @@ pub async fn run_hardware_benchmark(force: bool) -> HardwareProfile {
         .unwrap_or_default();
 
     let mut candidates = vec!["libx264"];
-    for hw in ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox", "h264_vaapi"] {
+    for hw in [
+        "h264_nvenc",
+        "h264_qsv",
+        "h264_amf",
+        "h264_videotoolbox",
+        "h264_vaapi",
+    ] {
         if enc_out.contains(hw) {
             candidates.push(hw);
         }
@@ -341,15 +367,16 @@ pub async fn run_hardware_benchmark(force: bool) -> HardwareProfile {
         .map(|b| b.encoder.clone())
         .collect();
 
-    let (selected_encoder, enc_fps, optimal_render_concurrency) = if let Some((hw, hw_fps)) = best_hw {
-        if hw_fps > cpu_fps * 1.15 {
-            (hw, hw_fps, (cores / 3).clamp(2, 4))
+    let (selected_encoder, enc_fps, optimal_render_concurrency) =
+        if let Some((hw, hw_fps)) = best_hw {
+            if hw_fps > cpu_fps * 1.15 {
+                (hw, hw_fps, (cores / 3).clamp(2, 4))
+            } else {
+                ("libx264".into(), cpu_fps, (cores / 3).clamp(2, 4))
+            }
         } else {
             ("libx264".into(), cpu_fps, (cores / 3).clamp(2, 4))
-        }
-    } else {
-        ("libx264".into(), cpu_fps, (cores / 3).clamp(2, 4))
-    };
+        };
 
     let ffmpeg_threads_per_job = (cores / optimal_render_concurrency.max(1)).clamp(2, 4);
     let profile = HardwareProfile {
@@ -367,10 +394,16 @@ pub async fn run_hardware_benchmark(force: bool) -> HardwareProfile {
     if let Some(parent) = prof_file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(&prof_file, serde_json::to_string_pretty(&profile).unwrap_or_default());
+    let _ = std::fs::write(
+        &prof_file,
+        serde_json::to_string_pretty(&profile).unwrap_or_default(),
+    );
     info!(
         "Hardware profile: encoder={} ({:.1} fps), render_conc={}, threads={}",
-        profile.selected_encoder, profile.enc_fps, profile.optimal_render_concurrency, profile.ffmpeg_threads_per_job
+        profile.selected_encoder,
+        profile.enc_fps,
+        profile.optimal_render_concurrency,
+        profile.ffmpeg_threads_per_job
     );
     profile
 }
@@ -416,7 +449,11 @@ pub fn estimate_upfront_eta(
     let dur = duration_s.max(30.0);
     // Acquisition + captions/STT estimate (captions-first fast path ~10-22s; audio-only fallback adds ~dur*0.04)
     let acq_base = if dur > 1800.0 { 22.0 } else { 12.0 };
-    let stt_extra = if quality_mode == "accurate" { (dur / 60.0) * 1.2 } else { 0.0 };
+    let stt_extra = if quality_mode == "accurate" {
+        (dur / 60.0) * 1.2
+    } else {
+        0.0
+    };
     // Draft (540x960 ultrafast) ~3-4s/clip parallel; Final (1080x1920) scales by calibrated enc_fps
     let clip_avg_s = 32.0;
     let draft_time_per_clip = (clip_avg_s * 30.0) / (profile.enc_fps.max(25.0) * 2.5);
@@ -425,7 +462,10 @@ pub fn estimate_upfront_eta(
     let final_time_per_clip = (clip_avg_s * 30.0) / profile.enc_fps.max(25.0);
     let conc = profile.optimal_render_concurrency.max(1) as f64;
     let section_dl_est = (clips * 2.2).min(45.0);
-    let total_mid = acq_base + stt_extra + section_dl_est + (clips * (draft_time_per_clip + final_time_per_clip)) / conc;
+    let total_mid = acq_base
+        + stt_extra
+        + section_dl_est
+        + (clips * (draft_time_per_clip + final_time_per_clip)) / conc;
 
     let low = (total_mid * 0.78).max(first_clip as f64).round() as i32;
     let high = (total_mid * 1.32).max(low as f64 + 8.0).round() as i32;
@@ -445,12 +485,19 @@ pub struct LiveEtaTracker {
 }
 
 impl LiveEtaTracker {
-    pub fn new(duration_s: f64, num_clips: i32, quality_mode: &str, profile: &HardwareProfile) -> Self {
+    pub fn new(
+        duration_s: f64,
+        num_clips: i32,
+        quality_mode: &str,
+        profile: &HardwareProfile,
+    ) -> Self {
         let initial_est = estimate_upfront_eta(duration_s, num_clips, quality_mode, profile);
         let init_mid = initial_est.initial_mid_seconds as f64;
         Self {
             prev_mid: init_mid,
-            ewma_sec_per_clip: (32.0 * 30.0) / profile.enc_fps.max(25.0) / profile.optimal_render_concurrency.max(1) as f64,
+            ewma_sec_per_clip: (32.0 * 30.0)
+                / profile.enc_fps.max(25.0)
+                / profile.optimal_render_concurrency.max(1) as f64,
             initial_est,
             started_at: std::time::Instant::now(),
         }
@@ -479,7 +526,13 @@ impl LiveEtaTracker {
         };
         self.prev_mid = smoothed.max(2.0);
 
-        let spread = if progress_pct < 20 { 0.32 } else if progress_pct < 60 { 0.22 } else { 0.14 };
+        let spread = if progress_pct < 20 {
+            0.32
+        } else if progress_pct < 60 {
+            0.22
+        } else {
+            0.14
+        };
         EtaSnapshot {
             low_seconds: (self.prev_mid * (1.0 - spread)).max(1.0).round() as i32,
             high_seconds: (self.prev_mid * (1.0 + spread)).max(3.0).round() as i32,
@@ -510,7 +563,12 @@ mod tests {
 
     #[test]
     fn merges_overlapping_and_nearby_ranges() {
-        let (ranges, ratio) = merge_section_ranges(&[(10.0, 35.0), (38.0, 70.0), (200.0, 230.0)], 1000.0, 2.0, 12.0);
+        let (ranges, ratio) = merge_section_ranges(
+            &[(10.0, 35.0), (38.0, 70.0), (200.0, 230.0)],
+            1000.0,
+            2.0,
+            12.0,
+        );
         assert_eq!(ranges.len(), 2);
         assert!((ranges[0].0 - 8.0).abs() < 0.01);
         assert!((ranges[0].1 - 72.0).abs() < 0.01);

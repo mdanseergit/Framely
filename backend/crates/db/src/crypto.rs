@@ -50,7 +50,12 @@ pub fn encrypt_secret(plaintext: &str) -> String {
     mac.update(&cipher);
     let tag = mac.finalize().into_bytes();
 
-    format!("v1:{}:{}:{}", B64.encode(nonce), B64.encode(cipher), B64.encode(tag))
+    format!(
+        "v1:{}:{}:{}",
+        B64.encode(nonce),
+        B64.encode(cipher),
+        B64.encode(tag)
+    )
 }
 
 /// Decrypt a secret produced by `encrypt_secret`. Returns None on invalid MAC or format.

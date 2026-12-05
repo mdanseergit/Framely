@@ -166,8 +166,14 @@ async fn open_mcp_post(
     Json(req_val): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let auth = resolve_bearer_auth(&state, &headers).await;
-    let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("localhost:8000");
-    let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost:8000");
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("http");
     let ctx = McpContext {
         base_url: format!("{}://{}", proto, host),
         client_name: auth.as_ref().map(|a| a.client_name.clone()),
@@ -203,122 +209,231 @@ async fn dispatch_tool(
             "mode": "self-hosted",
             "server_url": base_url
         })),
-        "framely_get_credits" => Ok(json!({ "metered": false, "credits_remaining": null, "note": "Self-hosted Framely has no credit limit." })),
-        "framely_estimate_cost" => Ok(json!({ "estimated_credits": 0, "estimated_usd": 0.0, "zero_key_capable": true })),
+        "framely_get_credits" => Ok(
+            json!({ "metered": false, "credits_remaining": null, "note": "Self-hosted Framely has no credit limit." }),
+        ),
+        "framely_estimate_cost" => {
+            Ok(json!({ "estimated_credits": 0, "estimated_usd": 0.0, "zero_key_capable": true }))
+        }
         "framely_add_video" | "framely_create_clips" | "framely_game_clips" => {
-            let url = args["url"].as_str().ok_or_else(|| "url is required".to_string())?;
+            let url = args["url"]
+                .as_str()
+                .ok_or_else(|| "url is required".to_string())?;
             let task_id = Uuid::new_v4();
-            let num_clips = args["num_clips"].as_i64().unwrap_or(if tool == "framely_game_clips" { 10 } else { 8 }).clamp(1, 30) as i32;
+            let num_clips = args["num_clips"]
+                .as_i64()
+                .unwrap_or(if tool == "framely_game_clips" { 10 } else { 8 })
+                .clamp(1, 30) as i32;
             let ar = args["aspect_ratio"].as_str().unwrap_or("9:16");
-            let tpl = args["caption_template"].as_str().unwrap_or(if tool == "framely_game_clips" { "vibrant" } else { "default" });
+            let tpl =
+                args["caption_template"]
+                    .as_str()
+                    .unwrap_or(if tool == "framely_game_clips" {
+                        "vibrant"
+                    } else {
+                        "default"
+                    });
             let lang = args["language"].as_str().unwrap_or("");
-            let source_type = if url.starts_with("upload://") { "upload" } else { "video_url" };
+            let source_type = if url.starts_with("upload://") {
+                "upload"
+            } else {
+                "video_url"
+            };
             sqlx::query(
                 "INSERT INTO tasks (id, source_url, source_title, source_type, aspect_ratio, num_clips, font_family, font_size, font_color, caption_template, add_subtitles, include_broll, processing_mode, cut_long_pauses, pause_threshold_ms, remove_filler_words, filtered_words, stt_provider, auto_vertical_reframe, reframe_preset, reframe_frame_skip, reframe_layout, speaker_active_switch, split_divider, originality_boost, translate_language, made_by_agent, agent_client_name) VALUES (?,?,?,?,?,?,'THEBOLDFONT',32,'#FFFFFF',?,1,0,'fast',0,900,0,'[]','whisper',1,'talking_head',1,'auto',0,0,'none',?,1,?)",
             )
             .bind(task_id.to_string()).bind(url).bind(url).bind(source_type).bind(ar).bind(num_clips).bind(tpl).bind(lang).bind(client_name.unwrap_or("coding-agent"))
             .execute(&state.db).await.map_err(|e| e.to_string())?;
             state.job_tx.send(task_id).await.ok();
-            Ok(json!({ "job_id": task_id.to_string(), "video_id": task_id.to_string(), "status": "queued" }))
+            Ok(
+                json!({ "job_id": task_id.to_string(), "video_id": task_id.to_string(), "status": "queued" }),
+            )
         }
         "framely_list_videos" => {
             let limit = args["limit"].as_i64().unwrap_or(20).clamp(1, 50);
-            let rows: Vec<Task> = sqlx::query_as("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?")
-                .bind(limit).fetch_all(&state.db).await.unwrap_or_default();
+            let rows: Vec<Task> =
+                sqlx::query_as("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?")
+                    .bind(limit)
+                    .fetch_all(&state.db)
+                    .await
+                    .unwrap_or_default();
             let list: Vec<Value> = rows.into_iter().map(|t| json!({"id": t.id, "title": t.source_title, "status": t.status, "progress": t.progress})).collect();
             Ok(json!({ "videos": list }))
         }
         "framely_get_video" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
-            let t: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?").bind(vid).fetch_optional(&state.db).await.map_err(|e| e.to_string())?;
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
+            let t: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+                .bind(vid)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(|e| e.to_string())?;
             let t = t.ok_or_else(|| "Video not found".to_string())?;
-            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM generated_clips WHERE task_id = ?").bind(vid).fetch_one(&state.db).await.unwrap_or(0);
-            Ok(json!({ "id": t.id, "status": t.status, "progress": t.progress, "title": t.source_title, "clips_count": count }))
+            let count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM generated_clips WHERE task_id = ?")
+                    .bind(vid)
+                    .fetch_one(&state.db)
+                    .await
+                    .unwrap_or(0);
+            Ok(
+                json!({ "id": t.id, "status": t.status, "progress": t.progress, "title": t.source_title, "clips_count": count }),
+            )
         }
         "framely_delete_video" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
-            sqlx::query("DELETE FROM tasks WHERE id = ?").bind(vid).execute(&state.db).await.ok();
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
+            sqlx::query("DELETE FROM tasks WHERE id = ?")
+                .bind(vid)
+                .execute(&state.db)
+                .await
+                .ok();
             Ok(json!({ "deleted": true, "video_id": vid }))
         }
         "framely_find_moments" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
             let query = args["query"].as_str().unwrap_or("");
             let limit = args["limit"].as_u64().unwrap_or(8) as usize;
             find_moments_service(state, vid, query, limit).await
         }
         "framely_list_clips" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
-            let clips: Vec<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY virality_score DESC")
-                .bind(jid).fetch_all(&state.db).await.unwrap_or_default();
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
+            let clips: Vec<GeneratedClip> = sqlx::query_as(
+                "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY virality_score DESC",
+            )
+            .bind(jid)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
             let list: Vec<Value> = clips.into_iter().map(|c| json!({"clip_id": c.id, "title": c.hook_title, "score": c.virality_score, "duration": c.duration, "start": c.start_time, "end": c.end_time})).collect();
             Ok(json!({ "job_id": jid, "clips": list }))
         }
         "framely_get_clip" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
-            let cid = args["clip_id"].as_str().ok_or_else(|| "clip_id required".to_string())?;
-            let c: Option<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
-                .bind(cid).bind(jid).fetch_optional(&state.db).await.unwrap_or(None);
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
+            let cid = args["clip_id"]
+                .as_str()
+                .ok_or_else(|| "clip_id required".to_string())?;
+            let c: Option<GeneratedClip> =
+                sqlx::query_as("SELECT * FROM generated_clips WHERE id = ? AND task_id = ?")
+                    .bind(cid)
+                    .bind(jid)
+                    .fetch_optional(&state.db)
+                    .await
+                    .unwrap_or(None);
             let c = c.ok_or_else(|| "Clip not found".to_string())?;
-            Ok(json!({ "clip_id": c.id, "title": c.hook_title, "score": c.virality_score, "duration": c.duration, "reasoning": c.reasoning }))
+            Ok(
+                json!({ "clip_id": c.id, "title": c.hook_title, "score": c.virality_score, "duration": c.duration, "reasoning": c.reasoning }),
+            )
         }
         "framely_export_clips" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
             let cid_filter = args["clip_id"].as_str();
-            let clips: Vec<GeneratedClip> = sqlx::query_as("SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC")
-                .bind(jid).fetch_all(&state.db).await.unwrap_or_default();
-            let exports: Vec<Value> = clips.into_iter().filter(|c| cid_filter.map(|x| x == c.id).unwrap_or(true)).map(|c| {
-                json!({
-                    "clip_id": c.id,
-                    "title": c.hook_title,
-                    "score": c.virality_score,
-                    "download_url": sign_export_url(base_url, jid, &c.id, 900)
+            let clips: Vec<GeneratedClip> = sqlx::query_as(
+                "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC",
+            )
+            .bind(jid)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
+            let exports: Vec<Value> = clips
+                .into_iter()
+                .filter(|c| cid_filter.map(|x| x == c.id).unwrap_or(true))
+                .map(|c| {
+                    json!({
+                        "clip_id": c.id,
+                        "title": c.hook_title,
+                        "score": c.virality_score,
+                        "download_url": sign_export_url(base_url, jid, &c.id, 900)
+                    })
                 })
-            }).collect();
-            Ok(json!({ "job_id": jid, "zip_url": format!("{}/tasks/{}/download-all", base_url, jid), "exports": exports }))
+                .collect();
+            Ok(
+                json!({ "job_id": jid, "zip_url": format!("{}/tasks/{}/download-all", base_url, jid), "exports": exports }),
+            )
         }
         "framely_summarize" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
             summarize_service(state, vid).await
         }
         "framely_get_transcript" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
             let offset = args["offset_lines"].as_u64().unwrap_or(0) as usize;
             let limit = args["limit_lines"].as_u64().unwrap_or(80).min(200) as usize;
-            let t: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?").bind(vid).fetch_optional(&state.db).await.unwrap_or(None);
+            let t: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+                .bind(vid)
+                .fetch_optional(&state.db)
+                .await
+                .unwrap_or(None);
             let t = t.ok_or_else(|| "Video not found".to_string())?;
             let raw = t.transcript_cache.unwrap_or_default();
             let lines: Vec<&str> = raw.lines().skip(offset).take(limit).collect();
             Ok(json!({ "video_id": vid, "offset_lines": offset, "lines": lines }))
         }
         "framely_chat_with_video" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
             let q = args["question"].as_str().unwrap_or("");
             chat_with_video_service(state, vid, q).await
         }
         "framely_make_notes" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
             let s = summarize_service(state, vid).await?;
-            Ok(json!({ "video_id": vid, "notes_markdown": format!("# {}\n\n{}", s["title"].as_str().unwrap_or("Notes"), s["summary_excerpt"].as_str().unwrap_or("")) }))
+            Ok(
+                json!({ "video_id": vid, "notes_markdown": format!("# {}\n\n{}", s["title"].as_str().unwrap_or("Notes"), s["summary_excerpt"].as_str().unwrap_or("")) }),
+            )
         }
         "framely_make_mind_map" => {
-            let vid = args["video_id"].as_str().ok_or_else(|| "video_id required".to_string())?;
+            let vid = args["video_id"]
+                .as_str()
+                .ok_or_else(|| "video_id required".to_string())?;
             let s = summarize_service(state, vid).await?;
             Ok(json!({ "video_id": vid, "root": s["title"], "branches": s["highlights"] }))
         }
         "framely_generate_social_caption" => {
             let platform = args["platform"].as_str().unwrap_or("youtube");
             let topic = args["topic"].as_str().unwrap_or("Highlight clip");
-            Ok(json!({ "platform": platform, "caption": format!("{} #shorts #{}", topic, platform) }))
+            Ok(
+                json!({ "platform": platform, "caption": format!("{} #shorts #{}", topic, platform) }),
+            )
         }
         "framely_list_connected_accounts" => {
-            let has_key = std::env::var("UPLOADPOST_API_KEY").map(|k| !k.trim().is_empty()).unwrap_or(false);
+            let has_key = std::env::var("UPLOADPOST_API_KEY")
+                .map(|k| !k.trim().is_empty())
+                .unwrap_or(false);
             Ok(json!({ "uploadpost_configured": has_key }))
         }
         "framely_publish_clip" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
-            let cid = args["clip_id"].as_str().ok_or_else(|| "clip_id required".to_string())?;
-            let platforms = args.get("platforms").cloned().unwrap_or_else(|| json!(["youtube"]));
-            let confirm = args["confirm_token"].as_str().unwrap_or("").trim().to_string();
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
+            let cid = args["clip_id"]
+                .as_str()
+                .ok_or_else(|| "clip_id required".to_string())?;
+            let platforms = args
+                .get("platforms")
+                .cloned()
+                .unwrap_or_else(|| json!(["youtube"]));
+            let confirm = args["confirm_token"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
 
             if confirm.is_empty() {
                 let tok = format!("pub_{}", Uuid::new_v4().simple());
@@ -333,44 +448,76 @@ async fn dispatch_tool(
                 }));
             }
 
-            let row: Option<(String, String)> = sqlx::query_as("SELECT task_id, clip_id FROM publish_confirmations WHERE token = ?")
-                .bind(&confirm).fetch_optional(&state.db).await.unwrap_or(None);
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT task_id, clip_id FROM publish_confirmations WHERE token = ?",
+            )
+            .bind(&confirm)
+            .fetch_optional(&state.db)
+            .await
+            .unwrap_or(None);
             let Some((rtid, rcid)) = row else {
-                return Err("Invalid or expired confirm_token. Request a new preview confirmation first.".into());
+                return Err(
+                    "Invalid or expired confirm_token. Request a new preview confirmation first."
+                        .into(),
+                );
             };
             if rtid != jid || rcid != cid {
                 return Err("confirm_token does not match job_id/clip_id.".into());
             }
-            sqlx::query("DELETE FROM publish_confirmations WHERE token = ?").bind(&confirm).execute(&state.db).await.ok();
-            Ok(json!({ "status": "approved_for_publish", "job_id": jid, "clip_id": cid, "platforms": platforms }))
+            sqlx::query("DELETE FROM publish_confirmations WHERE token = ?")
+                .bind(&confirm)
+                .execute(&state.db)
+                .await
+                .ok();
+            Ok(
+                json!({ "status": "approved_for_publish", "job_id": jid, "clip_id": cid, "platforms": platforms }),
+            )
         }
         "framely_get_job" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
             wait_for_job_service(state, jid, 1).await
         }
         "framely_wait_for_job" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
             let timeout = args["timeout_seconds"].as_u64().unwrap_or(45);
             wait_for_job_service(state, jid, timeout).await
         }
         "framely_cancel_job" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
-            sqlx::query("UPDATE tasks SET cancel_requested = 1, status = 'cancelled' WHERE id = ?").bind(jid).execute(&state.db).await.ok();
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
+            sqlx::query("UPDATE tasks SET cancel_requested = 1, status = 'cancelled' WHERE id = ?")
+                .bind(jid)
+                .execute(&state.db)
+                .await
+                .ok();
             Ok(json!({ "cancelled": true, "job_id": jid }))
         }
         "framely_resume_job" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
             let uuid = Uuid::parse_str(jid).map_err(|_| "Invalid job_id".to_string())?;
             sqlx::query("UPDATE tasks SET status = 'queued', cancel_requested = 0, progress = 0 WHERE id = ?").bind(jid).execute(&state.db).await.ok();
             state.job_tx.send(uuid).await.ok();
             Ok(json!({ "resumed": true, "job_id": jid }))
         }
         "framely_edit_clip" => {
-            let jid = args["job_id"].as_str().ok_or_else(|| "job_id required".to_string())?;
+            let jid = args["job_id"]
+                .as_str()
+                .ok_or_else(|| "job_id required".to_string())?;
             let instruction = args["instruction"].as_str().unwrap_or("").trim();
             let clip_ids: Vec<String> = args["clip_ids"]
                 .as_array()
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             if instruction.is_empty() && args.get("start").is_none() && args.get("end").is_none() {
                 return Err("instruction or start/end bounds required".into());

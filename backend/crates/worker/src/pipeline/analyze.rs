@@ -1,9 +1,9 @@
+use crate::pipeline::dedup::{format_timestamp_mmss, timestamp_to_seconds};
+use crate::pipeline::{TranscriptAnalysis, TranscriptSegment, ViralityScore};
 use anyhow::{Context, Result};
 use futures::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use tracing::info;
-use crate::pipeline::dedup::{format_timestamp_mmss, timestamp_to_seconds};
-use crate::pipeline::{TranscriptAnalysis, TranscriptSegment, ViralityScore};
 
 /// Auto clip count policy (Step L2): ~1 strong clip per 3.5 minutes, min 3, max 30.
 pub fn resolve_auto_clip_count(duration_s: f64) -> i32 {
@@ -12,7 +12,6 @@ pub fn resolve_auto_clip_count(duration_s: f64) -> i32 {
     }
     ((duration_s / 210.0).round() as i32).clamp(3, 30)
 }
-
 
 const VIRALITY_SYSTEM_PROMPT: &str = r#"You are an expert transcript analyst for short-form video editing.
 
@@ -78,7 +77,14 @@ pub async fn analyze_transcript(
     api_key: &str,
     openrouter_api_key: &str,
 ) -> Result<TranscriptAnalysis> {
-    analyze_transcript_mapreduce(transcript_text, num_clips, model, api_key, openrouter_api_key).await
+    analyze_transcript_mapreduce(
+        transcript_text,
+        num_clips,
+        model,
+        api_key,
+        openrouter_api_key,
+    )
+    .await
 }
 
 /// Map-reduce transcript analysis for arbitrarily long (multi-hour) videos.
@@ -97,7 +103,14 @@ pub async fn analyze_transcript_mapreduce(
     }
     let lines: Vec<&str> = transcript_text.lines().collect();
     if transcript_text.len() <= 9000 || lines.len() <= 120 {
-        return analyze_single_window(transcript_text, num_clips, model, api_key, openrouter_api_key).await;
+        return analyze_single_window(
+            transcript_text,
+            num_clips,
+            model,
+            api_key,
+            openrouter_api_key,
+        )
+        .await;
     }
 
     // Map phase: chunk transcript lines into ~8,000-char windows
@@ -116,21 +129,28 @@ pub async fn analyze_transcript_mapreduce(
 
     // Over-generate ~2x candidates (up to 60) across concurrent windows, then globally rerank cleanly.
     let overgen_target = (num_clips * 2).clamp(6, 60);
-    info!("Parallel map-reduce scoring across {} transcript windows for {} clips (pool={})", windows.len(), num_clips, overgen_target);
+    info!(
+        "Parallel map-reduce scoring across {} transcript windows for {} clips (pool={})",
+        windows.len(),
+        num_clips,
+        overgen_target
+    );
     let per_window = ((overgen_target as usize / windows.len().max(1)) + 2).clamp(2, 8) as i32;
 
     let mut all_segments: Vec<TranscriptSegment> = Vec::new();
     let mut summaries: Vec<String> = Vec::new();
     let mut topics: Vec<String> = Vec::new();
 
-    let results: Vec<(usize, Result<TranscriptAnalysis>)> = stream::iter(windows.into_iter().enumerate())
-        .map(|(idx, w)| async move {
-            let r = analyze_single_window(&w, per_window, model, api_key, openrouter_api_key).await;
-            (idx, r)
-        })
-        .buffer_unordered(4)
-        .collect()
-        .await;
+    let results: Vec<(usize, Result<TranscriptAnalysis>)> =
+        stream::iter(windows.into_iter().enumerate())
+            .map(|(idx, w)| async move {
+                let r =
+                    analyze_single_window(&w, per_window, model, api_key, openrouter_api_key).await;
+                (idx, r)
+            })
+            .buffer_unordered(4)
+            .collect()
+            .await;
 
     for (idx, res) in results {
         match res {
@@ -181,8 +201,10 @@ async fn analyze_single_window(
     } else {
         openrouter_api_key.to_string()
     };
-    let ollama_url = std::env::var("OLLAMA_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let is_ollama = model.starts_with("ollama/") || model.starts_with("llama") || model.starts_with("qwen");
+    let ollama_url =
+        std::env::var("OLLAMA_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let is_ollama =
+        model.starts_with("ollama/") || model.starts_with("llama") || model.starts_with("qwen");
     let is_openrouter = model.contains('/') && !model.starts_with("ollama/")
         || model == "openrouter/free"
         || api_key.starts_with("sk-or-")
@@ -195,7 +217,9 @@ async fn analyze_single_window(
         } else {
             std::env::var("OLLAMA_MODEL").unwrap_or_else(|_| "llama3.2".into())
         };
-        if let Ok(res) = call_ollama_json(&ollama_url, &ollama_model, transcript_text, num_clips).await {
+        if let Ok(res) =
+            call_ollama_json(&ollama_url, &ollama_model, transcript_text, num_clips).await
+        {
             return Ok(res);
         }
         info!("No paid LLM key or Ollama server reachable — using local zero-key heuristic clip scorer");
@@ -203,7 +227,11 @@ async fn analyze_single_window(
     }
 
     let target_model = if is_openrouter {
-        if model.is_empty() { "openrouter/free" } else { model }
+        if model.is_empty() {
+            "openrouter/free"
+        } else {
+            model
+        }
     } else if model.is_empty() || model == "gemini-1.5-flash" || model == "gemini-2.5-flash-lite" {
         "gemini-3.1-flash-lite"
     } else {
@@ -225,8 +253,16 @@ async fn analyze_single_window(
                 Err(e) => return Err(e),
             }
         } else if is_openrouter {
-            let key = if api_key.starts_with("sk-or-") { api_key } else { &openrouter_key };
-            info!("Analyzing transcript with OpenRouter {} (attempt {})", target_model, attempt + 1);
+            let key = if api_key.starts_with("sk-or-") {
+                api_key
+            } else {
+                &openrouter_key
+            };
+            info!(
+                "Analyzing transcript with OpenRouter {} (attempt {})",
+                target_model,
+                attempt + 1
+            );
             let body = json!({
                 "model": target_model,
                 "messages": [
@@ -252,14 +288,24 @@ async fn analyze_single_window(
                 let scrubbed = crate::pipeline::llm_gateway::redact_secrets(&text, &[api_key, key]);
                 anyhow::bail!("OpenRouter error {}: {}", status, scrubbed);
             }
-            let resp: Value = response.json().await.context("Failed to parse OpenRouter response")?;
+            let resp: Value = response
+                .json()
+                .await
+                .context("Failed to parse OpenRouter response")?;
             resp.pointer("/choices/0/message/content")
                 .and_then(|v| v.as_str())
-                .or_else(|| resp.pointer("/choices/0/message/reasoning").and_then(|v| v.as_str()))
+                .or_else(|| {
+                    resp.pointer("/choices/0/message/reasoning")
+                        .and_then(|v| v.as_str())
+                })
                 .context("No text in OpenRouter response")?
                 .to_string()
         } else {
-            info!("Analyzing transcript with Gemini {} (attempt {})", target_model, attempt + 1);
+            info!(
+                "Analyzing transcript with Gemini {} (attempt {})",
+                target_model,
+                attempt + 1
+            );
             let body = json!({
                 "systemInstruction": { "parts": [{"text": VIRALITY_SYSTEM_PROMPT}] },
                 "contents": [{ "role": "user", "parts": [{"text": user_prompt}] }],
@@ -286,7 +332,10 @@ async fn analyze_single_window(
                 let scrubbed = crate::pipeline::llm_gateway::redact_secrets(&text, &[api_key]);
                 anyhow::bail!("Gemini error {}: {}", status, scrubbed);
             }
-            let resp: Value = response.json().await.context("Failed to parse Gemini response")?;
+            let resp: Value = response
+                .json()
+                .await
+                .context("Failed to parse Gemini response")?;
             resp.pointer("/candidates/0/content/parts/0/text")
                 .and_then(|v| v.as_str())
                 .context("No text in Gemini response")?
@@ -367,8 +416,8 @@ fn parse_analysis_json(content_text: &str) -> Result<TranscriptAnalysis> {
         .trim();
     let start = clean.find('{').unwrap_or(0);
     let end = clean.rfind('}').map(|i| i + 1).unwrap_or(clean.len());
-    let analysis: Value = serde_json::from_str(&clean[start..end])
-        .context("Failed to parse LLM JSON output")?;
+    let analysis: Value =
+        serde_json::from_str(&clean[start..end]).context("Failed to parse LLM JSON output")?;
 
     let segments: Vec<TranscriptSegment> = analysis["most_relevant_segments"]
         .as_array()
@@ -389,7 +438,11 @@ fn parse_analysis_json(content_text: &str) -> Result<TranscriptAnalysis> {
         .filter_map(|t| t.as_str().map(|s| s.to_string()))
         .collect();
 
-    Ok(TranscriptAnalysis { most_relevant_segments: segments, summary, key_topics })
+    Ok(TranscriptAnalysis {
+        most_relevant_segments: segments,
+        summary,
+        key_topics,
+    })
 }
 
 /// Deterministic zero-key hybrid heuristic over-generator (up to 60 candidates across 20-45s complete windows).
@@ -439,28 +492,64 @@ pub fn heuristic_fallback_segments(transcript_text: &str, num_clips: i32) -> Tra
                 let wps = words_cnt as f64 / dur;
                 let q_hits = joined.matches('?').count();
                 let ex_hits = joined.matches('!').count();
-                let hook_kw = ["why", "how", "secret", "never", "mistake", "truth", "surpris", "important", "worst", "best", "stop", "actually"]
-                    .iter()
-                    .filter(|k| lower.contains(*k))
-                    .count();
+                let hook_kw = [
+                    "why",
+                    "how",
+                    "secret",
+                    "never",
+                    "mistake",
+                    "truth",
+                    "surpris",
+                    "important",
+                    "worst",
+                    "best",
+                    "stop",
+                    "actually",
+                ]
+                .iter()
+                .filter(|k| lower.contains(*k))
+                .count();
                 let digit_hits = joined.chars().filter(|c| c.is_ascii_digit()).count().min(6);
                 let filler_penalty = if words_cnt < 25 { 14 } else { 0 };
-                let score = (58 + (hook_kw * 5) + (q_hits * 5) + (ex_hits * 4) + (digit_hits * 2) + if wps >= 2.1 { 7 } else { 2 } - filler_penalty).clamp(40, 96) as i32;
-                let hook_words: String = joined.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
+                let score = (58
+                    + (hook_kw * 5)
+                    + (q_hits * 5)
+                    + (ex_hits * 4)
+                    + (digit_hits * 2)
+                    + if wps >= 2.1 { 7 } else { 2 }
+                    - filler_penalty)
+                    .clamp(40, 96) as i32;
+                let hook_words: String = joined
+                    .split_whitespace()
+                    .take(6)
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 segments.push(TranscriptSegment {
                     start_time: format_timestamp_mmss(start_s),
                     end_time: format_timestamp_mmss(end_s),
                     text: joined,
                     relevance_score: (score as f64) / 100.0,
-                    reasoning: "Selected by local pacing, question/hook density, and timeline diversity".into(),
-                    hook_title: Some(if hook_words.is_empty() { "Highlight moment".into() } else { hook_words }),
+                    reasoning:
+                        "Selected by local pacing, question/hook density, and timeline diversity"
+                            .into(),
+                    hook_title: Some(if hook_words.is_empty() {
+                        "Highlight moment".into()
+                    } else {
+                        hook_words
+                    }),
                     virality: ViralityScore {
                         hook_score: (score / 4).min(25),
                         engagement_score: (score / 4).min(25),
                         value_score: (score / 4).min(25),
                         shareability_score: (score - 3 * (score / 4)).min(25),
                         total_score: score,
-                        hook_type: if q_hits > 0 { "question".into() } else if digit_hits > 0 { "statistic".into() } else { "statement".into() },
+                        hook_type: if q_hits > 0 {
+                            "question".into()
+                        } else if digit_hits > 0 {
+                            "statistic".into()
+                        } else {
+                            "statement".into()
+                        },
                         virality_reasoning: "Hybrid local signal scoring".into(),
                     },
                 });
@@ -504,7 +593,11 @@ mod tests {
         let transcript = lines.join("\n");
         let a = heuristic_fallback_segments(&transcript, 30);
         let sel = select_diverse_segments(a.most_relevant_segments, 30, 7200.0, 58);
-        assert!(sel.clips.len() >= 25, "Expected >=25 clips from 2h fixture, got {}", sel.clips.len());
+        assert!(
+            sel.clips.len() >= 25,
+            "Expected >=25 clips from 2h fixture, got {}",
+            sel.clips.len()
+        );
     }
 
     #[test]
@@ -513,11 +606,18 @@ mod tests {
         for i in 0..6 {
             let s = i as f64 * 30.0;
             let e = s + 25.0;
-            lines.push(format!("[{} - {}] uh ok yeah", format_timestamp_mmss(s), format_timestamp_mmss(e)));
+            lines.push(format!(
+                "[{} - {}] uh ok yeah",
+                format_timestamp_mmss(s),
+                format_timestamp_mmss(e)
+            ));
         }
         let a = heuristic_fallback_segments(&lines.join("\n"), 30);
         let sel = select_diverse_segments(a.most_relevant_segments, 30, 180.0, 62);
-        assert!(sel.clips.len() < 10, "Short low-signal video must not be padded to 30");
+        assert!(
+            sel.clips.len() < 10,
+            "Short low-signal video must not be padded to 30"
+        );
         assert!(sel.quality_bar_note.is_some());
     }
 }
@@ -525,10 +625,15 @@ mod tests {
 fn parse_segment(seg: &Value) -> Option<TranscriptSegment> {
     let start_time = seg["start_time"].as_str()?.to_string();
     let end_time = seg["end_time"].as_str()?.to_string();
-    let text = seg.get("text").or_else(|| seg.get("segment"))
-        .and_then(|v| v.as_str())?.to_string();
+    let text = seg
+        .get("text")
+        .or_else(|| seg.get("segment"))
+        .and_then(|v| v.as_str())?
+        .to_string();
 
-    let relevance_score = seg["relevance_score"].as_f64().unwrap_or(0.75)
+    let relevance_score = seg["relevance_score"]
+        .as_f64()
+        .unwrap_or(0.75)
         .clamp(0.0, 1.0);
 
     let reasoning = seg["reasoning"].as_str().unwrap_or("").to_string();
@@ -545,5 +650,13 @@ fn parse_segment(seg: &Value) -> Option<TranscriptSegment> {
         virality_reasoning: v["virality_reasoning"].as_str().unwrap_or("").to_string(),
     };
 
-    Some(TranscriptSegment { start_time, end_time, text, relevance_score, reasoning, hook_title, virality })
+    Some(TranscriptSegment {
+        start_time,
+        end_time,
+        text,
+        relevance_score,
+        reasoning,
+        hook_title,
+        virality,
+    })
 }

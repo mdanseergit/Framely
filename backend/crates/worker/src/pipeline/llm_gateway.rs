@@ -17,18 +17,102 @@ pub struct ProviderPreset {
 
 pub fn builtin_provider_presets() -> Vec<ProviderPreset> {
     vec![
-        ProviderPreset { id: "openrouter", label: "OpenRouter", kind: "openai_compatible", default_base_url: "https://openrouter.ai/api/v1", default_model: "openrouter/free", requires_key: true },
-        ProviderPreset { id: "openai", label: "OpenAI", kind: "openai_compatible", default_base_url: "https://api.openai.com/v1", default_model: "gpt-4o-mini", requires_key: true },
-        ProviderPreset { id: "anthropic", label: "Anthropic Claude", kind: "anthropic", default_base_url: "https://api.anthropic.com/v1", default_model: "claude-3-5-sonnet-latest", requires_key: true },
-        ProviderPreset { id: "gemini", label: "Google Gemini", kind: "gemini", default_base_url: "https://generativelanguage.googleapis.com/v1beta", default_model: "gemini-3.1-flash-lite", requires_key: true },
-        ProviderPreset { id: "groq", label: "Groq", kind: "openai_compatible", default_base_url: "https://api.groq.com/openai/v1", default_model: "llama-3.3-70b-versatile", requires_key: true },
-        ProviderPreset { id: "deepseek", label: "DeepSeek", kind: "openai_compatible", default_base_url: "https://api.deepseek.com/v1", default_model: "deepseek-chat", requires_key: true },
-        ProviderPreset { id: "mistral", label: "Mistral AI", kind: "openai_compatible", default_base_url: "https://api.mistral.ai/v1", default_model: "mistral-small-latest", requires_key: true },
-        ProviderPreset { id: "together", label: "Together AI", kind: "openai_compatible", default_base_url: "https://api.together.xyz/v1", default_model: "meta-llama/Llama-3.3-70B-Instruct-Turbo", requires_key: true },
-        ProviderPreset { id: "xai", label: "xAI Grok", kind: "openai_compatible", default_base_url: "https://api.x.ai/v1", default_model: "grok-2-latest", requires_key: true },
-        ProviderPreset { id: "ollama", label: "Ollama (Local)", kind: "openai_compatible", default_base_url: "http://127.0.0.1:11434/v1", default_model: "llama3.2", requires_key: false },
-        ProviderPreset { id: "lmstudio", label: "LM Studio / vLLM / llama.cpp", kind: "openai_compatible", default_base_url: "http://127.0.0.1:1234/v1", default_model: "local-model", requires_key: false },
-        ProviderPreset { id: "custom", label: "Custom OpenAI-Compatible", kind: "openai_compatible", default_base_url: "", default_model: "", requires_key: true },
+        ProviderPreset {
+            id: "openrouter",
+            label: "OpenRouter",
+            kind: "openai_compatible",
+            default_base_url: "https://openrouter.ai/api/v1",
+            default_model: "openrouter/free",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "openai",
+            label: "OpenAI",
+            kind: "openai_compatible",
+            default_base_url: "https://api.openai.com/v1",
+            default_model: "gpt-4o-mini",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "anthropic",
+            label: "Anthropic Claude",
+            kind: "anthropic",
+            default_base_url: "https://api.anthropic.com/v1",
+            default_model: "claude-3-5-sonnet-latest",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "gemini",
+            label: "Google Gemini",
+            kind: "gemini",
+            default_base_url: "https://generativelanguage.googleapis.com/v1beta",
+            default_model: "gemini-3.1-flash-lite",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "groq",
+            label: "Groq",
+            kind: "openai_compatible",
+            default_base_url: "https://api.groq.com/openai/v1",
+            default_model: "llama-3.3-70b-versatile",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "deepseek",
+            label: "DeepSeek",
+            kind: "openai_compatible",
+            default_base_url: "https://api.deepseek.com/v1",
+            default_model: "deepseek-chat",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "mistral",
+            label: "Mistral AI",
+            kind: "openai_compatible",
+            default_base_url: "https://api.mistral.ai/v1",
+            default_model: "mistral-small-latest",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "together",
+            label: "Together AI",
+            kind: "openai_compatible",
+            default_base_url: "https://api.together.xyz/v1",
+            default_model: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "xai",
+            label: "xAI Grok",
+            kind: "openai_compatible",
+            default_base_url: "https://api.x.ai/v1",
+            default_model: "grok-2-latest",
+            requires_key: true,
+        },
+        ProviderPreset {
+            id: "ollama",
+            label: "Ollama (Local)",
+            kind: "openai_compatible",
+            default_base_url: "http://127.0.0.1:11434/v1",
+            default_model: "llama3.2",
+            requires_key: false,
+        },
+        ProviderPreset {
+            id: "lmstudio",
+            label: "LM Studio / vLLM / llama.cpp",
+            kind: "openai_compatible",
+            default_base_url: "http://127.0.0.1:1234/v1",
+            default_model: "local-model",
+            requires_key: false,
+        },
+        ProviderPreset {
+            id: "custom",
+            label: "Custom OpenAI-Compatible",
+            kind: "openai_compatible",
+            default_base_url: "",
+            default_model: "",
+            requires_key: true,
+        },
     ]
 }
 
@@ -75,7 +159,9 @@ pub fn redact_secrets(raw: &str, secrets: &[&str]) -> String {
     // Scrub query param `?key=...`
     if let Some(idx) = out.find("?key=") {
         let rest = &out[idx + 5..];
-        let end = rest.find(|c: char| c.is_whitespace() || c == '&' || c == '"').unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '&' || c == '"')
+            .unwrap_or(rest.len());
         let tok = &rest[..end];
         if tok.len() >= 6 {
             out = out.replace(tok, "***REDACTED***");
@@ -101,7 +187,13 @@ pub fn infer_model_capabilities(model_id: &str) -> ModelCapabilities {
     } else {
         32_000
     };
-    let tier = if lower.contains("free") || lower.contains("ollama") || lower.contains("flash-lite") || lower.contains("mini") || lower.contains("haiku") || lower.contains("small") {
+    let tier = if lower.contains("free")
+        || lower.contains("ollama")
+        || lower.contains("flash-lite")
+        || lower.contains("mini")
+        || lower.contains("haiku")
+        || lower.contains("small")
+    {
         "fast_or_free"
     } else {
         "flagship"
@@ -129,16 +221,24 @@ pub fn prompt_cache_key(provider_id: &str, model: &str, system: &str, user: &str
 }
 
 pub async fn fetch_provider_models(cfg: &ProviderConfig) -> Result<Vec<ModelCapabilities>> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()?;
     let base = cfg.base_url.trim_end_matches('/');
 
     match cfg.kind.as_str() {
         "gemini" => {
             let url = format!("{}/models?key={}", base, cfg.api_key.trim());
-            let resp = client.get(&url).send().await.map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
+            let resp =
+                client.get(&url).send().await.map_err(|e| {
+                    anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key]))
+                })?;
             if !resp.status().is_success() {
                 let txt = resp.text().await.unwrap_or_default();
-                bail!("Gemini models HTTP error: {}", redact_secrets(&txt, &[&cfg.api_key]));
+                bail!(
+                    "Gemini models HTTP error: {}",
+                    redact_secrets(&txt, &[&cfg.api_key])
+                );
             }
             let val: Value = resp.json().await?;
             let list = val["models"]
@@ -146,7 +246,11 @@ pub async fn fetch_provider_models(cfg: &ProviderConfig) -> Result<Vec<ModelCapa
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|m| m["name"].as_str().map(|n| n.strip_prefix("models/").unwrap_or(n).to_string()))
+                .filter_map(|m| {
+                    m["name"]
+                        .as_str()
+                        .map(|n| n.strip_prefix("models/").unwrap_or(n).to_string())
+                })
                 .take(80)
                 .map(|id| infer_model_capabilities(&id))
                 .collect();
@@ -163,7 +267,10 @@ pub async fn fetch_provider_models(cfg: &ProviderConfig) -> Result<Vec<ModelCapa
                 .map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
             if !resp.status().is_success() {
                 let txt = resp.text().await.unwrap_or_default();
-                bail!("Anthropic models error: {}", redact_secrets(&txt, &[&cfg.api_key]));
+                bail!(
+                    "Anthropic models error: {}",
+                    redact_secrets(&txt, &[&cfg.api_key])
+                );
             }
             let val: Value = resp.json().await?;
             let list = val["data"]
@@ -189,10 +296,16 @@ pub async fn fetch_provider_models(cfg: &ProviderConfig) -> Result<Vec<ModelCapa
             for (k, v) in &cfg.custom_headers {
                 req = req.header(k.as_str(), v.as_str());
             }
-            let resp = req.send().await.map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
             if !resp.status().is_success() {
                 let txt = resp.text().await.unwrap_or_default();
-                bail!("Provider models HTTP error: {}", redact_secrets(&txt, &[&cfg.api_key]));
+                bail!(
+                    "Provider models HTTP error: {}",
+                    redact_secrets(&txt, &[&cfg.api_key])
+                );
             }
             let val: Value = resp.json().await?;
             let list = val["data"]
@@ -214,12 +327,19 @@ pub async fn complete_text(
     user_prompt: &str,
     json_mode: bool,
 ) -> Result<String> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(90)).build()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(90))
+        .build()?;
     let base = cfg.base_url.trim_end_matches('/');
 
     match cfg.kind.as_str() {
         "gemini" => {
-            let url = format!("{}/models/{}:generateContent?key={}", base, cfg.model, cfg.api_key.trim());
+            let url = format!(
+                "{}/models/{}:generateContent?key={}",
+                base,
+                cfg.model,
+                cfg.api_key.trim()
+            );
             let mut gen_cfg = json!({ "temperature": 0.2, "maxOutputTokens": 4096 });
             if json_mode {
                 gen_cfg["responseMimeType"] = json!("application/json");
@@ -229,7 +349,10 @@ pub async fn complete_text(
                 "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }],
                 "generationConfig": gen_cfg,
             });
-            let resp = client.post(&url).json(&body).send().await.map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
+            let resp =
+                client.post(&url).json(&body).send().await.map_err(|e| {
+                    anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key]))
+                })?;
             if !resp.status().is_success() {
                 let s = resp.status();
                 let t = resp.text().await.unwrap_or_default();
@@ -257,11 +380,18 @@ pub async fn complete_text(
             for (k, v) in &cfg.custom_headers {
                 req = req.header(k.as_str(), v.as_str());
             }
-            let resp = req.send().await.map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
             if !resp.status().is_success() {
                 let s = resp.status();
                 let t = resp.text().await.unwrap_or_default();
-                bail!("Anthropic HTTP {}: {}", s, redact_secrets(&t, &[&cfg.api_key]));
+                bail!(
+                    "Anthropic HTTP {}: {}",
+                    s,
+                    redact_secrets(&t, &[&cfg.api_key])
+                );
             }
             let v: Value = resp.json().await?;
             v.pointer("/content/0/text")
@@ -294,7 +424,10 @@ pub async fn complete_text(
             for (k, v) in &cfg.custom_headers {
                 req = req.header(k.as_str(), v.as_str());
             }
-            let mut resp = req.send().await.map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
+            let mut resp = req
+                .send()
+                .await
+                .map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
             // Some OpenAI-compatible servers reject response_format: json_object -> retry once without it
             if !resp.status().is_success() && json_mode && resp.status().as_u16() == 400 {
                 body.as_object_mut().map(|m| m.remove("response_format"));
@@ -302,7 +435,9 @@ pub async fn complete_text(
                 if !cfg.api_key.trim().is_empty() {
                     req2 = req2.header("Authorization", format!("Bearer {}", cfg.api_key.trim()));
                 }
-                resp = req2.send().await.map_err(|e| anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key])))?;
+                resp = req2.send().await.map_err(|e| {
+                    anyhow::anyhow!(redact_secrets(&e.to_string(), &[&cfg.api_key]))
+                })?;
             }
             if !resp.status().is_success() {
                 let s = resp.status();
@@ -312,7 +447,10 @@ pub async fn complete_text(
             let v: Value = resp.json().await?;
             v.pointer("/choices/0/message/content")
                 .and_then(|x| x.as_str())
-                .or_else(|| v.pointer("/choices/0/message/reasoning").and_then(|x| x.as_str()))
+                .or_else(|| {
+                    v.pointer("/choices/0/message/reasoning")
+                        .and_then(|x| x.as_str())
+                })
                 .map(str::to_string)
                 .context("Empty OpenAI-compatible response")
         }
@@ -328,7 +466,10 @@ pub fn extract_and_validate_json(raw: &str, required_keys: &[&str]) -> Result<Va
         .trim_end_matches("```")
         .trim();
     let s = cleaned.find('{').context("No JSON object found")?;
-    let e = cleaned.rfind('}').map(|i| i + 1).context("Unclosed JSON object")?;
+    let e = cleaned
+        .rfind('}')
+        .map(|i| i + 1)
+        .context("Unclosed JSON object")?;
     let val: Value = serde_json::from_str(&cleaned[s..e]).context("Invalid JSON syntax")?;
     for &k in required_keys {
         if val.get(k).is_none() || val[k].is_null() {
@@ -362,7 +503,10 @@ pub async fn complete_structured_json(
             }
         }
     }
-    bail!("Structured JSON validation failed after repair retries: {}", last_err)
+    bail!(
+        "Structured JSON validation failed after repair retries: {}",
+        last_err
+    )
 }
 
 pub async fn test_provider_connection(cfg: &ProviderConfig) -> ProviderTestResult {
@@ -406,7 +550,10 @@ mod tests {
 
     #[test]
     fn json_extraction_validates_required_keys() {
-        let ok = extract_and_validate_json("```json\n{\"clips\":[1],\"summary\":\"ok\"}\n```", &["clips"]);
+        let ok = extract_and_validate_json(
+            "```json\n{\"clips\":[1],\"summary\":\"ok\"}\n```",
+            &["clips"],
+        );
         assert!(ok.is_ok());
         let bad = extract_and_validate_json("{\"summary\":\"missing clips\"}", &["clips"]);
         assert!(bad.is_err());

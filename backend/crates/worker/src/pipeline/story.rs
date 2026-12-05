@@ -37,14 +37,76 @@ fn is_non_terminal_token(tok: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         clean.as_str(),
-        "a" | "an" | "the" | "to" | "of" | "in" | "for" | "with" | "on" | "at" | "by"
-            | "from" | "as" | "into" | "onto" | "and" | "but" | "or" | "so" | "nor" | "yet"
-            | "because" | "if" | "when" | "while" | "although" | "though" | "unless"
-            | "that" | "which" | "who" | "whose" | "whom" | "where" | "is" | "are" | "was"
-            | "were" | "be" | "been" | "being" | "am" | "will" | "would" | "can" | "could"
-            | "should" | "shall" | "may" | "might" | "must" | "have" | "has" | "had"
-            | "do" | "does" | "did" | "we're" | "they're" | "you're" | "it's" | "that's"
-            | "very" | "quite" | "just" | "about" | "my" | "your" | "their" | "our" | "its"
+        "a" | "an"
+            | "the"
+            | "to"
+            | "of"
+            | "in"
+            | "for"
+            | "with"
+            | "on"
+            | "at"
+            | "by"
+            | "from"
+            | "as"
+            | "into"
+            | "onto"
+            | "and"
+            | "but"
+            | "or"
+            | "so"
+            | "nor"
+            | "yet"
+            | "because"
+            | "if"
+            | "when"
+            | "while"
+            | "although"
+            | "though"
+            | "unless"
+            | "that"
+            | "which"
+            | "who"
+            | "whose"
+            | "whom"
+            | "where"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "be"
+            | "been"
+            | "being"
+            | "am"
+            | "will"
+            | "would"
+            | "can"
+            | "could"
+            | "should"
+            | "shall"
+            | "may"
+            | "might"
+            | "must"
+            | "have"
+            | "has"
+            | "had"
+            | "do"
+            | "does"
+            | "did"
+            | "we're"
+            | "they're"
+            | "you're"
+            | "it's"
+            | "that's"
+            | "very"
+            | "quite"
+            | "just"
+            | "about"
+            | "my"
+            | "your"
+            | "their"
+            | "our"
+            | "its"
     )
 }
 
@@ -52,8 +114,22 @@ fn is_abbreviation(tok: &str) -> bool {
     let low = tok.trim().to_ascii_lowercase();
     matches!(
         low.as_str(),
-        "mr." | "mrs." | "ms." | "dr." | "prof." | "sr." | "jr." | "vs." | "etc."
-            | "e.g." | "i.e." | "fig." | "no." | "st." | "u.s." | "u.k."
+        "mr."
+            | "mrs."
+            | "ms."
+            | "dr."
+            | "prof."
+            | "sr."
+            | "jr."
+            | "vs."
+            | "etc."
+            | "e.g."
+            | "i.e."
+            | "fig."
+            | "no."
+            | "st."
+            | "u.s."
+            | "u.k."
     )
 }
 
@@ -63,8 +139,12 @@ fn has_terminal_punct(tok: &str) -> bool {
         return false;
     }
     let stripped = t.trim_end_matches(|c: char| c == '"' || c == '\'' || c == ')' || c == ']');
-    stripped.ends_with('.') || stripped.ends_with('?') || stripped.ends_with('!')
-        || stripped.ends_with('。') || stripped.ends_with('？') || stripped.ends_with('！')
+    stripped.ends_with('.')
+        || stripped.ends_with('?')
+        || stripped.ends_with('!')
+        || stripped.ends_with('。')
+        || stripped.ends_with('？')
+        || stripped.ends_with('！')
 }
 
 pub fn check_starts_dangling(text: &str) -> bool {
@@ -76,11 +156,39 @@ pub fn check_starts_dangling(text: &str) -> bool {
         .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
     matches!(
         first,
-        "and" | "but" | "or" | "so" | "because" | "then" | "therefore" | "however"
-            | "meanwhile" | "anyway" | "which" | "who" | "whom" | "whose" | "where"
-            | "this" | "that" | "these" | "those" | "it" | "it's" | "its"
-            | "he" | "he's" | "him" | "his" | "she" | "she's" | "her"
-            | "they" | "they're" | "them" | "their"
+        "and"
+            | "but"
+            | "or"
+            | "so"
+            | "because"
+            | "then"
+            | "therefore"
+            | "however"
+            | "meanwhile"
+            | "anyway"
+            | "which"
+            | "who"
+            | "whom"
+            | "whose"
+            | "where"
+            | "this"
+            | "that"
+            | "these"
+            | "those"
+            | "it"
+            | "it's"
+            | "its"
+            | "he"
+            | "he's"
+            | "him"
+            | "his"
+            | "she"
+            | "she's"
+            | "her"
+            | "they"
+            | "they're"
+            | "them"
+            | "their"
     )
 }
 
@@ -113,8 +221,23 @@ fn check_is_filler_only(text: &str) -> bool {
         return tokens.iter().all(|t| {
             matches!(
                 t.as_str(),
-                "uh" | "um" | "er" | "ah" | "oh" | "ok" | "okay" | "yeah" | "yes"
-                    | "no" | "right" | "so" | "well" | "like" | "you" | "know" | "mhm" | "hmm"
+                "uh" | "um"
+                    | "er"
+                    | "ah"
+                    | "oh"
+                    | "ok"
+                    | "okay"
+                    | "yeah"
+                    | "yes"
+                    | "no"
+                    | "right"
+                    | "so"
+                    | "well"
+                    | "like"
+                    | "you"
+                    | "know"
+                    | "mhm"
+                    | "hmm"
             )
         });
     }
@@ -128,9 +251,23 @@ fn check_is_question(text: &str) -> bool {
     }
     let lower = t.to_ascii_lowercase();
     let starters = [
-        "why ", "how ", "what ", "when ", "where ", "who ", "which ",
-        "do you ", "did you ", "can you ", "could you ", "is it ", "is there ",
-        "are there ", "have you ", "would you ", "should we ",
+        "why ",
+        "how ",
+        "what ",
+        "when ",
+        "where ",
+        "who ",
+        "which ",
+        "do you ",
+        "did you ",
+        "can you ",
+        "could you ",
+        "is it ",
+        "is there ",
+        "are there ",
+        "have you ",
+        "would you ",
+        "should we ",
     ];
     let wc = t.split_whitespace().count();
     wc <= 26 && starters.iter().any(|s| lower.starts_with(s))
@@ -215,7 +352,7 @@ pub fn build_sentences(words: &[DeepgramWord]) -> Vec<SentenceUnit> {
             + if is_question { 0.25 } else { 0.0 }
             + if exclaim { 0.20 } else { 0.0 }
             + if has_digits { 0.12 } else { 0.0 })
-            .clamp(0.1, 1.5);
+        .clamp(0.1, 1.5);
 
         let idx = out.len();
         out.push(SentenceUnit {
@@ -238,7 +375,10 @@ pub fn build_sentences(words: &[DeepgramWord]) -> Vec<SentenceUnit> {
     };
 
     for i in 0..words.len() {
-        let cur_tok = words[i].punctuated_word.as_deref().unwrap_or(&words[i].word);
+        let cur_tok = words[i]
+            .punctuated_word
+            .as_deref()
+            .unwrap_or(&words[i].word);
         let sent_len = i - cur_start_idx + 1;
         let gap_ms = if i + 1 < words.len() {
             ((words[i + 1].start - words[i].end).max(0.0) * 1000.0).round() as u32
@@ -250,12 +390,24 @@ pub fn build_sentences(words: &[DeepgramWord]) -> Vec<SentenceUnit> {
             && words[i + 1].speaker.is_some()
             && words[i].speaker != words[i + 1].speaker;
 
-        let next_opener = words.get(i + 1).map(|nw| {
-            matches!(
-                nw.word.to_ascii_lowercase().as_str(),
-                "so" | "now" | "okay" | "well" | "actually" | "however" | "first" | "second" | "why" | "how" | "what"
-            )
-        }).unwrap_or(false);
+        let next_opener = words
+            .get(i + 1)
+            .map(|nw| {
+                matches!(
+                    nw.word.to_ascii_lowercase().as_str(),
+                    "so" | "now"
+                        | "okay"
+                        | "well"
+                        | "actually"
+                        | "however"
+                        | "first"
+                        | "second"
+                        | "why"
+                        | "how"
+                        | "what"
+                )
+            })
+            .unwrap_or(false);
 
         let split_here = if is_punctuated {
             (has_terminal_punct(cur_tok) && sent_len >= 2)
@@ -285,7 +437,11 @@ pub struct SilenceSpan {
 }
 
 /// Detect real silence/VAD gaps on an audio or video slice via ffmpeg `silencedetect`.
-pub async fn detect_silence_intervals(media_path: &Path, noise_db: f64, min_dur: f64) -> Vec<SilenceSpan> {
+pub async fn detect_silence_intervals(
+    media_path: &Path,
+    noise_db: f64,
+    min_dur: f64,
+) -> Vec<SilenceSpan> {
     let filter = format!("silencedetect=noise={}dB:d={:.2}", noise_db, min_dur);
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(20),
@@ -310,13 +466,28 @@ pub async fn detect_silence_intervals(media_path: &Path, noise_db: f64, min_dur:
         let mut cur_start: Option<f64> = None;
         for line in stderr.lines() {
             if let Some(rest) = line.split("silence_start:").nth(1) {
-                if let Ok(val) = rest.trim().split_whitespace().next().unwrap_or("").parse::<f64>() {
+                if let Ok(val) = rest
+                    .trim()
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .parse::<f64>()
+                {
                     cur_start = Some(val);
                 }
             } else if let Some(rest) = line.split("silence_end:").nth(1) {
-                if let Ok(end_val) = rest.trim().split_whitespace().next().unwrap_or("").parse::<f64>() {
+                if let Ok(end_val) = rest
+                    .trim()
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .parse::<f64>()
+                {
                     let s = cur_start.take().unwrap_or((end_val - min_dur).max(0.0));
-                    spans.push(SilenceSpan { start: s, end: end_val });
+                    spans.push(SilenceSpan {
+                        start: s,
+                        end: end_val,
+                    });
                 }
             }
         }
@@ -403,11 +574,19 @@ fn snap_bounds_with_neighbors(
         }
         if s > w.start + 0.02 && s < w.end - 0.02 {
             let shifted = (w.start - 0.08).max(min_allowed_s);
-            s = if shifted < w.end - 0.02 { shifted } else { w.end + 0.02 };
+            s = if shifted < w.end - 0.02 {
+                shifted
+            } else {
+                w.end + 0.02
+            };
         }
         if e > w.start + 0.02 && e < w.end - 0.02 {
             let shifted = (w.end + 0.25).min(max_allowed_e);
-            e = if shifted > w.start + 0.02 { shifted } else { w.start - 0.02 };
+            e = if shifted > w.start + 0.02 {
+                shifted
+            } else {
+                w.start - 0.02
+            };
         }
     }
 
@@ -459,7 +638,8 @@ pub async fn refine_clip_boundaries_on_audio(
     let pad_after = 6.5;
     let slice_abs_start = (proposed_start - pad_before).max(0.0);
     let local_ss = (slice_abs_start - pad_slice_start).max(0.0);
-    let slice_dur = (proposed_start - slice_abs_start) + (proposed_end - proposed_start) + pad_after;
+    let slice_dur =
+        (proposed_start - slice_abs_start) + (proposed_end - proposed_start) + pad_after;
 
     let wav_path = temp_dir.join(format!("refine_{}.wav", uuid::Uuid::new_v4().simple()));
     let extract = tokio::process::Command::new("ffmpeg")
@@ -487,7 +667,12 @@ pub async fn refine_clip_boundaries_on_audio(
     let mut silences = Vec::new();
     let mut used_whisper = false;
 
-    if extract.as_ref().map(|o| o.status.success()).unwrap_or(false) && wav_path.exists() {
+    if extract
+        .as_ref()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+        && wav_path.exists()
+    {
         silences = detect_silence_intervals(&wav_path, -32.0, 0.16)
             .await
             .into_iter()
@@ -511,7 +696,10 @@ pub async fn refine_clip_boundaries_on_audio(
         }
         let _ = tokio::fs::remove_file(&wav_path).await;
     } else {
-        warn!("Could not extract WAV slice for Whisper refinement on {}", media_path.display());
+        warn!(
+            "Could not extract WAV slice for Whisper refinement on {}",
+            media_path.display()
+        );
     }
 
     let sentences = build_sentences(&words);
@@ -529,7 +717,12 @@ pub async fn refine_clip_boundaries_on_audio(
     );
     info!(
         "Refined clip bounds [{:.2}..{:.2}] -> [{:.2}..{:.2}] (whisper={}, sents={})",
-        proposed_start, proposed_end, snapped_s, snapped_e, used_whisper, sentences.len()
+        proposed_start,
+        proposed_end,
+        snapped_s,
+        snapped_e,
+        used_whisper,
+        sentences.len()
     );
 
     Ok(RefinedClipAudio {
@@ -626,8 +819,16 @@ fn select_refined_sentence_bounds(
                 && !last_word_non_terminal(s)
         })
         .min_by(|a, b| {
-            let a_eof_pen = if a.word_end_idx >= words.len() { 4.0 } else { 0.0 };
-            let b_eof_pen = if b.word_end_idx >= words.len() { 4.0 } else { 0.0 };
+            let a_eof_pen = if a.word_end_idx >= words.len() {
+                4.0
+            } else {
+                0.0
+            };
+            let b_eof_pen = if b.word_end_idx >= words.len() {
+                4.0
+            } else {
+                0.0
+            };
             ((a.end - proposed_end).abs() + a_eof_pen)
                 .partial_cmp(&((b.end - proposed_end).abs() + b_eof_pen))
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -639,9 +840,7 @@ fn select_refined_sentence_bounds(
     } else if let Some(ls) = sentences
         .iter()
         .filter(|s| {
-            s.end >= best_start + 12.0
-                && s.word_end_idx < words.len()
-                && !last_word_non_terminal(s)
+            s.end >= best_start + 12.0 && s.word_end_idx < words.len() && !last_word_non_terminal(s)
         })
         .min_by(|a, b| {
             (a.end - proposed_end)
@@ -722,14 +921,74 @@ pub struct VideoDigest {
 fn is_stopword(w: &str) -> bool {
     matches!(
         w,
-        "the" | "and" | "for" | "that" | "this" | "with" | "you" | "are" | "was" | "were"
-            | "have" | "has" | "had" | "not" | "but" | "from" | "they" | "their" | "what"
-            | "when" | "where" | "which" | "who" | "will" | "would" | "could" | "should"
-            | "there" | "here" | "just" | "like" | "about" | "your" | "our" | "its" | "it's"
-            | "can" | "all" | "one" | "two" | "more" | "very" | "much" | "some" | "into"
-            | "than" | "then" | "now" | "how" | "why" | "going" | "gonna" | "really"
-            | "kind" | "thing" | "things" | "know" | "think" | "yeah" | "okay" | "well"
-            | "right" | "so" | "actually" | "basically" | "also" | "make" | "get"
+        "the"
+            | "and"
+            | "for"
+            | "that"
+            | "this"
+            | "with"
+            | "you"
+            | "are"
+            | "was"
+            | "were"
+            | "have"
+            | "has"
+            | "had"
+            | "not"
+            | "but"
+            | "from"
+            | "they"
+            | "their"
+            | "what"
+            | "when"
+            | "where"
+            | "which"
+            | "who"
+            | "will"
+            | "would"
+            | "could"
+            | "should"
+            | "there"
+            | "here"
+            | "just"
+            | "like"
+            | "about"
+            | "your"
+            | "our"
+            | "its"
+            | "it's"
+            | "can"
+            | "all"
+            | "one"
+            | "two"
+            | "more"
+            | "very"
+            | "much"
+            | "some"
+            | "into"
+            | "than"
+            | "then"
+            | "now"
+            | "how"
+            | "why"
+            | "going"
+            | "gonna"
+            | "really"
+            | "kind"
+            | "thing"
+            | "things"
+            | "know"
+            | "think"
+            | "yeah"
+            | "okay"
+            | "well"
+            | "right"
+            | "so"
+            | "actually"
+            | "basically"
+            | "also"
+            | "make"
+            | "get"
     )
 }
 
@@ -748,26 +1007,68 @@ fn detect_exclusion_zones(sentences: &[SentenceUnit], total_dur: f64) -> Vec<Exc
     }
 
     let intro_phrases = [
-        "welcome back", "welcome to", "hello everyone", "hey guys", "hi everyone",
-        "in this video", "today we're going", "today i want to", "before we get started",
-        "before we start", "my name is", "good morning", "what's up guys",
+        "welcome back",
+        "welcome to",
+        "hello everyone",
+        "hey guys",
+        "hi everyone",
+        "in this video",
+        "today we're going",
+        "today i want to",
+        "before we get started",
+        "before we start",
+        "my name is",
+        "good morning",
+        "what's up guys",
     ];
     let sponsor_phrases = [
-        "sponsored by", "sponsor of today", "today's video is brought to you", "brought to you by",
-        "this video is sponsored", "promo code", "discount code", "use code", "check out the link",
-        "link in the description", "first link in", "free trial", "get 20% off", "get 10% off",
-        "nordvpn", "squarespace", "surfshark", "betterhelp", "brilliant.org", "incogni", "ridge wallet",
-        "quick word from our sponsor", "shoutout to today's sponsor",
+        "sponsored by",
+        "sponsor of today",
+        "today's video is brought to you",
+        "brought to you by",
+        "this video is sponsored",
+        "promo code",
+        "discount code",
+        "use code",
+        "check out the link",
+        "link in the description",
+        "first link in",
+        "free trial",
+        "get 20% off",
+        "get 10% off",
+        "nordvpn",
+        "squarespace",
+        "surfshark",
+        "betterhelp",
+        "brilliant.org",
+        "incogni",
+        "ridge wallet",
+        "quick word from our sponsor",
+        "shoutout to today's sponsor",
     ];
     let housekeeping_phrases = [
-        "like and subscribe", "hit the subscribe", "smash that like", "hit the bell",
-        "turn on notifications", "comment down below", "leave a comment below",
-        "thanks for watching", "thank you so much for watching", "see you in the next",
-        "support us on patreon", "join our discord", "subscribe to the channel",
+        "like and subscribe",
+        "hit the subscribe",
+        "smash that like",
+        "hit the bell",
+        "turn on notifications",
+        "comment down below",
+        "leave a comment below",
+        "thanks for watching",
+        "thank you so much for watching",
+        "see you in the next",
+        "support us on patreon",
+        "join our discord",
+        "subscribe to the channel",
     ];
     let outro_phrases = [
-        "thanks for watching", "see you guys next time", "see you in the next video",
-        "until next time", "that's all for today", "catch you in the next", "bye everyone",
+        "thanks for watching",
+        "see you guys next time",
+        "see you in the next video",
+        "until next time",
+        "that's all for today",
+        "catch you in the next",
+        "bye everyone",
     ];
 
     let mut i = 0usize;
@@ -795,7 +1096,9 @@ fn detect_exclusion_zones(sentences: &[SentenceUnit], total_dur: f64) -> Vec<Exc
                     || next_low.contains("back to the video");
                 if continues_ad {
                     end_i += 1;
-                    if next_low.contains("back to the video") || next_low.contains("now let's get back") {
+                    if next_low.contains("back to the video")
+                        || next_low.contains("now let's get back")
+                    {
                         break;
                     }
                 } else {
@@ -829,7 +1132,9 @@ fn detect_exclusion_zones(sentences: &[SentenceUnit], total_dur: f64) -> Vec<Exc
         }
 
         // 3. Position-prior Channel Intro (first 45s)
-        if (s.start <= 45.0 || i < 4) && (intro_phrases.iter().any(|p| low.contains(p)) || s.is_filler_only) {
+        if (s.start <= 45.0 || i < 4)
+            && (intro_phrases.iter().any(|p| low.contains(p)) || s.is_filler_only)
+        {
             zones.push(ExclusionZone {
                 start_sentence_idx: i,
                 end_sentence_idx: i,
@@ -843,7 +1148,9 @@ fn detect_exclusion_zones(sentences: &[SentenceUnit], total_dur: f64) -> Vec<Exc
         }
 
         // 4. Position-prior Sign-Off Outro (last 60s)
-        if (total_dur > 90.0 && s.end >= total_dur - 60.0) && outro_phrases.iter().any(|p| low.contains(p)) {
+        if (total_dur > 90.0 && s.end >= total_dur - 60.0)
+            && outro_phrases.iter().any(|p| low.contains(p))
+        {
             zones.push(ExclusionZone {
                 start_sentence_idx: i,
                 end_sentence_idx: total - 1,
@@ -879,7 +1186,10 @@ pub fn is_sentence_excluded(idx: usize, digest: &VideoDigest) -> bool {
         .any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx)
 }
 
-fn cosine_sim_sets(a: &std::collections::HashMap<String, usize>, b: &std::collections::HashMap<String, usize>) -> f64 {
+fn cosine_sim_sets(
+    a: &std::collections::HashMap<String, usize>,
+    b: &std::collections::HashMap<String, usize>,
+) -> f64 {
     if a.is_empty() || b.is_empty() {
         return 0.0;
     }
@@ -901,10 +1211,17 @@ fn cosine_sim_sets(a: &std::collections::HashMap<String, usize>, b: &std::collec
     dot / (na.sqrt() * nb.sqrt())
 }
 
-fn extract_top_keyphrases(sentences: &[SentenceUnit], digest_exclusions: &[ExclusionZone], max_k: usize) -> Vec<String> {
+fn extract_top_keyphrases(
+    sentences: &[SentenceUnit],
+    digest_exclusions: &[ExclusionZone],
+    max_k: usize,
+) -> Vec<String> {
     let mut freq: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (idx, s) in sentences.iter().enumerate() {
-        if digest_exclusions.iter().any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx) {
+        if digest_exclusions
+            .iter()
+            .any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx)
+        {
             continue;
         }
         let toks = content_tokens(&s.text);
@@ -925,13 +1242,18 @@ fn extract_top_keyphrases(sentences: &[SentenceUnit], digest_exclusions: &[Exclu
 
 /// Build a structured Whole-Video Digest (Zero-Key deterministic: TextTiling chapters,
 /// keyphrases, speaker share stats, and sponsor/intro/outro exclusion zones).
-pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_title: Option<&str>) -> VideoDigest {
+pub fn build_video_digest(
+    sentences: &[SentenceUnit],
+    total_dur: f64,
+    source_title: Option<&str>,
+) -> VideoDigest {
     let dur = total_dur.max(sentences.last().map(|s| s.end).unwrap_or(60.0));
     let exclusion_zones = detect_exclusion_zones(sentences, dur);
     let keyphrases = extract_top_keyphrases(sentences, &exclusion_zones, 10);
 
     // Speaker statistics
-    let mut spk_map: std::collections::HashMap<i32, (usize, f64)> = std::collections::HashMap::new();
+    let mut spk_map: std::collections::HashMap<i32, (usize, f64)> =
+        std::collections::HashMap::new();
     let mut tot_talk = 0.0f64;
     for s in sentences {
         let d = (s.end - s.start).max(0.2);
@@ -946,7 +1268,11 @@ pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_tit
             speaker_id: format!("Speaker {}", id + 1),
             sentence_count: cnt,
             talk_seconds: (sec * 10.0).round() / 10.0,
-            share_pct: if tot_talk > 0.0 { ((sec / tot_talk) * 1000.0).round() / 10.0 } else { 100.0 },
+            share_pct: if tot_talk > 0.0 {
+                ((sec / tot_talk) * 1000.0).round() / 10.0
+            } else {
+                100.0
+            },
         })
         .collect();
     speakers.sort_by(|a, b| b.sentence_count.cmp(&a.sentence_count));
@@ -1009,7 +1335,11 @@ pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_tit
         let summary_sent = sentences[start_idx..=end_idx]
             .iter()
             .filter(|s| !s.is_filler_only && !s.starts_dangling)
-            .max_by(|a, b| a.energy.partial_cmp(&b.energy).unwrap_or(std::cmp::Ordering::Equal))
+            .max_by(|a, b| {
+                a.energy
+                    .partial_cmp(&b.energy)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .map(|s| s.text.clone())
             .unwrap_or_else(|| sentences[start_idx].text.clone());
 
@@ -1027,8 +1357,10 @@ pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_tit
     }
 
     // Tone inference
-    let q_ratio = sentences.iter().filter(|s| s.is_question).count() as f64 / sentences.len().max(1) as f64;
-    let avg_energy = sentences.iter().map(|s| s.energy).sum::<f64>() / sentences.len().max(1) as f64;
+    let q_ratio =
+        sentences.iter().filter(|s| s.is_question).count() as f64 / sentences.len().max(1) as f64;
+    let avg_energy =
+        sentences.iter().map(|s| s.energy).sum::<f64>() / sentences.len().max(1) as f64;
     let tone = if avg_energy > 0.85 {
         "high_energy"
     } else if speakers.len() > 1 && q_ratio > 0.12 {
@@ -1043,10 +1375,17 @@ pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_tit
     let mut key_claims = Vec::new();
     let mut memorable_moments = Vec::new();
     for (idx, s) in sentences.iter().enumerate() {
-        if exclusion_zones.iter().any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx) {
+        if exclusion_zones
+            .iter()
+            .any(|z| idx >= z.start_sentence_idx && idx <= z.end_sentence_idx)
+        {
             continue;
         }
-        if !s.starts_dangling && !s.ends_incomplete && s.text.chars().any(|c| c.is_ascii_digit()) && key_claims.len() < 5 {
+        if !s.starts_dangling
+            && !s.ends_incomplete
+            && s.text.chars().any(|c| c.is_ascii_digit())
+            && key_claims.len() < 5
+        {
             key_claims.push(format!("[{}] {}", s.id, s.text));
         }
         if !s.starts_dangling && s.energy >= 0.78 && memorable_moments.len() < 5 {
@@ -1055,8 +1394,25 @@ pub fn build_video_digest(sentences: &[SentenceUnit], total_dur: f64, source_tit
     }
 
     let thesis = match source_title {
-        Some(t) if !t.trim().is_empty() => format!("{} — Focus: {}", t.trim(), keyphrases.iter().take(4).cloned().collect::<Vec<_>>().join(", ")),
-        _ => format!("Core topics: {}", keyphrases.iter().take(5).cloned().collect::<Vec<_>>().join(", ")),
+        Some(t) if !t.trim().is_empty() => format!(
+            "{} — Focus: {}",
+            t.trim(),
+            keyphrases
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => format!(
+            "Core topics: {}",
+            keyphrases
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     };
 
     VideoDigest {
@@ -1146,9 +1502,9 @@ fn format_mmss(secs: f64) -> String {
 fn contains_hook_signal(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
     let kws = [
-        "why ", "how ", "secret", "never ", "mistake", "truth", "surpris",
-        "worst", "best", "stop ", "actually", "nobody", "problem", "solution",
-        "reason", "failed", "saved", "learned", "changed", "huge", "million", "percent",
+        "why ", "how ", "secret", "never ", "mistake", "truth", "surpris", "worst", "best",
+        "stop ", "actually", "nobody", "problem", "solution", "reason", "failed", "saved",
+        "learned", "changed", "huge", "million", "percent",
     ];
     text.contains('?')
         || text.contains('!')
@@ -1159,9 +1515,25 @@ fn contains_hook_signal(text: &str) -> bool {
 fn is_payoff_signal(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
     let kws = [
-        "because ", "so that", "result", "worked", "fixed", "solved", "means",
-        "takeaway", "lesson", "saved", "that's why", "which means", "proved",
-        "ultimately", "finally", "key ", "actually", "answer", "turns out",
+        "because ",
+        "so that",
+        "result",
+        "worked",
+        "fixed",
+        "solved",
+        "means",
+        "takeaway",
+        "lesson",
+        "saved",
+        "that's why",
+        "which means",
+        "proved",
+        "ultimately",
+        "finally",
+        "key ",
+        "actually",
+        "answer",
+        "turns out",
     ];
     !check_ends_incomplete(text)
         && (kws.iter().any(|k| low.contains(k))
@@ -1176,7 +1548,15 @@ pub fn extract_clean_title(primary_sentence: &str, keyphrases: &[String]) -> Str
         .trim_end_matches(|c: char| c == '.' || c == ',' || c == ';');
     // Strip weak conversational filler prefixes if present
     let stripped = [
-        "well, ", "so, ", "okay, ", "look, ", "honestly, ", "basically, ", "you know, ", "and ", "but ",
+        "well, ",
+        "so, ",
+        "okay, ",
+        "look, ",
+        "honestly, ",
+        "basically, ",
+        "you know, ",
+        "and ",
+        "but ",
     ]
     .iter()
     .fold(clean.to_string(), |acc, p| {
@@ -1220,7 +1600,12 @@ pub fn extract_clean_title(primary_sentence: &str, keyphrases: &[String]) -> Str
     }
 
     if !keyphrases.is_empty() {
-        let kp = keyphrases.iter().take(2).cloned().collect::<Vec<_>>().join(" — ");
+        let kp = keyphrases
+            .iter()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" — ");
         if kp.len() >= 8 {
             return kp.chars().take(58).collect();
         }
@@ -1232,11 +1617,22 @@ fn build_hook_alternatives(sents: &[SentenceUnit], digest: &VideoDigest) -> Hook
     let mut scored: Vec<(f64, usize)> = sents
         .iter()
         .enumerate()
-        .filter(|(_, s)| !s.is_filler_only && !s.starts_dangling && !s.ends_incomplete && s.text.split_whitespace().count() >= 4)
+        .filter(|(_, s)| {
+            !s.is_filler_only
+                && !s.starts_dangling
+                && !s.ends_incomplete
+                && s.text.split_whitespace().count() >= 4
+        })
         .map(|(idx, s)| {
             let wc = s.text.split_whitespace().count();
             let len_bonus = if (5..=16).contains(&wc) { 18.0 } else { 8.0 };
-            let sig = if s.is_question { 24.0 } else if contains_hook_signal(&s.text) { 18.0 } else { 6.0 };
+            let sig = if s.is_question {
+                24.0
+            } else if contains_hook_signal(&s.text) {
+                18.0
+            } else {
+                6.0
+            };
             let sc = sig + len_bonus + s.energy * 12.0 + if idx == 0 { 6.0 } else { 0.0 };
             (sc, idx)
         })
@@ -1249,7 +1645,10 @@ fn build_hook_alternatives(sents: &[SentenceUnit], digest: &VideoDigest) -> Hook
 
     let technique = if best_idx == 0 && contains_hook_signal(&first_sent.text) {
         "first_line"
-    } else if best_idx > 0 && best_sent.text.split_whitespace().count() <= 16 && !best_sent.starts_dangling {
+    } else if best_idx > 0
+        && best_sent.text.split_whitespace().count() <= 16
+        && !best_sent.starts_dangling
+    {
         "cold_open"
     } else {
         "hook_card"
@@ -1335,7 +1734,11 @@ pub fn assemble_blueprint(
         });
     }
 
-    let full_text = slice.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+    let full_text = slice
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
     let title = custom_title.unwrap_or_else(|| extract_clean_title(&hook.text, &digest.keyphrases));
 
     let chapter_id = digest
@@ -1384,7 +1787,11 @@ pub fn assemble_blueprint(
 
 /// STEP N5: Deterministic Rule-Based Critic Gate + Quality & Signal Scoring.
 /// Any fatal flaw sets `critic_passed = false` so broken boundaries or sponsor reads never slip through.
-pub fn critique_blueprint(bp: &mut ShortBlueprint, sentences: &[SentenceUnit], digest: &VideoDigest) {
+pub fn critique_blueprint(
+    bp: &mut ShortBlueprint,
+    sentences: &[SentenceUnit],
+    digest: &VideoDigest,
+) {
     let mut flaws = Vec::new();
     let s_idx = bp.start_sentence_idx;
     let e_idx = bp.end_sentence_idx;
@@ -1419,7 +1826,10 @@ pub fn critique_blueprint(bp: &mut ShortBlueprint, sentences: &[SentenceUnit], d
         flaws.push("out_of_duration_bounds".into());
     }
 
-    let total_words: usize = slice.iter().map(|s| s.text.split_whitespace().count()).sum();
+    let total_words: usize = slice
+        .iter()
+        .map(|s| s.text.split_whitespace().count())
+        .sum();
     if total_words < 28 {
         flaws.push("too_thin_no_substance".into());
     }
@@ -1429,8 +1839,14 @@ pub fn critique_blueprint(bp: &mut ShortBlueprint, sentences: &[SentenceUnit], d
         flaws.push("missing_payoff".into());
     }
 
-    let hook_strong = contains_hook_signal(&bp.hook.text) || bp.hook.technique != "first_line" || first.energy >= 0.72;
-    if !hook_strong && slice.iter().all(|s| !contains_hook_signal(&s.text) && s.energy < 0.72) {
+    let hook_strong = contains_hook_signal(&bp.hook.text)
+        || bp.hook.technique != "first_line"
+        || first.energy >= 0.72;
+    if !hook_strong
+        && slice
+            .iter()
+            .all(|s| !contains_hook_signal(&s.text) && s.energy < 0.72)
+    {
         flaws.push("weak_hook".into());
     }
 
@@ -1443,13 +1859,38 @@ pub fn critique_blueprint(bp: &mut ShortBlueprint, sentences: &[SentenceUnit], d
     } else {
         74
     };
-    let self_sc = if first.starts_dangling || first.is_filler_only { 40 } else { 88 };
-    let arc_sc = if slice.len() >= 3 && has_payoff { 92 } else if slice.len() >= 2 { 78 } else { 52 };
-    let emo_sc = ((avg_energy * 72.0) + if slice.iter().any(|s| s.is_question) { 16.0 } else { 4.0 }).clamp(40.0, 96.0) as i32;
-    let share_sc = if slice.iter().any(|s| contains_hook_signal(&s.text)) { 84 } else { 66 };
-    let clean_sc = if !first.starts_dangling && !last.ends_incomplete { 96 } else { 42 };
+    let self_sc = if first.starts_dangling || first.is_filler_only {
+        40
+    } else {
+        88
+    };
+    let arc_sc = if slice.len() >= 3 && has_payoff {
+        92
+    } else if slice.len() >= 2 {
+        78
+    } else {
+        52
+    };
+    let emo_sc = ((avg_energy * 72.0)
+        + if slice.iter().any(|s| s.is_question) {
+            16.0
+        } else {
+            4.0
+        })
+    .clamp(40.0, 96.0) as i32;
+    let share_sc = if slice.iter().any(|s| contains_hook_signal(&s.text)) {
+        84
+    } else {
+        66
+    };
+    let clean_sc = if !first.starts_dangling && !last.ends_incomplete {
+        96
+    } else {
+        42
+    };
 
-    let mut overall = ((hook_sc + self_sc + arc_sc + emo_sc + share_sc + clean_sc) / 6).clamp(25, 98);
+    let mut overall =
+        ((hook_sc + self_sc + arc_sc + emo_sc + share_sc + clean_sc) / 6).clamp(25, 98);
     if !flaws.is_empty() {
         overall = overall.min(48);
     }
@@ -1487,15 +1928,32 @@ pub fn generate_story_candidates(
         }
         let low = s.text.to_ascii_lowercase();
         let why_and_weight = if s.is_question {
-            Some(("Opens with an engaging question that resolves inside the clip.", 3.0))
+            Some((
+                "Opens with an engaging question that resolves inside the clip.",
+                3.0,
+            ))
         } else if s.text.chars().any(|c| c.is_ascii_digit()) && contains_hook_signal(&s.text) {
-            Some(("Backed by specific numbers and a concrete claim + takeaway.", 2.8))
-        } else if low.contains("because ") || low.contains("mistake") || low.contains("secret") || low.contains("never ") || low.contains("truth") {
-            Some(("Surprising claim paired with direct reasoning and payoff.", 2.6))
+            Some((
+                "Backed by specific numbers and a concrete claim + takeaway.",
+                2.8,
+            ))
+        } else if low.contains("because ")
+            || low.contains("mistake")
+            || low.contains("secret")
+            || low.contains("never ")
+            || low.contains("truth")
+        {
+            Some((
+                "Surprising claim paired with direct reasoning and payoff.",
+                2.6,
+            ))
         } else if s.energy >= 0.78 && !s.starts_dangling {
             Some(("High vocal energy peak with a clear standalone point.", 2.2))
         } else if !s.starts_dangling && s.text.split_whitespace().count() >= 8 {
-            Some(("Self-contained complete explanation with clean story arc.", 1.5))
+            Some((
+                "Self-contained complete explanation with clean story arc.",
+                1.5,
+            ))
         } else {
             None
         };
@@ -1527,7 +1985,9 @@ pub fn generate_story_candidates(
             s_idx -= 1;
             back_steps += 1;
         }
-        while s_idx < anchor_idx && (sentences[s_idx].is_filler_only || is_sentence_excluded(s_idx, digest)) {
+        while s_idx < anchor_idx
+            && (sentences[s_idx].is_filler_only || is_sentence_excluded(s_idx, digest))
+        {
             s_idx += 1;
         }
         if sentences[s_idx].starts_dangling || is_sentence_excluded(s_idx, digest) {
@@ -1550,7 +2010,10 @@ pub fn generate_story_candidates(
             }
             e_idx = next_i;
             let cur_dur = sentences[e_idx].end - sentences[s_idx].start;
-            if cur_dur >= 24.0 && !sentences[e_idx].ends_incomplete && is_payoff_signal(&sentences[e_idx].text) {
+            if cur_dur >= 24.0
+                && !sentences[e_idx].ends_incomplete
+                && is_payoff_signal(&sentences[e_idx].text)
+            {
                 break;
             }
             if cur_dur >= 36.0 && !sentences[e_idx].ends_incomplete {
@@ -1597,7 +2060,11 @@ pub fn select_story_blueprints(
     } else if allow_relaxed {
         candidates
             .iter()
-            .filter(|b| !b.fatal_flaws.iter().any(|f| f == "sponsor_or_housekeeping_overlap" || f == "mid_thought_end"))
+            .filter(|b| {
+                !b.fatal_flaws
+                    .iter()
+                    .any(|f| f == "sponsor_or_housekeeping_overlap" || f == "mid_thought_end")
+            })
             .cloned()
             .collect()
     } else {
@@ -1685,14 +2152,27 @@ pub fn validate_and_ground_agent_blueprints(
 
     let mut out = Vec::new();
     for (i, sub) in subs.iter().enumerate() {
-        let &s_idx = id_map
-            .get(sub.start_sentence_id.trim())
-            .ok_or_else(|| format!("Item #{}: unknown start_sentence_id '{}'", i + 1, sub.start_sentence_id))?;
-        let &e_idx = id_map
-            .get(sub.end_sentence_id.trim())
-            .ok_or_else(|| format!("Item #{}: unknown end_sentence_id '{}'", i + 1, sub.end_sentence_id))?;
+        let &s_idx = id_map.get(sub.start_sentence_id.trim()).ok_or_else(|| {
+            format!(
+                "Item #{}: unknown start_sentence_id '{}'",
+                i + 1,
+                sub.start_sentence_id
+            )
+        })?;
+        let &e_idx = id_map.get(sub.end_sentence_id.trim()).ok_or_else(|| {
+            format!(
+                "Item #{}: unknown end_sentence_id '{}'",
+                i + 1,
+                sub.end_sentence_id
+            )
+        })?;
         if s_idx > e_idx {
-            return Err(format!("Item #{}: start_sentence_id '{}' comes after end_sentence_id '{}'", i + 1, sub.start_sentence_id, sub.end_sentence_id));
+            return Err(format!(
+                "Item #{}: start_sentence_id '{}' comes after end_sentence_id '{}'",
+                i + 1,
+                sub.start_sentence_id,
+                sub.end_sentence_id
+            ));
         }
 
         let why = sub
@@ -1721,7 +2201,10 @@ pub fn validate_and_ground_agent_blueprints(
         if !bp.critic_passed {
             return Err(format!(
                 "Item #{} ({}..{}) failed story critic: {:?}. Fix boundaries or drop.",
-                i + 1, sub.start_sentence_id, sub.end_sentence_id, bp.fatal_flaws
+                i + 1,
+                sub.start_sentence_id,
+                sub.end_sentence_id,
+                bp.fatal_flaws
             ));
         }
         out.push(bp);
@@ -1800,14 +2283,30 @@ mod tests {
             mk_word("Wait", Some("Wait."), 2.80, 3.20, None),
         ];
         let silences = vec![
-            SilenceSpan { start: 0.50, end: 0.96 },
-            SilenceSpan { start: 2.05, end: 2.75 },
+            SilenceSpan {
+                start: 0.50,
+                end: 0.96,
+            },
+            SilenceSpan {
+                start: 2.05,
+                end: 2.75,
+            },
         ];
         // Intentionally propose bounds inside word centers (1.20 inside "Hello", 1.70 inside "world.")
         let (s, e) = snap_bounds_to_silence_and_words(1.20, 1.70, &words, &silences, 5.0);
         for w in &words {
-            assert!(!(s > w.start + 0.02 && s < w.end - 0.02), "Start {:.2} bisected word {:?}", s, w);
-            assert!(!(e > w.start + 0.02 && e < w.end - 0.02), "End {:.2} bisected word {:?}", e, w);
+            assert!(
+                !(s > w.start + 0.02 && s < w.end - 0.02),
+                "Start {:.2} bisected word {:?}",
+                s,
+                w
+            );
+            assert!(
+                !(e > w.start + 0.02 && e < w.end - 0.02),
+                "End {:.2} bisected word {:?}",
+                e,
+                w
+            );
         }
         assert!(s <= 1.00 && e >= 2.00);
     }
@@ -1823,22 +2322,75 @@ mod tests {
             *t += 0.8;
         };
         let mut t = 0.0;
-        make_sent(&mut words, "Welcome back to our engineering channel today!", &mut t, 0);
-        make_sent(&mut words, "Latency dropped by 40 percent when we switched databases.", &mut t, 0);
-        make_sent(&mut words, "Database indexing eliminated full table scans completely.", &mut t, 0);
-        make_sent(&mut words, "Today's video is sponsored by NordVPN protecting your network.", &mut t, 0);
-        make_sent(&mut words, "Use code FRAMELY for 20 percent off your free trial!", &mut t, 0);
-        make_sent(&mut words, "Now please hit the bell and like and subscribe!", &mut t, 0);
-        make_sent(&mut words, "Caching database queries saved us 12000 dollars per month.", &mut t, 1);
+        make_sent(
+            &mut words,
+            "Welcome back to our engineering channel today!",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "Latency dropped by 40 percent when we switched databases.",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "Database indexing eliminated full table scans completely.",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "Today's video is sponsored by NordVPN protecting your network.",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "Use code FRAMELY for 20 percent off your free trial!",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "Now please hit the bell and like and subscribe!",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "Caching database queries saved us 12000 dollars per month.",
+            &mut t,
+            1,
+        );
 
         let sents = build_sentences(&words);
         let digest = build_video_digest(&sents, t + 10.0, Some("Engineering Perf"));
-        assert!(is_sentence_excluded(0, &digest), "Greeting intro must be excluded");
-        assert!(!is_sentence_excluded(1, &digest), "Main technical claim must NOT be excluded");
-        assert!(is_sentence_excluded(3, &digest), "Sponsor start must be excluded");
-        assert!(is_sentence_excluded(4, &digest), "Sponsor continuation must be excluded");
-        assert!(is_sentence_excluded(5, &digest), "Subscribe CTA must be excluded");
-        assert!(!is_sentence_excluded(6, &digest), "Post-sponsor payoff must NOT be excluded");
+        assert!(
+            is_sentence_excluded(0, &digest),
+            "Greeting intro must be excluded"
+        );
+        assert!(
+            !is_sentence_excluded(1, &digest),
+            "Main technical claim must NOT be excluded"
+        );
+        assert!(
+            is_sentence_excluded(3, &digest),
+            "Sponsor start must be excluded"
+        );
+        assert!(
+            is_sentence_excluded(4, &digest),
+            "Sponsor continuation must be excluded"
+        );
+        assert!(
+            is_sentence_excluded(5, &digest),
+            "Subscribe CTA must be excluded"
+        );
+        assert!(
+            !is_sentence_excluded(6, &digest),
+            "Post-sponsor payoff must NOT be excluded"
+        );
         assert!(digest.speakers.len() == 2);
         assert!(!digest.chapters.is_empty());
         assert!(!digest.keyphrases.is_empty());
@@ -1856,28 +2408,79 @@ mod tests {
         };
         let mut t = 0.0;
         // Intro & sponsor zone (must NOT be chosen)
-        make_sent(&mut words, "Welcome back to our engineering podcast today everyone.", &mut t, 0);
-        make_sent(&mut words, "Today's video is sponsored by NordVPN protecting your traffic.", &mut t, 0);
+        make_sent(
+            &mut words,
+            "Welcome back to our engineering podcast today everyone.",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "Today's video is sponsored by NordVPN protecting your traffic.",
+            &mut t,
+            0,
+        );
         // Strong Q -> Setup -> Body -> Payoff (~30s)
-        make_sent(&mut words, "Why did 80 percent of database migrations fail last quarter?", &mut t, 0);
-        make_sent(&mut words, "So teams ran blind schema changes without shadow reads first.", &mut t, 1);
-        make_sent(&mut words, "When we added replay shadows, migration rollbacks caught bugs in seconds.", &mut t, 1);
-        make_sent(&mut words, "That single rule cut production downtime by 95 percent immediately.", &mut t, 1);
+        make_sent(
+            &mut words,
+            "Why did 80 percent of database migrations fail last quarter?",
+            &mut t,
+            0,
+        );
+        make_sent(
+            &mut words,
+            "So teams ran blind schema changes without shadow reads first.",
+            &mut t,
+            1,
+        );
+        make_sent(
+            &mut words,
+            "When we added replay shadows, migration rollbacks caught bugs in seconds.",
+            &mut t,
+            1,
+        );
+        make_sent(
+            &mut words,
+            "That single rule cut production downtime by 95 percent immediately.",
+            &mut t,
+            1,
+        );
         // Extra tail that shouldn't pollute payoff
-        make_sent(&mut words, "Hit the bell and like and subscribe to join our newsletter!", &mut t, 0);
+        make_sent(
+            &mut words,
+            "Hit the bell and like and subscribe to join our newsletter!",
+            &mut t,
+            0,
+        );
 
         let sents = build_sentences(&words);
         let digest = build_video_digest(&sents, t + 5.0, Some("Migration Lessons"));
         let cands = generate_story_candidates(&sents, &digest, 5);
-        assert!(!cands.is_empty(), "Expected at least one valid story candidate");
+        assert!(
+            !cands.is_empty(),
+            "Expected at least one valid story candidate"
+        );
 
         let (selected, _) = select_story_blueprints(cands, t + 5.0, 3, false);
         assert!(!selected.is_empty(), "Expected clean clip passing critic");
         let top = &selected[0];
-        assert!(top.critic_passed, "Clip must pass critic: {:?}", top.fatal_flaws);
-        assert!(!top.transcript_text.to_lowercase().contains("nordvpn"), "Sponsor must be excluded");
-        assert!(!sents[top.start_sentence_idx].starts_dangling, "Opening must resolve dangling references");
-        assert!(!sents[top.end_sentence_idx].ends_incomplete, "Ending must finish cleanly on a complete sentence");
+        assert!(
+            top.critic_passed,
+            "Clip must pass critic: {:?}",
+            top.fatal_flaws
+        );
+        assert!(
+            !top.transcript_text.to_lowercase().contains("nordvpn"),
+            "Sponsor must be excluded"
+        );
+        assert!(
+            !sents[top.start_sentence_idx].starts_dangling,
+            "Opening must resolve dangling references"
+        );
+        assert!(
+            !sents[top.end_sentence_idx].ends_incomplete,
+            "Ending must finish cleanly on a complete sentence"
+        );
     }
 
     #[test]
@@ -1920,9 +2523,29 @@ mod tests {
         push_w(&mut words, "So,", 0.10, 0.35);
         let mut t = 0.50;
         for tok in [
-            "why", "did", "90", "percent", "of", "teams", "fail?", "Because", "they", "never",
-            "profiled", "cold", "starts.", "When", "they", "measured", "trace", "latency,",
-            "throughput", "tripled", "inside", "two", "weeks.",
+            "why",
+            "did",
+            "90",
+            "percent",
+            "of",
+            "teams",
+            "fail?",
+            "Because",
+            "they",
+            "never",
+            "profiled",
+            "cold",
+            "starts.",
+            "When",
+            "they",
+            "measured",
+            "trace",
+            "latency,",
+            "throughput",
+            "tripled",
+            "inside",
+            "two",
+            "weeks.",
         ] {
             push_w(&mut words, tok, t, t + 0.65);
             t += 0.72;
@@ -1931,7 +2554,12 @@ mod tests {
         let last_end_ref = words.last().unwrap().end;
         let next_start_ref = last_end_ref + 0.18;
         push_w(&mut words, "And", next_start_ref, next_start_ref + 0.22);
-        push_w(&mut words, "created", next_start_ref + 0.25, next_start_ref + 0.70);
+        push_w(
+            &mut words,
+            "created",
+            next_start_ref + 0.25,
+            next_start_ref + 0.70,
+        );
 
         let sents = build_sentences(&words);
         let (bs, be, pe, ns) =

@@ -3,7 +3,9 @@ use novaclip_api::routes::open_mcp::execute_mcp_jsonrpc;
 use novaclip_api::{build_app_router, AppState, Config};
 use novaclip_db::pool::create_pool;
 use novaclip_worker::pipeline::captions::fetch_and_validate_platform_captions;
-use novaclip_worker::pipeline::download::{download_with_options, extract_audio, get_video_duration};
+use novaclip_worker::pipeline::download::{
+    download_with_options, extract_audio, get_video_duration,
+};
 use novaclip_worker::pipeline::ingest::{run_doctor, LinkAccessOptions};
 use novaclip_worker::pipeline::perf::run_hardware_benchmark;
 use novaclip_worker::pipeline::transcribe::{classify_stt_error, transcribe_audio_chunked};
@@ -40,10 +42,18 @@ fn flag_value(args: &[String], flag: &str) -> Option<String> {
 }
 
 fn upsert_agents_block(existing: &str) -> String {
-    if let (Some(s), Some(e)) = (existing.find(AGENTS_BLOCK_START), existing.find(AGENTS_BLOCK_END)) {
+    if let (Some(s), Some(e)) = (
+        existing.find(AGENTS_BLOCK_START),
+        existing.find(AGENTS_BLOCK_END),
+    ) {
         if e >= s {
             let tail_idx = e + AGENTS_BLOCK_END.len();
-            return format!("{}{}{}", &existing[..s], AGENTS_BLOCK_BODY, &existing[tail_idx..]);
+            return format!(
+                "{}{}{}",
+                &existing[..s],
+                AGENTS_BLOCK_BODY,
+                &existing[tail_idx..]
+            );
         }
     }
     if existing.trim().is_empty() {
@@ -53,7 +63,10 @@ fn upsert_agents_block(existing: &str) -> String {
     }
 }
 
-async fn init_runtime_state(db_override: Option<String>, with_worker: bool) -> anyhow::Result<AppState> {
+async fn init_runtime_state(
+    db_override: Option<String>,
+    with_worker: bool,
+) -> anyhow::Result<AppState> {
     dotenv::dotenv().ok();
     let mut cfg = Config::from_env()?;
     if let Some(db) = db_override {
@@ -126,9 +139,22 @@ async fn main() -> anyhow::Result<()> {
             } else {
                 println!("Framely Hardware Auto-Tune Profile:");
                 println!("  Logical cores    : {}", prof.logical_cores);
-                println!("  Selected encoder : {} ({:.1} fps)", prof.selected_encoder, prof.enc_fps);
-                println!("  HW encoders OK   : {}", if prof.hw_encoders_ok.is_empty() { "none (using libx264)".into() } else { prof.hw_encoders_ok.join(", ") });
-                println!("  Render conc      : {} (FFmpeg threads={})", prof.optimal_render_concurrency, prof.ffmpeg_threads_per_job);
+                println!(
+                    "  Selected encoder : {} ({:.1} fps)",
+                    prof.selected_encoder, prof.enc_fps
+                );
+                println!(
+                    "  HW encoders OK   : {}",
+                    if prof.hw_encoders_ok.is_empty() {
+                        "none (using libx264)".into()
+                    } else {
+                        prof.hw_encoders_ok.join(", ")
+                    }
+                );
+                println!(
+                    "  Render conc      : {} (FFmpeg threads={})",
+                    prof.optimal_render_concurrency, prof.ffmpeg_threads_per_job
+                );
                 println!("  Saved to         : ~/.framely/profile.json");
             }
         }
@@ -145,7 +171,11 @@ async fn main() -> anyhow::Result<()> {
             } else {
                 println!(
                     "Framely Doctor: {}",
-                    if report.healthy { "HEALTHY" } else { "NEEDS ATTENTION" }
+                    if report.healthy {
+                        "HEALTHY"
+                    } else {
+                        "NEEDS ATTENTION"
+                    }
                 );
                 for c in &report.checks {
                     println!("  [{}] {}: {}", c.status, c.name, c.detail);
@@ -287,8 +317,18 @@ async fn main() -> anyhow::Result<()> {
                 println!("Initialized Framely workspace in {}", target_dir.display());
                 println!("  Created: {}", framely_dir.display());
                 println!("  Created: {}", exports_dir.display());
-                println!("  Updated: {} (idempotent framely block)", agents_path.display());
-                println!("  Doctor : {}", if report.healthy { "HEALTHY" } else { "CHECK WARNINGS" });
+                println!(
+                    "  Updated: {} (idempotent framely block)",
+                    agents_path.display()
+                );
+                println!(
+                    "  Doctor : {}",
+                    if report.healthy {
+                        "HEALTHY"
+                    } else {
+                        "CHECK WARNINGS"
+                    }
+                );
                 println!("Next: npx framely-agents --client opencode --scope project --yes");
             }
         }
@@ -310,17 +350,28 @@ async fn main() -> anyhow::Result<()> {
                 .any(|c| c.name == "stt_models" && c.status != "PASS");
 
             if !missing_models && report.healthy {
-                println!("All Framely local binaries & Whisper models are already bootstrapped in {}.", home.display());
+                println!(
+                    "All Framely local binaries & Whisper models are already bootstrapped in {}.",
+                    home.display()
+                );
                 return Ok(());
             }
 
             println!("Framely Bootstrap Plan:");
             println!("  Target home: {}", home.display());
             if missing_models {
-                println!("  - Cache faster-whisper 'base' model (~150 MB) in {}", models_dir.display());
+                println!(
+                    "  - Cache faster-whisper 'base' model (~150 MB) in {}",
+                    models_dir.display()
+                );
             }
             for c in report.checks.iter().filter(|c| c.status == "FAIL") {
-                println!("  - Missing prerequisite [{}]: {} ({})", c.name, c.detail, c.fix.as_deref().unwrap_or("install manually"));
+                println!(
+                    "  - Missing prerequisite [{}]: {} ({})",
+                    c.name,
+                    c.detail,
+                    c.fix.as_deref().unwrap_or("install manually")
+                );
             }
 
             if !yes_mode {
@@ -376,7 +427,9 @@ async fn main() -> anyhow::Result<()> {
             let is_url = target.starts_with("http://") || target.starts_with("https://");
 
             if !local_only && is_url {
-                if let Ok((tr, src)) = fetch_and_validate_platform_captions(target, 0.0, &lang_arg, &opts).await {
+                if let Ok((tr, src)) =
+                    fetch_and_validate_platform_captions(target, 0.0, &lang_arg, &opts).await
+                {
                     let out = json!({
                         "ok": true,
                         "source": src,
@@ -400,12 +453,15 @@ async fn main() -> anyhow::Result<()> {
                 Ok(a) => a,
                 Err(e) => {
                     let f = classify_stt_error(&e.to_string());
-                    println!("{}", serde_json::to_string(&json!({
-                        "ok": false,
-                        "error_code": f.code,
-                        "error": f.message,
-                        "elapsed_ms": started.elapsed().as_millis() as u64
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string(&json!({
+                            "ok": false,
+                            "error_code": f.code,
+                            "error": f.message,
+                            "elapsed_ms": started.elapsed().as_millis() as u64
+                        }))?
+                    );
                     std::process::exit(1);
                 }
             };
@@ -436,12 +492,15 @@ async fn main() -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     let f = classify_stt_error(&e.to_string());
-                    println!("{}", serde_json::to_string(&json!({
-                        "ok": false,
-                        "error_code": f.code,
-                        "error": f.message,
-                        "elapsed_ms": started.elapsed().as_millis() as u64
-                    }))?);
+                    println!(
+                        "{}",
+                        serde_json::to_string(&json!({
+                            "ok": false,
+                            "error_code": f.code,
+                            "error": f.message,
+                            "elapsed_ms": started.elapsed().as_millis() as u64
+                        }))?
+                    );
                     std::process::exit(1);
                 }
             }
@@ -450,13 +509,21 @@ async fn main() -> anyhow::Result<()> {
             let db_path = flag_value(&args, "--db");
             let task_ids_flag = flag_value(&args, "--task-ids");
             let out_flag = flag_value(&args, "--out").unwrap_or_else(|| {
-                if Path::new("docs").exists() { "docs/measurements/clip_quality.json".into() } else { "../docs/measurements/clip_quality.json".into() }
+                if Path::new("docs").exists() {
+                    "docs/measurements/clip_quality.json".into()
+                } else {
+                    "../docs/measurements/clip_quality.json".into()
+                }
             });
             let state = init_runtime_state(db_path, false).await?;
 
             let mut target_ids: Vec<String> = Vec::new();
             if let Some(tids) = task_ids_flag {
-                target_ids = tids.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                target_ids = tids
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
             } else {
                 let rows: Vec<String> = sqlx::query_scalar(
                     "SELECT id FROM tasks WHERE status = 'completed' ORDER BY created_at DESC LIMIT 12",
@@ -482,12 +549,15 @@ async fn main() -> anyhow::Result<()> {
             let mut critic_scores = Vec::new();
 
             for tid in &target_ids {
-                let task: Option<novaclip_db::Task> = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
-                    .bind(tid)
-                    .fetch_optional(&state.db)
-                    .await
-                    .unwrap_or(None);
-                let Some(t) = task else { continue; };
+                let task: Option<novaclip_db::Task> =
+                    sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+                        .bind(tid)
+                        .fetch_optional(&state.db)
+                        .await
+                        .unwrap_or(None);
+                let Some(t) = task else {
+                    continue;
+                };
                 let clips: Vec<novaclip_db::GeneratedClip> = sqlx::query_as(
                     "SELECT * FROM generated_clips WHERE task_id = ? ORDER BY clip_order ASC",
                 )
@@ -499,10 +569,18 @@ async fn main() -> anyhow::Result<()> {
                 // Check pair duplicates inside the same task
                 for i in 0..clips.len() {
                     for j in (i + 1)..clips.len() {
-                        let s1 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(&clips[i].start_time);
-                        let e1 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(&clips[i].end_time);
-                        let s2 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(&clips[j].start_time);
-                        let e2 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(&clips[j].end_time);
+                        let s1 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(
+                            &clips[i].start_time,
+                        );
+                        let e1 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(
+                            &clips[i].end_time,
+                        );
+                        let s2 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(
+                            &clips[j].start_time,
+                        );
+                        let e2 = novaclip_worker::pipeline::dedup::timestamp_to_seconds(
+                            &clips[j].end_time,
+                        );
                         let inter = (e1.min(e2) - s1.max(s2)).max(0.0);
                         let min_l = (e1 - s1).min(e2 - s2).max(1.0);
                         if inter / min_l > 0.25 {
@@ -523,52 +601,113 @@ async fn main() -> anyhow::Result<()> {
                     // Independent measurement: extract rendered clip audio -> re-transcribe with Whisper + silence check
                     let wav = temp_dir.join(format!("eval_{}.wav", c.id));
                     let _ = tokio::process::Command::new("ffmpeg")
-                        .args(["-y", "-i", mp4.to_str().unwrap_or_default(), "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav.to_str().unwrap_or_default()])
+                        .args([
+                            "-y",
+                            "-i",
+                            mp4.to_str().unwrap_or_default(),
+                            "-vn",
+                            "-acodec",
+                            "pcm_s16le",
+                            "-ar",
+                            "16000",
+                            "-ac",
+                            "1",
+                            wav.to_str().unwrap_or_default(),
+                        ])
                         .output()
                         .await;
                     let whisper_tr = if wav.exists() {
-                        novaclip_worker::pipeline::transcribe::transcribe_with_faster_whisper(&wav, "base", "").await.ok()
+                        novaclip_worker::pipeline::transcribe::transcribe_with_faster_whisper(
+                            &wav, "base", "",
+                        )
+                        .await
+                        .ok()
                     } else {
                         None
                     };
                     let silences = if wav.exists() {
-                        novaclip_worker::pipeline::story::detect_silence_intervals(&wav, -32.0, 0.22).await
+                        novaclip_worker::pipeline::story::detect_silence_intervals(
+                            &wav, -32.0, 0.22,
+                        )
+                        .await
                     } else {
                         Vec::new()
                     };
                     let _ = tokio::fs::remove_file(&wav).await;
 
-                    let (ind_text, starts_clean, ends_clean, ind_sents_len) = if let Some(ref tr) = whisper_tr {
+                    let (ind_text, starts_clean, ends_clean, ind_sents_len) = if let Some(ref tr) =
+                        whisper_tr
+                    {
                         let sents = novaclip_worker::pipeline::story::build_sentences(&tr.words);
                         let txt = tr.full_text.trim().to_string();
-                        let s_clean = !novaclip_worker::pipeline::story::check_starts_dangling(&txt)
-                            && !sents.first().map(|s| s.starts_dangling).unwrap_or(false);
+                        let s_clean =
+                            !novaclip_worker::pipeline::story::check_starts_dangling(&txt)
+                                && !sents.first().map(|s| s.starts_dangling).unwrap_or(false);
                         let tail_pause = silences.iter().any(|sp| sp.end >= c.duration - 0.8);
-                        let e_clean = (!novaclip_worker::pipeline::story::check_ends_incomplete(&txt) || tail_pause)
-                            && !sents.last().map(|s| s.ends_incomplete && !tail_pause).unwrap_or(false);
+                        let e_clean =
+                            (!novaclip_worker::pipeline::story::check_ends_incomplete(&txt)
+                                || tail_pause)
+                                && !sents
+                                    .last()
+                                    .map(|s| s.ends_incomplete && !tail_pause)
+                                    .unwrap_or(false);
                         (txt, s_clean, e_clean, sents.len())
                     } else {
                         let txt = c.transcript_text.clone().unwrap_or_default();
-                        let s_clean = !novaclip_worker::pipeline::story::check_starts_dangling(&txt);
-                        let e_clean = !novaclip_worker::pipeline::story::check_ends_incomplete(&txt);
+                        let s_clean =
+                            !novaclip_worker::pipeline::story::check_starts_dangling(&txt);
+                        let e_clean =
+                            !novaclip_worker::pipeline::story::check_ends_incomplete(&txt);
                         (txt, s_clean, e_clean, 2)
                     };
 
                     let low = ind_text.to_ascii_lowercase();
-                    let has_sponsor = ["sponsored by", "promo code", "discount code", "use code", "nordvpn", "squarespace", "like and subscribe", "hit the bell", "patreon"]
-                        .iter()
-                        .any(|p| low.contains(p));
-                    let has_hook = c.hook_title.as_deref().map(|h| h.trim().len() >= 10).unwrap_or(false)
+                    let has_sponsor = [
+                        "sponsored by",
+                        "promo code",
+                        "discount code",
+                        "use code",
+                        "nordvpn",
+                        "squarespace",
+                        "like and subscribe",
+                        "hit the bell",
+                        "patreon",
+                    ]
+                    .iter()
+                    .any(|p| low.contains(p));
+                    let has_hook = c
+                        .hook_title
+                        .as_deref()
+                        .map(|h| h.trim().len() >= 10)
+                        .unwrap_or(false)
                         || (starts_clean && ind_text.split_whitespace().count() >= 12);
-                    let is_weak_hook = !starts_clean || c.hook_title.as_deref().map(|h| h.split_whitespace().count() < 3).unwrap_or(true);
-                    let has_payoff = ends_clean && ind_sents_len >= 2 && ind_text.split_whitespace().count() >= 25;
+                    let is_weak_hook = !starts_clean
+                        || c.hook_title
+                            .as_deref()
+                            .map(|h| h.split_whitespace().count() < 3)
+                            .unwrap_or(true);
+                    let has_payoff = ends_clean
+                        && ind_sents_len >= 2
+                        && ind_text.split_whitespace().count() >= 25;
 
-                    if starts_clean { clean_starts += 1; }
-                    if ends_clean { clean_ends += 1; }
-                    if has_hook { hook_ok += 1; }
-                    if has_payoff { payoff_ok += 1; }
-                    if has_sponsor { sponsor_hits += 1; }
-                    if is_weak_hook { weak_hooks += 1; }
+                    if starts_clean {
+                        clean_starts += 1;
+                    }
+                    if ends_clean {
+                        clean_ends += 1;
+                    }
+                    if has_hook {
+                        hook_ok += 1;
+                    }
+                    if has_payoff {
+                        payoff_ok += 1;
+                    }
+                    if has_sponsor {
+                        sponsor_hits += 1;
+                    }
+                    if is_weak_hook {
+                        weak_hooks += 1;
+                    }
 
                     per_clip.push(json!({
                         "task_id": tid,

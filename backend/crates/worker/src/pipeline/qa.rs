@@ -113,12 +113,20 @@ async fn check_remux_ok(clip_path: &Path) -> bool {
             .output(),
     )
     .await
-    .map(|r| r.map(|o| o.status.success() && o.stderr.is_empty()).unwrap_or(false))
+    .map(|r| {
+        r.map(|o| o.status.success() && o.stderr.is_empty())
+            .unwrap_or(false)
+    })
     .unwrap_or(false)
 }
 
 /// Generate 4 frame thumbnails (15%, 40%, 65%, 85%) for agent `review_clip` inspection.
-pub async fn extract_review_thumbnails(clip_path: &Path, duration: f64, out_dir: &Path, clip_id: &str) -> Vec<String> {
+pub async fn extract_review_thumbnails(
+    clip_path: &Path,
+    duration: f64,
+    out_dir: &Path,
+    clip_id: &str,
+) -> Vec<String> {
     let _ = tokio::fs::create_dir_all(out_dir).await;
     let dur = duration.max(1.0);
     let fracs = [0.15, 0.40, 0.65, 0.85];
@@ -145,7 +153,10 @@ pub async fn extract_review_thumbnails(clip_path: &Path, duration: f64, out_dir:
             .unwrap_or(false);
         if ok && thumb_path.exists() {
             let abs = std::fs::canonicalize(&thumb_path).unwrap_or_else(|_| thumb_path.clone());
-            let clean = abs.to_string_lossy().trim_start_matches("\\\\?\\").to_string();
+            let clean = abs
+                .to_string_lossy()
+                .trim_start_matches("\\\\?\\")
+                .to_string();
             paths.push(clean);
         }
     }
@@ -158,11 +169,17 @@ pub fn check_caption_overflow(srt_text: Option<&str>) -> Vec<String> {
     let Some(raw) = srt_text else { return warns };
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.contains("-->") || trimmed.chars().all(|c| c.is_ascii_digit()) {
+        if trimmed.is_empty()
+            || trimmed.contains("-->")
+            || trimmed.chars().all(|c| c.is_ascii_digit())
+        {
             continue;
         }
         if trimmed.len() > 64 {
-            warns.push(format!("Caption cue >64 chars may wrap/overflow safe zone: '{}...'", &trimmed[..trimmed.len().min(36)]));
+            warns.push(format!(
+                "Caption cue >64 chars may wrap/overflow safe zone: '{}...'",
+                &trimmed[..trimmed.len().min(36)]
+            ));
             if warns.len() >= 5 {
                 break;
             }
@@ -221,7 +238,11 @@ pub async fn run_clip_qa_gate(
             let mut p = r.split('/');
             let num: f64 = p.next()?.parse().ok()?;
             let den: f64 = p.next().unwrap_or("1").parse().ok()?;
-            if den > 0.0 { Some(num / den) } else { None }
+            if den > 0.0 {
+                Some(num / den)
+            } else {
+                None
+            }
         })
         .unwrap_or(0.0);
 
@@ -274,13 +295,19 @@ pub async fn run_clip_qa_gate(
         QaCheckItem {
             name: "loudness_target".into(),
             passed: loud_ok,
-            value: loudness_lufs.map(|l| format!("{:.1} LUFS", l)).unwrap_or_else(|| "silent/n.a.".into()),
+            value: loudness_lufs
+                .map(|l| format!("{:.1} LUFS", l))
+                .unwrap_or_else(|| "silent/n.a.".into()),
             detail: "Target ~ -14 LUFS".into(),
         },
         QaCheckItem {
             name: "container_remux".into(),
             passed: remux_ok,
-            value: if remux_ok { "clean".into() } else { "errors".into() },
+            value: if remux_ok {
+                "clean".into()
+            } else {
+                "errors".into()
+            },
             detail: "Re-mux integrity check".into(),
         },
     ];
@@ -296,7 +323,10 @@ pub async fn run_clip_qa_gate(
     if !passed {
         warn!("Clip QA failed for {}: {:?}", clip_id, warnings);
     } else {
-        info!("Clip QA passed for {} ({}x{}, {:.1}s, lufs={:?})", clip_id, width, height, dur, loudness_lufs);
+        info!(
+            "Clip QA passed for {} ({}x{}, {:.1}s, lufs={:?})",
+            clip_id, width, height, dur, loudness_lufs
+        );
     }
 
     Ok(ClipQaReport {
@@ -370,7 +400,11 @@ pub async fn auto_fix_clip_if_needed(
     } else {
         args.extend(["-c:a".into(), "copy".into()]);
     }
-    args.extend(["-movflags".into(), "+faststart".into(), fixed_tmp.to_str().unwrap_or_default().to_string()]);
+    args.extend([
+        "-movflags".into(),
+        "+faststart".into(),
+        fixed_tmp.to_str().unwrap_or_default().to_string(),
+    ]);
 
     let status = tokio::process::Command::new("ffmpeg")
         .args(&args)

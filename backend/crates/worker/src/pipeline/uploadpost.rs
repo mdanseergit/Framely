@@ -21,12 +21,23 @@ pub async fn resolve_profile(api_key: &str) -> Result<String> {
         let text = resp.text().await.unwrap_or_default();
         anyhow::bail!("Upload-Post profiles error {}: {}", status, text);
     }
-    let body: serde_json::Value = resp.json().await.context("Upload-Post profiles parse failed")?;
-    let profiles = body.get("profiles").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .context("Upload-Post profiles parse failed")?;
+    let profiles = body
+        .get("profiles")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
 
     let mut fallback: Option<String> = None;
     for p in &profiles {
-        let username = p.get("username").and_then(|v| v.as_str()).map(String::from).unwrap_or_default();
+        let username = p
+            .get("username")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .unwrap_or_default();
         if username.trim().is_empty() {
             continue;
         }
@@ -133,6 +144,9 @@ pub async fn publish_video(
         anyhow::bail!("Upload-Post API error {}: {}", status, text);
     }
     let body: serde_json::Value = resp.json().await.unwrap_or_else(|_| serde_json::json!({}));
-    info!("Upload-Post publish submitted for '{}' -> {:?}: {}", title, targets, body);
+    info!(
+        "Upload-Post publish submitted for '{}' -> {:?}: {}",
+        title, targets, body
+    );
     Ok(body)
 }
