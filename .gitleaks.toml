@@ -1,0 +1,19 @@
+﻿# Gitleaks config (extends default rules)
+title = "Framely gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore local/dev generated folders; historical fake-test finding fingerprinted in .gitleaksignore"
+paths = [
+  '''backend[/\\]\.venv-stt[/\\].*''',
+  '''(^|.*[/\\])node_modules[/\\].*''',
+  '''(^|.*[/\\])target[/\\].*''',
+  '''(^|.*[/\\])dist[/\\].*''',
+  '''(^|.*[/\\])\.vite[/\\].*''',
+  '''(^|.*[/\\])__pycache__[/\\].*''',
+  '''backend[/\\]models[/\\].*''',
+  '''backend[/\\]data[/\\].*''',
+  '''^data[/\\].*''',
+]

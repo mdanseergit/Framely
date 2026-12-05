@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+set -e
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --redact --config .gitleaks.toml
+else
+  echo "gitleaks not installed; skipping secret scan (install gitleaks to enable)" >&2
+fi
+
+# Block oversized tracked additions (>5MB) unless allowlisted
+MAX=$((5*1024*1024))
+ALLOW_RE='^(examples/framely-sample-talk\.mp4|LICENSES/|docs/examples/template-.*\.mp4)$'
+STAGED=$(git diff --cached --name-only --diff-filter=AM)
+if [ -n "$STAGED" ]; then
+  echo "$STAGED" | while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    if echo "$f" | grep -Eq "$ALLOW_RE"; then
+      continue
+    fi
+    SZ=$(wc -c < "$f" | tr -d ' ')
+    if [ "$SZ" -gt "$MAX" ]; then
+      echo "ERROR: staged file over 5MB: $f ($SZ bytes). Move large media to external storage or allowlist with justification." >&2
+      exit 1
+    fi
+  done
+fi

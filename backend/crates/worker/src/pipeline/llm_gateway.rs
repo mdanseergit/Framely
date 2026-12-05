@@ -392,10 +392,15 @@ mod tests {
 
     #[test]
     fn redacts_api_keys_from_errors() {
-        let msg = "HTTP 401 failed for sk-secret1234567890 and https://host?key=AIzaSyTestSecret99";
-        let scrubbed = redact_secrets(msg, &["sk-secret1234567890"]);
-        assert!(!scrubbed.contains("sk-secret1234567890"));
-        assert!(!scrubbed.contains("AIzaSyTestSecret99"));
+        let fake_openai = format!("{}{}", "sk-", "test".repeat(6));
+        let fake_google = format!("{}{}", "AIzaSy", "TEST".repeat(4));
+        let msg = format!(
+            "HTTP 401 failed for {} and https://host?key={}",
+            fake_openai, fake_google
+        );
+        let scrubbed = redact_secrets(&msg, &[fake_openai.as_str()]);
+        assert!(!scrubbed.contains(&fake_openai));
+        assert!(!scrubbed.contains(&fake_google));
         assert!(scrubbed.contains("***REDACTED***"));
     }
 
