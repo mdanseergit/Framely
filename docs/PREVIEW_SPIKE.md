@@ -63,3 +63,35 @@ Instead of a single `<video>` element or full JS-side frame decoding, the spike 
 | **Chromium Desktop** (Chrome / Edge 120+) | **Primary (Verified)** | Full `requestVideoFrameCallback`, `OffscreenCanvas` WASM worker for JASSUB SIMD, `Web Audio` `MediaElementAudioSourceNode`, `29.6 ms` scrub latency verified. |
 | **Firefox Desktop** | **Primary Target (Unverified in CI)** | `rVFC` polyfill (`rvfc-polyfill`) included in JASSUB; `OffscreenCanvas` WebGL2/2D worker supported in Firefox 105+, though multi-`<video>` simultaneous hardware decode concurrency needs live manual verification. |
 | **Safari / WebKit Desktop & iOS** | **Best-Effort** | Tighter simultaneous `<video>` autoplay/media-pipeline limits, slower `currentTime` seek settle on non-intra frames, and `AudioContext` autoplay unlock requires user gesture before audio graph starts. Always falls back cleanly to **"Render exact preview frame"** backend verification. |
+
+---
+
+## 6. Spike v2 (Real Machine: Chrome + Firefox, 10-Min Proxy, HEVC & 10-Bit, Lazy JASSUB)
+
+**Date:** 2026-12-09  
+**Machine Hardware:** `12th Gen Intel(R) Core(TM) i5-1235U`, `Intel(R) Iris(R) Xe Graphics`  
+**Measurements artifact:** [docs/measurements/preview_spike_v2.json](measurements/preview_spike_v2.json)  
+**Test harness:** `scripts/run-preview-spike-v2.mjs` (`playwright` 1.65.2, headed Chrome + Playwright Firefox 159)  
+**Input footage note:** `/data/eval-media/phone.mp4` was missing on disk (user asked to supply real phone footage there if desired), so Spike v2 ran on legal synthetic high-motion checkerboard/bars footage plus a generated `600s` (10-minute) `540p -g 15` proxy, a `libx265` HEVC source transcoded by our proxy normalizer, and a `yuv420p10le` 10-bit source transcoded via our SDR tone-map proxy normalizer.
+
+| Metric | Chrome Headed (Real Machine) | Firefox 159 Headed | Firefox Single-Video Fallback (`?fallback=1`, 15s) |
+|---|---|---|---|
+| **Page / console errors** | **`0`** | **`0`** | **`0`** |
+| **Cut-to-cut gap (`5` cuts)** | **`0.1 ms` avg (`0.2 ms` max)** | **`0.2 ms` avg (`1.0 ms` max)** | `131.0 ms` (single element re-seek, expected) |
+| **Max \|A/V drift\| across `60 s`** | **`10.9 ms`** | `32.0 ms` (at `20s`) | `32.0 ms` |
+| **Frames rendered / dropped** | `3,631` rendered, `1` dropped (`0.03%`) | `1,963` rendered, **`0` dropped** | `789` rendered, `7` dropped |
+| **Composite draw time (avg / p95)** | `0.27 ms` / `0.60 ms` | `0.09 ms` / `1.00 ms` | `0.10 ms` / `1.00 ms` |
+| **Multi-track seek (10 jumps)** | **`31.0 ms` avg (`65.7 ms` max)** | `111.1 ms` avg (`176.0 ms` max) | `164.3 ms` avg (`177.0 ms` max) |
+| **10-min `540p` random scrub (10 jumps)** | **`6.9 ms` avg (`25.7 ms` max)** | **`7.1 ms` avg (`17.0 ms` max)** | **`6.3 ms` avg (`16.0 ms` max)** |
+| **Transcoded HEVC proxy decode** | **Pass (`true`)** | **Pass (`true`)** | **Pass (`true`)** |
+| **Transcoded 10-bit proxy decode** | **Pass (`true`)** | **Pass (`true`)** | **Pass (`true`)** |
+| **JASSUB WASM active** | **Pass (`true`)** | **Pass (`true`)** | **Pass (`true`)** |
+| **JS heap used / total** | `19.0 MB / 29.3 MB` | `n/a` (Gecko no `performance.memory`) | `n/a` |
+
+### Additional Findings & Hardening Applied in Spike v2
+1. **Firefox Support Upgraded to Verified (With Documented Caveats):** Full pooled dual-`<video>` compositing, JASSUB WASM, HEVC/10-bit proxy playback, and 10-minute random scrubbing (`7.1 ms` avg) work cleanly in Firefox 159 with `0` dropped frames. The measurable gap vs Chrome is simultaneous multi-stream `seeked` settle latency (`111.1 ms` avg vs `31.0 ms`) and `~32 ms` Gecko `HTMLAudioElement`/`AudioContext` drift vs `~10.9 ms` in Chrome. We retain the `?fallback=1` / no-rVFC **single-video reduced-feature fallback path** so lower-powered browsers never stall.
+2. **JASSUB Early `manualRender` Race (`_draw` undefined):** Initializing `jassubRef` before `await sub.ready` caused `TypeError: Cannot read properties of undefined (reading '_draw')` if `rafStep` rendered on initial frames. Deferring assignment until `sub.ready` resolves + racing `manualRender` with a timeout eliminated all page errors (`0` across Chrome + Firefox).
+3. **`AudioContext`-Suspended Hang Guard:** If `AudioContext` stays suspended without a user gesture in backgrounded/headless sessions, reading `ac.currentTime` stalls playback at `0s`. Adding a `useAcClock` fallback to monotonic `performance.now()` + `250ms` watchdog prevents infinite stalls; T3 Slice 1 production player will surface a clear **"Click to enable audio"** CTA whenever `ac.state !== "running"`.
+4. **A7 Lazy-Loading JASSUB + Worker/WASM:** `SpikePreview` is wrapped with `React.lazy` + `Suspense` in `frontend/src/main.tsx` and imports `jassub` dynamically (`await import("jassub")`) only when entering the editor/preview route:
+   - Main bundle (`dist/assets/index-*.js`): **`694.19 kB` (`194.34 kB` gzip)** before -> **`693.77 kB` (`194.16 kB` gzip)** after; heavy JASSUB modules (`SpikePreview-*.js` `11.46 kB`, `jassub-*.js` `14.34 kB`, and `jassub-worker*.wasm` `2,054 kB` + `2,198 kB`) remain split into async chunks that never load on Home/Projects/Settings routes.
+

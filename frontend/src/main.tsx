@@ -16,7 +16,7 @@ import NovaEdit from "./pages/NovaEdit";
 import Repurpose from "./pages/Repurpose";
 import YouTubeStudio from "./pages/YouTubeStudio";
 import DesignSystem from "./pages/DesignSystem";
-import SpikePreview from "./pages/SpikePreview";
+const SpikePreview = React.lazy(() => import("./pages/SpikePreview"));
 import GetStarted from "./pages/GetStarted";
 import Showcases from "./pages/Showcases";
 import Guides from "./pages/Guides";
@@ -58,7 +58,16 @@ function AppRoutes() {
         <Route path="/guides" element={<Guides />} />
         <Route path="/faq" element={<Faq />} />
         {import.meta.env.DEV && <Route path="/design" element={<DesignSystem />} />}
-        {import.meta.env.DEV && <Route path="/spike-preview" element={<SpikePreview />} />}
+        {import.meta.env.DEV && (
+          <Route
+            path="/spike-preview"
+            element={
+              <React.Suspense fallback={<div style={{ padding: 24 }}>Loading preview...</div>}>
+                <SpikePreview />
+              </React.Suspense>
+            }
+          />
+        )}
       </Routes>
       <BrutalistToaster />
     </>

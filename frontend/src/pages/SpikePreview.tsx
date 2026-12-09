@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import JASSUB from "jassub";
+import type JASSUBType from "jassub";
 import { Button, Card } from "@/ui";
 
 interface TimelineCut {
@@ -58,19 +58,37 @@ export interface SpikeMetrics {
   jsHeapTotalMb: number | null;
   jassubReady: boolean;
   jassubPaintedPixels: number;
+  fallbackUsed?: boolean;
+  browserNotes?: string[];
+}
+
+export interface SpikeV2Config {
+  cuts?: TimelineCut[];
+  pipSrc?: string;
+  musicSrc?: string;
+  durationSec?: number;
+  proxy10mSrc?: string;
+  hevcProxySrc?: string;
+  tenBitProxySrc?: string;
 }
 
 declare global {
   interface Window {
-    __runSpikeBenchmark?: () => Promise<SpikeMetrics>;
+    __runSpikeBenchmark?: (config?: SpikeV2Config) => Promise<SpikeMetrics & {
+      scrub10mLatenciesMs?: number[];
+      scrub10mAvgMs?: number;
+      scrub10mMaxMs?: number;
+      hevcPlaybackOk?: boolean;
+      tenBitPlaybackOk?: boolean;
+    }>;
   }
 }
 
-function findCutAt(t: number): { idx: number; cut: TimelineCut } {
-  for (let i = 0; i < CUTS.length; i++) {
-    if (t < CUTS[i].endSec) return { idx: i, cut: CUTS[i] };
+function findCutAt(t: number, cuts: TimelineCut[] = CUTS): { idx: number; cut: TimelineCut } {
+  for (let i = 0; i < cuts.length; i++) {
+    if (t < cuts[i].endSec) return { idx: i, cut: cuts[i] };
   }
-  return { idx: CUTS.length - 1, cut: CUTS[CUTS.length - 1] };
+  return { idx: cuts.length - 1, cut: cuts[cuts.length - 1] };
 }
 
 export default function SpikePreview() {
@@ -80,7 +98,7 @@ export default function SpikePreview() {
   const v1Ref = useRef<HTMLVideoElement>(null);
   const pipRef = useRef<HTMLVideoElement>(null);
   const musicRef = useRef<HTMLAudioElement>(null);
-  const jassubRef = useRef<JASSUB | null>(null);
+  const jassubRef = useRef<JASSUBType | null>(null);
 
   const [playing, setPlaying] = useState(false);
   const [curTime, setCurTime] = useState(0);
@@ -119,30 +137,43 @@ export default function SpikePreview() {
   useEffect(() => {
     const host = subHostRef.current;
     if (!host) return;
+    let cancelled = false;
     const subCanvas = document.createElement("canvas");
     subCanvas.width = 540;
     subCanvas.height = 960;
     subCanvas.style.cssText = "width:100%;height:100%;display:block;pointer-events:none;";
     host.replaceChildren(subCanvas);
 
-    const sub = new JASSUB({
-      canvas: subCanvas,
-      subContent: SAMPLE_ASS,
-    });
-    jassubRef.current = sub;
-    sub.ready
-      .then(() => {
-        sub.resize(true, 540, 960).catch(() => {});
-        sub.manualRender({
-          mediaTime: 0.5,
-          expectedDisplayTime: performance.now(),
-          width: 540,
-          height: 960,
-        }).catch(() => {});
+    let subInstance: JASSUBType | null = null;
+    import("jassub")
+      .then(({ default: JASSUB }) => {
+        if (cancelled) return;
+        const sub = new JASSUB({
+          canvas: subCanvas,
+          subContent: SAMPLE_ASS,
+        });
+        subInstance = sub;
+        sub.ready
+          .then(() => {
+            if (cancelled) return;
+            jassubRef.current = sub;
+            sub.resize(true, 540, 960).catch(() => {});
+            sub
+              .manualRender({
+                mediaTime: 0.5,
+                expectedDisplayTime: performance.now(),
+                width: 540,
+                height: 960,
+              })
+              .catch(() => {});
+          })
+          .catch(() => {});
       })
       .catch(() => {});
+
     return () => {
-      sub.destroy().catch(() => {});
+      cancelled = true;
+      subInstance?.destroy().catch(() => {});
       jassubRef.current = null;
       subCanvas.remove();
     };
@@ -193,8 +224,8 @@ export default function SpikePreview() {
   );
 
   const seekTimeline = useCallback(
-    async (tSec: number) => {
-      const { cut } = findCutAt(tSec);
+    async (tSec: number, cuts: TimelineCut[] = CUTS) => {
+      const { cut } = findCutAt(tSec, cuts);
       const vMain = v0Ref.current;
       const vNext = v1Ref.current;
       const vPip = pipRef.current;
@@ -210,33 +241,48 @@ export default function SpikePreview() {
         waitSeeked(music, Math.min(59, Math.max(0, tSec))),
       ]);
       drawCompositeFrame(vMain, vPip, tSec);
-      await jassubRef.current
-        ?.manualRender({ mediaTime: tSec, expectedDisplayTime: performance.now(), width: 540, height: 960 })
-        .catch(() => {});
+      await Promise.race([
+        jassubRef.current
+          ?.manualRender({ mediaTime: tSec, expectedDisplayTime: performance.now(), width: 540, height: 960 })
+          .catch(() => {}) ?? Promise.resolve(),
+        new Promise<void>((r) => setTimeout(r, 400)),
+      ]);
       setCurTime(tSec);
       return performance.now() - t0;
     },
     [drawCompositeFrame]
   );
 
-  const runFullBenchmark = useCallback(async (): Promise<SpikeMetrics> => {
-    setStatus("Running 60s preview compositor spike...");
+  const runFullBenchmark = useCallback(async (config?: SpikeV2Config) => {
+    const activeCuts = config?.cuts && config.cuts.length > 0 ? config.cuts : CUTS;
+    const pipSrc = config?.pipSrc ?? "/_spike_tmp/pip.mp4";
+    const musicSrc = config?.musicSrc ?? "/_spike_tmp/music_bed.m4a";
+    const targetDuration = config?.durationSec ?? 60.0;
+    const forceSingleFallback = new URLSearchParams(window.location.search).get("fallback") === "1";
+
+    setStatus("Running preview compositor spike v2...");
     ensureAudioGraph();
     const vPool = [v0Ref.current!, v1Ref.current!];
     const vPip = pipRef.current!;
     const music = musicRef.current!;
+    const browserNotes: string[] = [];
 
-    vPool[0].src = CUTS[0].src;
-    vPool[0].muted = true; // Chrome headless autoplay requires muted or AudioContext resume
+    const hasRvfc = typeof (vPool[0] as HTMLVideoElement & { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback === "function";
+    if (!hasRvfc) browserNotes.push("No requestVideoFrameCallback; using rAF fallback");
+    const fallbackUsed = forceSingleFallback || !hasRvfc;
+    if (forceSingleFallback) browserNotes.push("Single-video reduced-feature fallback active");
+
+    vPool[0].src = activeCuts[0].src;
+    vPool[0].muted = true;
     vPool[1].muted = true;
-    vPip.src = "/_spike_tmp/pip.mp4";
+    vPip.src = pipSrc;
     vPip.muted = true;
-    music.src = "/_spike_tmp/music_bed.m4a";
+    music.src = musicSrc;
 
     await Promise.all([
-      new Promise<void>((r) => { vPool[0].oncanplay = () => r(); setTimeout(r, 1500); }),
-      new Promise<void>((r) => { vPip.oncanplay = () => r(); setTimeout(r, 1500); }),
-      new Promise<void>((r) => { music.oncanplay = () => r(); setTimeout(r, 1500); }),
+      new Promise<void>((r) => { vPool[0].oncanplay = () => r(); setTimeout(r, 2500); }),
+      new Promise<void>((r) => { vPip.oncanplay = () => r(); setTimeout(r, 2500); }),
+      new Promise<void>((r) => { music.oncanplay = () => r(); setTimeout(r, 2500); }),
     ]);
 
     await Promise.all([waitSeeked(vPool[0], 0), waitSeeked(vPip, 0), waitSeeked(music, 0)]);
@@ -254,19 +300,30 @@ export default function SpikePreview() {
     let nextDriftCheckpoint = 10;
 
     setPlaying(true);
-    // Start all initial playback slots concurrently and anchor master clock to AudioContext
-    const ac = ctxRef.current!;
-    await ac.resume().catch(() => {});
-    await Promise.all([
-      vPool[0].play().catch(() => {}),
-      vPip.play().catch(() => {}),
-      music.play().catch(() => {}),
+    const ac = ctxRef.current;
+    if (ac) {
+      await Promise.race([
+        ac.resume().catch(() => {}),
+        new Promise<void>((r) => setTimeout(r, 300)),
+      ]);
+    }
+    await Promise.race([
+      Promise.all([
+        vPool[0].play().catch(() => {}),
+        vPip.play().catch(() => {}),
+        music.play().catch(() => {}),
+      ]),
+      new Promise<void>((r) => setTimeout(r, 1500)),
     ]);
-    // Re-align start offsets once all media pipelines are warm
-    vPool[0].currentTime = 0;
+    vPool[0].currentTime = activeCuts[0].sourceInSec;
     vPip.currentTime = 0;
     music.currentTime = 0;
-    const timelineAnchorAc = ac.currentTime;
+    const useAcClock = Boolean(ac && ac.state === "running");
+    const timelineAnchorAc = ac ? ac.currentTime : 0;
+    const timelineAnchorPerf = performance.now();
+    if (!useAcClock) {
+      browserNotes.push("AudioContext suspended without user gesture; using monotonic perf clock fallback");
+    }
 
     let rvfcStop = false;
     const attachRvfc = (slotIdx: number) => {
@@ -288,58 +345,83 @@ export default function SpikePreview() {
       }
     };
     attachRvfc(0);
-    attachRvfc(1);
+    if (!fallbackUsed) attachRvfc(1);
 
     await new Promise<void>((resolve) => {
+      let finished = false;
+      const finishPlayback = () => {
+        if (finished) return;
+        finished = true;
+        clearInterval(watchdog);
+        resolve();
+      };
+      const watchdog = setInterval(() => {
+        const wallElapsed = (performance.now() - timelineAnchorPerf) / 1000;
+        if (wallElapsed >= targetDuration + 0.5) {
+          browserNotes.push("rAF throttled; completed via monotonic watchdog");
+          finishPlayback();
+        }
+      }, 250);
       const rafStep = () => {
-        const elapsedSec = Math.max(0, ac.currentTime - timelineAnchorAc);
-        if (elapsedSec >= 60.0) {
-          resolve();
+        if (finished) return;
+        const elapsedSec =
+          useAcClock && ac && ac.state === "running"
+            ? Math.max(0, ac.currentTime - timelineAnchorAc)
+            : Math.max(0, (performance.now() - timelineAnchorPerf) / 1000);
+        if (elapsedSec >= targetDuration) {
+          finishPlayback();
           return;
         }
         setCurTime(elapsedSec);
-        const { idx, cut } = findCutAt(elapsedSec);
+        const { idx, cut } = findCutAt(elapsedSec, activeCuts);
 
-        // Pre-warm next cut 1.8s ahead and preroll play() 90ms ahead (at gain 0) for gapless cuts
-        const nextIdx = idx + 1;
-        if (nextIdx < CUTS.length) {
-          const standby = vPool[1 - activeSlot];
-          const nextCut = CUTS[nextIdx];
-          const timeToCut = cut.endSec - elapsedSec;
-          if (timeToCut <= 1.8 && prefetchedIdx !== nextIdx) {
-            prefetchedIdx = nextIdx;
-            if (!standby.src.endsWith(nextCut.src)) standby.src = nextCut.src;
-            standby.pause();
-            standby.currentTime = nextCut.sourceInSec;
-          }
-          if (timeToCut <= 0.09 && prerolledIdx !== nextIdx) {
-            prerolledIdx = nextIdx;
-            standby.play().catch(() => {});
+        if (!fallbackUsed) {
+          const nextIdx = idx + 1;
+          if (nextIdx < activeCuts.length) {
+            const standby = vPool[1 - activeSlot];
+            const nextCut = activeCuts[nextIdx];
+            const timeToCut = cut.endSec - elapsedSec;
+            if (timeToCut <= 1.8 && prefetchedIdx !== nextIdx) {
+              prefetchedIdx = nextIdx;
+              if (!standby.src.endsWith(nextCut.src)) standby.src = nextCut.src;
+              standby.pause();
+              standby.currentTime = nextCut.sourceInSec;
+            }
+            if (timeToCut <= 0.09 && prerolledIdx !== nextIdx) {
+              prerolledIdx = nextIdx;
+              standby.play().catch(() => {});
+            }
           }
         }
 
-        // Switch slots at cut boundary (already prerolled & hot)
         if (idx !== activeCutIdx) {
           cutPendingStartPerf = performance.now();
-          const prevVid = vPool[activeSlot];
-          prevVid.pause();
-          activeSlot = 1 - activeSlot;
-          activeCutIdx = idx;
-          const curVid = vPool[activeSlot];
-          if (curVid.paused) {
-            curVid.play().catch(() => {});
-          }
-          if (curVid.readyState >= 2) {
-            // Immediate frame available on swap tick
-            cutGapsMs.push(Math.round((performance.now() - cutPendingStartPerf) * 10) / 10);
-            cutPendingStartPerf = null;
-          }
-          const gMain = activeSlot === 0 ? gainNodesRef.current.v0 : gainNodesRef.current.v1;
-          const gOld = activeSlot === 0 ? gainNodesRef.current.v1 : gainNodesRef.current.v0;
-          if (gMain && gOld && gainNodesRef.current.music) {
-            gOld.gain.setTargetAtTime(0, ac.currentTime, 0.015);
-            gMain.gain.setTargetAtTime(1.0, ac.currentTime, 0.015);
-            gainNodesRef.current.music.gain.setTargetAtTime(0.22, ac.currentTime, 0.08);
+          if (fallbackUsed) {
+            const vSingle = vPool[0];
+            if (!vSingle.src.endsWith(cut.src)) vSingle.src = cut.src;
+            vSingle.currentTime = cut.sourceInSec;
+            vSingle.play().catch(() => {});
+            activeCutIdx = idx;
+          } else {
+            const prevVid = vPool[activeSlot];
+            prevVid.pause();
+            activeSlot = 1 - activeSlot;
+            activeCutIdx = idx;
+            const curVid = vPool[activeSlot];
+            if (curVid.paused) {
+              curVid.play().catch(() => {});
+            }
+            if (curVid.readyState >= 2) {
+              cutGapsMs.push(Math.round((performance.now() - cutPendingStartPerf) * 10) / 10);
+              cutPendingStartPerf = null;
+            }
+            const gMain = activeSlot === 0 ? gainNodesRef.current.v0 : gainNodesRef.current.v1;
+            const gOld = activeSlot === 0 ? gainNodesRef.current.v1 : gainNodesRef.current.v0;
+            if (gMain && gOld && gainNodesRef.current.music && ac) {
+              gOld.gain.setTargetAtTime(0, ac.currentTime, 0.015);
+              gMain.gain.setTargetAtTime(1.0, ac.currentTime, 0.015);
+              gainNodesRef.current.music.gain.setTargetAtTime(0.22, ac.currentTime, 0.08);
+            }
           }
         }
 
@@ -347,7 +429,7 @@ export default function SpikePreview() {
         if (activeVid.readyState < 2) {
           droppedFrames += 1;
         }
-        const drawMs = drawCompositeFrame(activeVid, vPip, elapsedSec);
+        const drawMs = drawCompositeFrame(activeVid, fallbackUsed ? null : vPip, elapsedSec);
         frameDrawDurs.push(drawMs);
         renderedFrames += 1;
 
@@ -379,14 +461,50 @@ export default function SpikePreview() {
     music.pause();
     setPlaying(false);
 
-    // Measure 10 scrub latencies across 0..60s
-    setStatus("Measuring 10 scrub seek latencies...");
-    const seekTargets = [4.2, 13.7, 25.4, 34.8, 46.1, 55.3, 18.0, 2.5, 41.2, 58.5];
+    // Measure 10 scrub latencies across 0..targetDuration
+    setStatus("Measuring scrub seek latencies...");
+    const seekTargets = [4.2, 13.7, 25.4, 34.8, 46.1, 55.3, 18.0, 2.5, 41.2, 58.5].filter((t) => t < targetDuration);
     const seekLatenciesMs: number[] = [];
     for (const target of seekTargets) {
-      const ms = await seekTimeline(target);
+      const ms = await seekTimeline(target, activeCuts);
       seekLatenciesMs.push(Math.round(ms * 10) / 10);
     }
+
+    // Optional Spike v2 probes: 10-minute random scrub + HEVC/10-bit proxy decode checks
+    let scrub10mLatenciesMs: number[] | undefined;
+    let hevcPlaybackOk: boolean | undefined;
+    let tenBitPlaybackOk: boolean | undefined;
+    if (config?.proxy10mSrc) {
+      setStatus("Measuring 10-min proxy random scrubbing...");
+      const vProbe = vPool[0];
+      vProbe.src = config.proxy10mSrc;
+      await new Promise<void>((r) => { vProbe.oncanplay = () => r(); setTimeout(r, 3000); });
+      const targets = [512.4, 18.2, 421.7, 95.1, 588.0, 260.5, 333.9, 142.3, 499.2, 5.8];
+      scrub10mLatenciesMs = [];
+      for (const t of targets) {
+        const st = performance.now();
+        await waitSeeked(vProbe, t);
+        drawCompositeFrame(vProbe, null, t);
+        scrub10mLatenciesMs.push(Math.round((performance.now() - st) * 10) / 10);
+      }
+    }
+    const probeNormalizedProxy = async (srcUrl: string): Promise<boolean> => {
+      const vProbe = vPool[1];
+      vProbe.src = srcUrl;
+      let ok = false;
+      await new Promise<void>((r) => {
+        vProbe.onloadeddata = () => { ok = vProbe.videoWidth > 0 && vProbe.videoHeight > 0; r(); };
+        vProbe.onerror = () => { ok = false; r(); };
+        setTimeout(r, 3500);
+      });
+      if (ok) {
+        await waitSeeked(vProbe, 1.2);
+        drawCompositeFrame(vProbe, null, 1.2);
+      }
+      return ok;
+    };
+    if (config?.hevcProxySrc) hevcPlaybackOk = await probeNormalizedProxy(config.hevcProxySrc);
+    if (config?.tenBitProxySrc) tenBitPlaybackOk = await probeNormalizedProxy(config.tenBitProxySrc);
 
     const sortedDraws = [...frameDrawDurs].sort((a, b) => a - b);
     const avgDraw = frameDrawDurs.reduce((s, x) => s + x, 0) / Math.max(1, frameDrawDurs.length);
@@ -396,8 +514,8 @@ export default function SpikePreview() {
     const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
     const subPainted = jassubRef.current?.ready ? 1 : 0;
 
-    const result: SpikeMetrics = {
-      durationMeasuredSec: 60.0,
+    const result = {
+      durationMeasuredSec: targetDuration,
       cutGapsMs,
       maxCutGapMs: cutGapsMs.length ? Math.max(...cutGapsMs) : 0,
       avgCutGapMs: cutGapsMs.length ? Math.round((cutGapsMs.reduce((a, b) => a + b, 0) / cutGapsMs.length) * 10) / 10 : 0,
@@ -409,12 +527,19 @@ export default function SpikePreview() {
       p95FrameDrawMs: Math.round(p95Draw * 100) / 100,
       longFramesOver16ms: longFrames,
       seekLatenciesMs,
-      avgSeekLatencyMs: Math.round((seekLatenciesMs.reduce((a, b) => a + b, 0) / seekLatenciesMs.length) * 10) / 10,
-      maxSeekLatencyMs: Math.max(...seekLatenciesMs),
+      avgSeekLatencyMs: seekLatenciesMs.length ? Math.round((seekLatenciesMs.reduce((a, b) => a + b, 0) / seekLatenciesMs.length) * 10) / 10 : 0,
+      maxSeekLatencyMs: seekLatenciesMs.length ? Math.max(...seekLatenciesMs) : 0,
       jsHeapUsedMb: mem ? Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
       jsHeapTotalMb: mem ? Math.round((mem.totalJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
       jassubReady: Boolean(jassubRef.current),
       jassubPaintedPixels: subPainted,
+      fallbackUsed,
+      browserNotes,
+      scrub10mLatenciesMs,
+      scrub10mAvgMs: scrub10mLatenciesMs?.length ? Math.round((scrub10mLatenciesMs.reduce((a, b) => a + b, 0) / scrub10mLatenciesMs.length) * 10) / 10 : undefined,
+      scrub10mMaxMs: scrub10mLatenciesMs?.length ? Math.max(...scrub10mLatenciesMs) : undefined,
+      hevcPlaybackOk,
+      tenBitPlaybackOk,
     };
     setMetrics(result);
     setStatus("Spike complete");

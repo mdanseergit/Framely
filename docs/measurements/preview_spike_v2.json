@@ -1,0 +1,233 @@
+{
+  "measured_at": "2026-12-09T03:52:58.587Z",
+  "hardware": {
+    "cpu": "12th Gen Intel(R) Core(TM) i5-1235U",
+    "gpu": "Intel(R) Iris(R) Xe Graphics"
+  },
+  "source_note": "Synthetic high-motion multi-pattern footage (/data/eval-media/phone.mp4 missing)",
+  "results": [
+    {
+      "name": "Chrome (real machine)",
+      "headed": true,
+      "passed": true,
+      "pageErrors": [],
+      "metrics": {
+        "durationMeasuredSec": 60,
+        "cutGapsMs": [
+          0.1,
+          0.2,
+          0.1,
+          0.1,
+          0
+        ],
+        "maxCutGapMs": 0.2,
+        "avgCutGapMs": 0.1,
+        "avDriftSamplesMs": [
+          {
+            "tSec": 10,
+            "driftMs": 7.8
+          },
+          {
+            "tSec": 20,
+            "driftMs": 1.1
+          },
+          {
+            "tSec": 30,
+            "driftMs": 3.1
+          },
+          {
+            "tSec": 40,
+            "driftMs": 10.9
+          },
+          {
+            "tSec": 50,
+            "driftMs": 10.1
+          }
+        ],
+        "maxAbsAvDriftMs": 10.9,
+        "renderedFrames": 3631,
+        "droppedFrames": 1,
+        "avgFrameDrawMs": 0.27,
+        "p95FrameDrawMs": 0.6,
+        "longFramesOver16ms": 0,
+        "seekLatenciesMs": [
+          4.5,
+          31.4,
+          46.7,
+          65.7,
+          21.6,
+          62.5,
+          5.4,
+          22.3,
+          9.8,
+          40.1
+        ],
+        "avgSeekLatencyMs": 31,
+        "maxSeekLatencyMs": 65.7,
+        "jsHeapUsedMb": 19,
+        "jsHeapTotalMb": 29.3,
+        "jassubReady": true,
+        "jassubPaintedPixels": 1,
+        "fallbackUsed": false,
+        "browserNotes": [
+          "rAF throttled; completed via monotonic watchdog"
+        ],
+        "scrub10mLatenciesMs": [
+          6,
+          25.7,
+          4.4,
+          1.7,
+          2.1,
+          9.2,
+          3,
+          2,
+          12.2,
+          2.8
+        ],
+        "scrub10mAvgMs": 6.9,
+        "scrub10mMaxMs": 25.7,
+        "hevcPlaybackOk": true,
+        "tenBitPlaybackOk": true
+      }
+    },
+    {
+      "name": "Firefox (Playwright 159)",
+      "headed": true,
+      "passed": true,
+      "pageErrors": [],
+      "metrics": {
+        "durationMeasuredSec": 60,
+        "cutGapsMs": [
+          0,
+          1,
+          0,
+          0,
+          0
+        ],
+        "maxCutGapMs": 1,
+        "avgCutGapMs": 0.2,
+        "avDriftSamplesMs": [
+          {
+            "tSec": 10,
+            "driftMs": -29.3
+          },
+          {
+            "tSec": 20,
+            "driftMs": -32
+          },
+          {
+            "tSec": 30,
+            "driftMs": -10.7
+          },
+          {
+            "tSec": 40,
+            "driftMs": -29.3
+          },
+          {
+            "tSec": 50,
+            "driftMs": -21.3
+          }
+        ],
+        "maxAbsAvDriftMs": 32,
+        "renderedFrames": 1963,
+        "droppedFrames": 0,
+        "avgFrameDrawMs": 0.09,
+        "p95FrameDrawMs": 1,
+        "longFramesOver16ms": 0,
+        "seekLatenciesMs": [
+          176,
+          116,
+          144,
+          111,
+          137,
+          110,
+          37,
+          137,
+          42,
+          101
+        ],
+        "avgSeekLatencyMs": 111.1,
+        "maxSeekLatencyMs": 176,
+        "jsHeapUsedMb": null,
+        "jsHeapTotalMb": null,
+        "jassubReady": true,
+        "jassubPaintedPixels": 1,
+        "fallbackUsed": false,
+        "browserNotes": [],
+        "scrub10mLatenciesMs": [
+          17,
+          6,
+          6,
+          4,
+          3,
+          2,
+          9,
+          9,
+          6,
+          9
+        ],
+        "scrub10mAvgMs": 7.1,
+        "scrub10mMaxMs": 17,
+        "hevcPlaybackOk": true,
+        "tenBitPlaybackOk": true
+      }
+    },
+    {
+      "name": "Firefox Fallback Mode",
+      "headed": true,
+      "passed": true,
+      "pageErrors": [],
+      "metrics": {
+        "durationMeasuredSec": 15,
+        "cutGapsMs": [
+          131
+        ],
+        "maxCutGapMs": 131,
+        "avgCutGapMs": 131,
+        "avDriftSamplesMs": [
+          {
+            "tSec": 10,
+            "driftMs": -32
+          }
+        ],
+        "maxAbsAvDriftMs": 32,
+        "renderedFrames": 789,
+        "droppedFrames": 7,
+        "avgFrameDrawMs": 0.1,
+        "p95FrameDrawMs": 1,
+        "longFramesOver16ms": 0,
+        "seekLatenciesMs": [
+          158,
+          177,
+          158
+        ],
+        "avgSeekLatencyMs": 164.3,
+        "maxSeekLatencyMs": 177,
+        "jsHeapUsedMb": null,
+        "jsHeapTotalMb": null,
+        "jassubReady": true,
+        "jassubPaintedPixels": 1,
+        "fallbackUsed": true,
+        "browserNotes": [
+          "Single-video reduced-feature fallback active"
+        ],
+        "scrub10mLatenciesMs": [
+          16,
+          4,
+          5,
+          4,
+          3,
+          3,
+          7,
+          9,
+          6,
+          6
+        ],
+        "scrub10mAvgMs": 6.3,
+        "scrub10mMaxMs": 16,
+        "hevcPlaybackOk": true,
+        "tenBitPlaybackOk": true
+      }
+    }
+  ]
+}

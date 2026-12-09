@@ -27,7 +27,7 @@ export type CommitFn = (
 ) => Promise<{ revision: number; timeline?: Timeline } | void>;
 
 function trimHistoryToBudget(entries: HistoryEntry[]): HistoryEntry[] {
-  let trimmed = entries.slice(-MAX_UNDO_HISTORY);
+  const trimmed = entries.slice(-MAX_UNDO_HISTORY);
   let total = trimmed.reduce((s, e) => s + e.approxBytes, 0);
   while (trimmed.length > 1 && total > MAX_UNDO_MEMORY_BYTES) {
     const dropped = trimmed.shift()!;
