@@ -144,3 +144,9 @@
 
 ## Next
 - Open `http://127.0.0.1:5173` in your browser, or run `docker compose up -d` on a Docker host if container deployment is needed.
+
+### Timeline Editor Phase T0 (Audit & Architecture Decisions)
+- Created isolated branch `feature/timeline-editor` from `origin/main` (`2f9e017`) in clean ASCII worktree `C:\dev\Framely-timeline` (leaving `site/showcase` untouched).
+- Audited current storage (`generated_clips`, `clip_edit_versions`, `ShortBlueprint`, `EditPlan`), FFmpeg/ASS rendering (`shorts_render.rs`, `caption.rs`), `reframe.rs`, `ClipEditor.tsx`, `Home.tsx`, `/media/upload` + `/api/v1/uploads`, HTTP Range streaming (`clips.rs`), render caches (`perf.rs`), and stubbed edit endpoints (`tasks.rs`, `ai_edit.rs`, `open_mcp.rs`) into [docs/TIMELINE_AUDIT.md](docs/TIMELINE_AUDIT.md).
+- Recorded T0 architectural decisions (#24 Custom virtualized timeline, #25 Zustand + inverse Command Log, #26 Hybrid HTML5/Canvas + JASSUB WASM parity compositor, #27 Cached 1080x1920 reframed intermediate with ±5s handles) in [DECISIONS.md](DECISIONS.md).
+- Next: Phase T1 (Footage Upload, Security Validation & Media Bin).
