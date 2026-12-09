@@ -185,4 +185,5 @@
 - **Master Plan & WP3a Root-Cause Audit:**
   - Saved full Part 1 + Part 2 Master Plan verbatim into [docs/MASTER_PLAN.md](docs/MASTER_PLAN.md) (`a01845d`).
   - Audited all 54 N6 evaluated clips (`43` pass / `11` fail), inspected `10` failing & `10` passing re-transcribed texts, diagnosed ETA estimation `63-70%` under-prediction, and verified `docs/clip-review.html` + `tests/eval/` tooling in [docs/QUALITY_GAP_ANALYSIS.md](docs/QUALITY_GAP_ANALYSIS.md).
-  - Ready for PR `#20` merge into `main`, then rebase/merge `main` into PR `#19` before executing WP3a fixes.
+  - **WP3a Step 2a (Fixed Evaluator & Re-Baseline):** Built shared language-aware validator [text_boundary.rs](backend/crates/worker/src/pipeline/text_boundary.rs) (`en/es/fr/de/pt/ja/ko`, `4/4` unit tests passing), wired it into `framely eval-clips` (`--from-json` / `--media-root`), and re-evaluated all 54 rendered N6 MP4s (`clip_quality_rebaseline.json`): **87.0%** clean starts, **77.8%** clean ends, **77.8%** payoff, **100.0%** hook present, **22.2%** weak hooks (`0` sponsor overlaps / duplicates). Published in [docs/CLIP_QUALITY.md](docs/CLIP_QUALITY.md).
+  - Ready for PR `#20` merge into `main`, then rebase/merge `main` into PR `#19` before executing WP3a selector/ETA fixes (2b–2f).
