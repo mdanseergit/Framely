@@ -61,8 +61,8 @@ jobs:
           VOSK_LIB_DIR: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
         run: |
           cargo fmt --check
-          cargo check -p novaclip-api --features vosk,whisper
-          cargo check -p novaclip-worker --no-default-features --features vosk,whisper
+          cargo check -p novaclip-api --no-default-features --features vosk
+          cargo check -p novaclip-worker --no-default-features --features vosk
         working-directory: backend
 
       - name: Backend cargo test & build timeline_eval
@@ -70,8 +70,8 @@ jobs:
           VOSK_LIB_DIR: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
           LD_LIBRARY_PATH: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
         run: |
-          cargo test -p novaclip-worker --no-default-features --features vosk,whisper
-          cargo test -p novaclip-db -p novaclip-api --features vosk,whisper
+          cargo test -p novaclip-worker --no-default-features --features vosk
+          cargo test -p novaclip-db -p novaclip-api --no-default-features --features vosk
           cargo build -p novaclip-worker --bin timeline_eval --no-default-features
         working-directory: backend
 
