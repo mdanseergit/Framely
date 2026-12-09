@@ -8,6 +8,45 @@ import type {
   Track,
 } from "./types.ts";
 
+export const MAX_OPS_PER_BATCH = 500;
+export const MAX_TRACKS_PER_TIMELINE = 20;
+export const MAX_ITEMS_PER_TIMELINE = 5000;
+export const MAX_CAPTIONS_PER_TIMELINE = 2000;
+
+export function extractErrorCode(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  const m = msg.match(/^\[(E_[A-Z0-9_]+)\]/);
+  return m ? m[1] : "E_UNKNOWN";
+}
+
+function canonicalizeValue(val: unknown): string {
+  if (val === null || val === undefined) return "null";
+  if (typeof val === "boolean") return val ? "true" : "false";
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) return "null";
+    if (Math.abs(val - Math.trunc(val)) < 1e-9 && Math.abs(val) < 9e15) {
+      return String(Math.trunc(val));
+    }
+    return val.toFixed(6).replace(/\.?0+$/, "");
+  }
+  if (typeof val === "string") return JSON.stringify(val);
+  if (Array.isArray(val)) {
+    return `[${val.map((v) => canonicalizeValue(v)).join(",")}]`;
+  }
+  if (typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeValue(obj[k])}`).join(",")}}`;
+  }
+  return "null";
+}
+
+export function canonicalTimelineJson(doc: Timeline): string {
+  const c = cloneDoc(doc);
+  c.revision = 0;
+  return canonicalizeValue(c);
+}
+
 export function cloneDoc(doc: Timeline): Timeline {
   return structuredClone(doc);
 }
@@ -98,30 +137,41 @@ function findItemPos(doc: Timeline, itemId: string): [number, number] {
     const ii = doc.tracks[ti].items.findIndex((x) => x.id === itemId);
     if (ii !== -1) return [ti, ii];
   }
-  throw new Error(`Item '${itemId}' not found`);
+  throw new Error(`[E_ITEM_NOT_FOUND] Item '${itemId}' not found`);
 }
 
 function findTrackIdx(doc: Timeline, trackId: string): number {
   const idx = doc.tracks.findIndex((t) => t.id === trackId);
-  if (idx === -1) throw new Error(`Track '${trackId}' not found`);
+  if (idx === -1) throw new Error(`[E_TRACK_NOT_FOUND] Track '${trackId}' not found`);
   return idx;
 }
 
 function ensureUnlocked(track: Track) {
-  if (track.locked) throw new Error(`Track '${track.id}' is locked`);
+  if (track.locked) throw new Error(`[E_TRACK_LOCKED] Track '${track.id}' is locked`);
+}
+
+function totalItemsCount(doc: Timeline): number {
+  return doc.tracks.reduce((acc, t) => acc + t.items.length, 0);
+}
+
+function totalCaptionsCount(doc: Timeline): number {
+  return doc.tracks.reduce((acc, t) => acc + t.captions.length, 0);
 }
 
 export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
   const inv: TimelineOp[] = [];
   switch (op.op) {
     case "add_item": {
-      if (op.item.duration_us <= 0 || op.item.start_us < 0) {
-        throw new Error("Invalid item timing");
+      if (op.item.duration_us <= 0 || op.item.start_us < 0 || op.item.source_in_us < 0 || op.item.source_out_us < op.item.source_in_us) {
+        throw new Error("[E_INVALID_TIMING] Invalid item timing");
+      }
+      if (totalItemsCount(doc) >= MAX_ITEMS_PER_TIMELINE) {
+        throw new Error(`[E_LIMIT_EXCEEDED] Maximum items per timeline (${MAX_ITEMS_PER_TIMELINE}) reached`);
       }
       const ti = findTrackIdx(doc, op.track_id);
       ensureUnlocked(doc.tracks[ti]);
       if (doc.tracks.some((t) => t.items.some((x) => x.id === op.item.id))) {
-        throw new Error(`Duplicate item id '${op.item.id}'`);
+        throw new Error(`[E_DUPLICATE_ID] Duplicate item id '${op.item.id}'`);
       }
       const item = { ...structuredClone(op.item), track_id: op.track_id };
       doc.tracks[ti].items.push(item);
@@ -130,7 +180,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       break;
     }
     case "move_item": {
-      if (op.new_start_us < 0) throw new Error("new_start_us must be non-negative");
+      if (op.new_start_us < 0) throw new Error("[E_INVALID_TIMING] new_start_us must be non-negative");
       const [fromTi, fromIi] = findItemPos(doc, op.item_id);
       ensureUnlocked(doc.tracks[fromTi]);
       const toTi = findTrackIdx(doc, op.to_track_id);
@@ -157,17 +207,21 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       break;
     }
     case "trim_item": {
-      if (
-        op.new_start_us < 0 ||
-        op.new_duration_us <= 0 ||
-        op.new_source_in_us < 0 ||
-        op.new_source_out_us < op.new_source_in_us
-      ) {
-        throw new Error("Invalid trim bounds");
+      if (op.new_start_us < 0 || op.new_duration_us <= 0) {
+        throw new Error("[E_INVALID_TIMING] Invalid trim timing");
+      }
+      if (op.new_source_in_us < 0 || op.new_source_out_us < op.new_source_in_us) {
+        throw new Error("[E_INVALID_BOUNDS] Invalid trim source bounds");
       }
       const [ti, ii] = findItemPos(doc, op.item_id);
       ensureUnlocked(doc.tracks[ti]);
       const old = structuredClone(doc.tracks[ti].items[ii]);
+      if (old.asset_id) {
+        const asset = doc.assets.find((a) => a.id === old.asset_id);
+        if (asset && (asset.kind === "video" || asset.kind === "audio") && asset.duration_us > 0 && op.new_source_out_us > asset.duration_us) {
+          throw new Error("[E_INVALID_BOUNDS] Trim source_out_us exceeds source asset duration");
+        }
+      }
       const oldEnd = old.start_us + old.duration_us;
       const newEnd = op.new_start_us + op.new_duration_us;
       const isMainVideo = doc.tracks[ti].type === "video" && doc.tracks[ti].magnetic;
@@ -236,13 +290,16 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
     }
     case "split_item": {
       if (doc.tracks.some((t) => t.items.some((x) => x.id === op.new_right_id))) {
-        throw new Error(`Duplicate right item id '${op.new_right_id}'`);
+        throw new Error(`[E_DUPLICATE_ID] Duplicate right item id '${op.new_right_id}'`);
+      }
+      if (totalItemsCount(doc) >= MAX_ITEMS_PER_TIMELINE) {
+        throw new Error("[E_LIMIT_EXCEEDED] Maximum items per timeline reached");
       }
       const [ti, ii] = findItemPos(doc, op.item_id);
       ensureUnlocked(doc.tracks[ti]);
       const orig = structuredClone(doc.tracks[ti].items[ii]);
       if (op.split_us <= orig.start_us || op.split_us >= orig.start_us + orig.duration_us) {
-        throw new Error("split_us must fall strictly inside item range");
+        throw new Error("[E_INVALID_TIMING] split_us must fall strictly inside item range");
       }
       const leftDur = op.split_us - orig.start_us;
       const rightDur = orig.duration_us - leftDur;
@@ -338,10 +395,13 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       break;
     }
     case "duplicate_item": {
+      if (totalItemsCount(doc) >= MAX_ITEMS_PER_TIMELINE) {
+        throw new Error("[E_LIMIT_EXCEEDED] Maximum items per timeline reached");
+      }
       const [ti, ii] = findItemPos(doc, op.item_id);
       ensureUnlocked(doc.tracks[ti]);
       if (doc.tracks.some((t) => t.items.some((x) => x.id === op.new_item_id))) {
-        throw new Error(`Duplicate item id '${op.new_item_id}'`);
+        throw new Error(`[E_DUPLICATE_ID] Duplicate item id '${op.new_item_id}'`);
       }
       const copy = structuredClone(doc.tracks[ti].items[ii]);
       copy.id = op.new_item_id;
@@ -363,7 +423,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       const prevMod = it.flags.user_modified;
 
       if (op.opacity !== undefined && op.opacity !== null) {
-        if (op.opacity < 0 || op.opacity > 1) throw new Error("Opacity out of bounds 0..1");
+        if (op.opacity < 0 || op.opacity > 1) throw new Error("[E_INVALID_BOUNDS] Opacity out of bounds 0..1");
         it.opacity = op.opacity;
       }
       if (op.transform !== undefined && op.transform !== null) {
@@ -391,7 +451,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       break;
     }
     case "set_speed": {
-      if (op.speed < 0.1 || op.speed > 16.0) throw new Error("Speed out of range 0.1..16.0");
+      if (op.speed < 0.1 || op.speed > 16.0) throw new Error("[E_INVALID_BOUNDS] Speed out of range 0.1..16.0");
       const [ti, ii] = findItemPos(doc, op.item_id);
       ensureUnlocked(doc.tracks[ti]);
       const it = doc.tracks[ti].items[ii];
@@ -400,7 +460,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       const oldMod = it.flags.user_modified;
       it.speed = op.speed;
       if (op.new_duration_us !== undefined && op.new_duration_us !== null) {
-        if (op.new_duration_us <= 0) throw new Error("Duration must be positive");
+        if (op.new_duration_us <= 0) throw new Error("[E_INVALID_TIMING] Duration must be positive");
         it.duration_us = op.new_duration_us;
       } else {
         const srcSpan = Math.max(1, it.source_out_us - it.source_in_us);
@@ -421,7 +481,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
     }
     case "set_volume": {
       if (op.volume < 0 || op.volume > 4.0 || op.fade_in_us < 0 || op.fade_out_us < 0) {
-        throw new Error("Invalid volume/fade values");
+        throw new Error("[E_INVALID_BOUNDS] Invalid volume/fade values");
       }
       const [ti, ii] = findItemPos(doc, op.item_id);
       ensureUnlocked(doc.tracks[ti]);
@@ -448,11 +508,14 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       break;
     }
     case "add_track": {
+      if (doc.tracks.length >= MAX_TRACKS_PER_TIMELINE) {
+        throw new Error(`[E_LIMIT_EXCEEDED] Maximum tracks per timeline (${MAX_TRACKS_PER_TIMELINE}) reached`);
+      }
       if (doc.tracks.some((t) => t.id === op.track.id)) {
-        throw new Error(`Duplicate track id '${op.track.id}'`);
+        throw new Error(`[E_DUPLICATE_ID] Duplicate track id '${op.track.id}'`);
       }
       if (op.track.magnetic && doc.tracks.some((t) => t.magnetic)) {
-        throw new Error("Only one magnetic main track permitted");
+        throw new Error("[E_MAGNETIC_CONFLICT] Only one magnetic main track permitted");
       }
       const pos = Math.min(op.index ?? doc.tracks.length, doc.tracks.length);
       doc.tracks.splice(pos, 0, structuredClone(op.track));
@@ -515,12 +578,15 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
     }
     case "add_caption_segment": {
       if (op.segment.start_us < 0 || op.segment.end_us <= op.segment.start_us) {
-        throw new Error("Invalid caption timing");
+        throw new Error("[E_INVALID_TIMING] Invalid caption timing");
+      }
+      if (totalCaptionsCount(doc) >= MAX_CAPTIONS_PER_TIMELINE) {
+        throw new Error(`[E_LIMIT_EXCEEDED] Maximum captions per timeline (${MAX_CAPTIONS_PER_TIMELINE}) reached`);
       }
       const ti = findTrackIdx(doc, op.track_id);
       ensureUnlocked(doc.tracks[ti]);
       if (doc.tracks[ti].captions.some((c) => c.id === op.segment.id)) {
-        throw new Error(`Duplicate caption id '${op.segment.id}'`);
+        throw new Error(`[E_DUPLICATE_ID] Duplicate caption id '${op.segment.id}'`);
       }
       doc.tracks[ti].captions.push(structuredClone(op.segment));
       doc.tracks[ti].captions.sort((a, b) => a.start_us - b.start_us);
@@ -535,7 +601,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       const ti = findTrackIdx(doc, op.track_id);
       ensureUnlocked(doc.tracks[ti]);
       const ci = doc.tracks[ti].captions.findIndex((c) => c.id === op.segment_id);
-      if (ci === -1) throw new Error(`Caption '${op.segment_id}' not found`);
+      if (ci === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Caption '${op.segment_id}' not found`);
       const [removed] = doc.tracks[ti].captions.splice(ci, 1);
       inv.push({
         op: "add_caption_segment",
@@ -548,7 +614,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       const ti = findTrackIdx(doc, op.track_id);
       ensureUnlocked(doc.tracks[ti]);
       const ci = doc.tracks[ti].captions.findIndex((c) => c.id === op.segment.id);
-      if (ci === -1) throw new Error(`Caption '${op.segment.id}' not found`);
+      if (ci === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Caption '${op.segment.id}' not found`);
       const old = structuredClone(doc.tracks[ti].captions[ci]);
       doc.tracks[ti].captions[ci] = structuredClone(op.segment);
       doc.tracks[ti].captions.sort((a, b) => a.start_us - b.start_us);
@@ -559,7 +625,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       const ti = findTrackIdx(doc, op.track_id);
       ensureUnlocked(doc.tracks[ti]);
       const ci = doc.tracks[ti].captions.findIndex((c) => c.id === op.segment_id);
-      if (ci === -1) throw new Error(`Caption '${op.segment_id}' not found`);
+      if (ci === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Caption '${op.segment_id}' not found`);
       const old = structuredClone(doc.tracks[ti].captions[ci]);
       doc.tracks[ti].captions[ci].words = redistributeCaptionWords(
         old.start_us,
@@ -572,12 +638,12 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
     }
     case "retime_caption": {
       if (op.new_start_us < 0 || op.new_end_us <= op.new_start_us) {
-        throw new Error("Invalid caption retime bounds");
+        throw new Error("[E_INVALID_TIMING] Invalid caption retime bounds");
       }
       const ti = findTrackIdx(doc, op.track_id);
       ensureUnlocked(doc.tracks[ti]);
       const ci = doc.tracks[ti].captions.findIndex((c) => c.id === op.segment_id);
-      if (ci === -1) throw new Error(`Caption '${op.segment_id}' not found`);
+      if (ci === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Caption '${op.segment_id}' not found`);
       const old = structuredClone(doc.tracks[ti].captions[ci]);
       doc.tracks[ti].captions[ci].words = retimeWords(
         old.words,
@@ -594,13 +660,16 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       break;
     }
     case "split_caption": {
+      if (totalCaptionsCount(doc) >= MAX_CAPTIONS_PER_TIMELINE) {
+        throw new Error("[E_LIMIT_EXCEEDED] Maximum captions per timeline reached");
+      }
       const ti = findTrackIdx(doc, op.track_id);
       ensureUnlocked(doc.tracks[ti]);
       const ci = doc.tracks[ti].captions.findIndex((c) => c.id === op.segment_id);
-      if (ci === -1) throw new Error(`Caption '${op.segment_id}' not found`);
+      if (ci === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Caption '${op.segment_id}' not found`);
       const old = structuredClone(doc.tracks[ti].captions[ci]);
       if (op.word_index <= 0 || op.word_index >= old.words.length) {
-        throw new Error("word_index out of bounds for split_caption");
+        throw new Error("[E_INVALID_TIMING] word_index out of bounds for split_caption");
       }
       const splitT = old.words[op.word_index].start_us;
       const left = structuredClone(old);
@@ -634,9 +703,9 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       ensureUnlocked(doc.tracks[ti]);
       const ci = doc.tracks[ti].captions.findIndex((c) => c.id === op.segment_id);
       const ni = doc.tracks[ti].captions.findIndex((c) => c.id === op.next_segment_id);
-      if (ci === -1 || ni === -1 || ci === ni) {
-        throw new Error("Invalid captions for merge");
-      }
+      if (ci === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Caption '${op.segment_id}' not found`);
+      if (ni === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Next caption '${op.next_segment_id}' not found`);
+      if (ci === ni) throw new Error("[E_INVALID_SCOPE] Cannot merge caption with itself");
       const oldFirst = structuredClone(doc.tracks[ti].captions[ci]);
       const oldSecond = structuredClone(doc.tracks[ti].captions[ni]);
       const merged = structuredClone(oldFirst);
@@ -667,23 +736,28 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
         doc.caption_style_default = structuredClone(op.style as CaptionStyle);
         inv.push({ op: "set_caption_style", scope: "all", style: oldVal });
       } else if (op.scope === "segment") {
-        if (!op.track_id || !op.segment_id) throw new Error("track_id and segment_id required");
+        if (!op.track_id || !op.segment_id) throw new Error("[E_INVALID_SCOPE] track_id and segment_id required");
         const ti = findTrackIdx(doc, op.track_id);
         const ci = doc.tracks[ti].captions.findIndex((c) => c.id === op.segment_id);
-        if (ci === -1) throw new Error(`Caption '${op.segment_id}' not found`);
+        if (ci === -1) throw new Error(`[E_CAPTION_NOT_FOUND] Caption '${op.segment_id}' not found`);
         const oldOv = doc.tracks[ti].captions[ci].style_override ?? null;
+        const oldMod = doc.tracks[ti].captions[ci].flags.user_modified;
         doc.tracks[ti].captions[ci].style_override =
           op.style === null ? null : (structuredClone(op.style) as Record<string, unknown>);
-        doc.tracks[ti].captions[ci].flags.user_modified = true;
+        doc.tracks[ti].captions[ci].flags.user_modified =
+          op.mark_user_modified !== undefined && op.mark_user_modified !== null
+            ? op.mark_user_modified
+            : true;
         inv.push({
           op: "set_caption_style",
           scope: "segment",
           track_id: op.track_id,
           segment_id: op.segment_id,
           style: oldOv,
+          mark_user_modified: oldMod,
         });
       } else if (op.scope === "speaker") {
-        if (!op.speaker) throw new Error("speaker required");
+        if (!op.speaker) throw new Error("[E_INVALID_SCOPE] speaker required");
         if (!doc.caption_style_default.speaker_colors) {
           doc.caption_style_default.speaker_colors = {};
         }
@@ -700,13 +774,13 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
           style: prev,
         });
       } else {
-        throw new Error(`Invalid set_caption_style scope '${op.scope}'`);
+        throw new Error(`[E_INVALID_SCOPE] Invalid set_caption_style scope '${op.scope}'`);
       }
       break;
     }
     case "add_asset": {
       if (doc.assets.some((a) => a.id === op.asset.id)) {
-        throw new Error(`Duplicate asset id '${op.asset.id}'`);
+        throw new Error(`[E_DUPLICATE_ID] Duplicate asset id '${op.asset.id}'`);
       }
       doc.assets.push(structuredClone(op.asset));
       inv.push({ op: "remove_asset", asset_id: op.asset.id });
@@ -714,7 +788,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
     }
     case "remove_asset": {
       const ai = doc.assets.findIndex((a) => a.id === op.asset_id);
-      if (ai === -1) throw new Error(`Asset '${op.asset_id}' not found`);
+      if (ai === -1) throw new Error(`[E_ASSET_NOT_FOUND] Asset '${op.asset_id}' not found`);
       const [removed] = doc.assets.splice(ai, 1);
       inv.push({ op: "add_asset", asset: removed });
       break;
@@ -743,9 +817,18 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       ensureUnlocked(doc.tracks[ti]);
       const it = doc.tracks[ti].items[ii];
       const oldTr = it.transition_in ?? null;
+      const oldMod = it.flags.user_modified;
       it.transition_in = op.transition_in ?? null;
-      it.flags.user_modified = true;
-      inv.push({ op: "add_transition", item_id: op.item_id, transition_in: oldTr });
+      it.flags.user_modified =
+        op.mark_user_modified !== undefined && op.mark_user_modified !== null
+          ? op.mark_user_modified
+          : true;
+      inv.push({
+        op: "add_transition",
+        item_id: op.item_id,
+        transition_in: oldTr,
+        mark_user_modified: oldMod,
+      });
       break;
     }
     case "set_keyframes": {
@@ -768,9 +851,9 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
       break;
     }
     case "add_marker": {
-      if (op.marker.time_us < 0) throw new Error("Marker time_us must be non-negative");
+      if (op.marker.time_us < 0) throw new Error("[E_INVALID_TIMING] Marker time_us must be non-negative");
       if (doc.markers.some((m) => m.id === op.marker.id)) {
-        throw new Error(`Duplicate marker id '${op.marker.id}'`);
+        throw new Error(`[E_DUPLICATE_ID] Duplicate marker id '${op.marker.id}'`);
       }
       doc.markers.push(structuredClone(op.marker));
       doc.markers.sort((a, b) => a.time_us - b.time_us);
@@ -779,7 +862,7 @@ export function applyOp(doc: Timeline, op: TimelineOp): TimelineOp[] {
     }
     case "remove_marker": {
       const mi = doc.markers.findIndex((m) => m.id === op.marker_id);
-      if (mi === -1) throw new Error(`Marker '${op.marker_id}' not found`);
+      if (mi === -1) throw new Error(`[E_MARKER_NOT_FOUND] Marker '${op.marker_id}' not found`);
       const [removed] = doc.markers.splice(mi, 1);
       inv.push({ op: "add_marker", marker: removed });
       break;
@@ -817,9 +900,12 @@ export function applyBatch(
   expectedRevision: number | null,
   ops: TimelineOp[]
 ): AppliedBatch {
+  if (ops.length > MAX_OPS_PER_BATCH) {
+    throw new Error(`[E_LIMIT_EXCEEDED] Too many ops in single request (${ops.length} > ${MAX_OPS_PER_BATCH})`);
+  }
   if (expectedRevision !== null && doc.revision !== expectedRevision) {
     throw new Error(
-      `Revision conflict: expected revision ${expectedRevision}, current revision ${doc.revision}`
+      `[E_REV_CONFLICT] Revision conflict: expected revision ${expectedRevision}, current revision ${doc.revision}`
     );
   }
   const backup = cloneDoc(doc);

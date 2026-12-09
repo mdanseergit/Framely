@@ -224,6 +224,7 @@ export type TimelineOp =
       segment_id?: string | null;
       speaker?: string | null;
       style: unknown;
+      mark_user_modified?: boolean | null;
     }
   | { op: "add_asset"; asset: TimelineAsset }
   | { op: "remove_asset"; asset_id: string }
@@ -233,7 +234,12 @@ export type TimelineOp =
       new_asset_id?: string | null;
       preserve_user_modified?: boolean | null;
     }
-  | { op: "add_transition"; item_id: string; transition_in?: TransitionSpec | null }
+  | {
+      op: "add_transition";
+      item_id: string;
+      transition_in?: TransitionSpec | null;
+      mark_user_modified?: boolean | null;
+    }
   | {
       op: "set_keyframes";
       item_id: string;

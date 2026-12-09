@@ -350,6 +350,7 @@ async fn reburn_captions_simple(
                 segment_id: None,
                 speaker: None,
                 style: serde_json::to_value(st)?,
+                mark_user_modified: None,
             },
         ],
     )

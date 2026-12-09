@@ -5,6 +5,83 @@ use super::schema::{
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+pub const MAX_OPS_PER_BATCH: usize = 500;
+pub const MAX_TRACKS_PER_TIMELINE: usize = 20;
+pub const MAX_ITEMS_PER_TIMELINE: usize = 5000;
+pub const MAX_CAPTIONS_PER_TIMELINE: usize = 2000;
+
+pub fn extract_error_code(msg: &str) -> &str {
+    if let Some(rest) = msg.strip_prefix('[') {
+        if let Some((code, _)) = rest.split_once(']') {
+            return code;
+        }
+    }
+    "E_UNKNOWN"
+}
+
+fn canonicalize_json(val: &Value, buf: &mut String) {
+    match val {
+        Value::Null => buf.push_str("null"),
+        Value::Bool(b) => buf.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                buf.push_str(&i.to_string());
+            } else if let Some(u) = n.as_u64() {
+                buf.push_str(&u.to_string());
+            } else if let Some(f) = n.as_f64() {
+                if !f.is_finite() {
+                    buf.push_str("null");
+                } else if (f - f.trunc()).abs() < 1e-9 && f.abs() < 9.0e15 {
+                    buf.push_str(&(f.trunc() as i64).to_string());
+                } else {
+                    let s = format!("{:.6}", f);
+                    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+                    buf.push_str(trimmed);
+                }
+            }
+        }
+        Value::String(s) => {
+            buf.push_str(&serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()));
+        }
+        Value::Array(arr) => {
+            buf.push('[');
+            for (i, item) in arr.iter().enumerate() {
+                if i > 0 {
+                    buf.push(',');
+                }
+                canonicalize_json(item, buf);
+            }
+            buf.push(']');
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            buf.push('{');
+            for (i, k) in keys.iter().enumerate() {
+                if i > 0 {
+                    buf.push(',');
+                }
+                buf.push_str(&serde_json::to_string(k).unwrap_or_else(|_| "\"\"".into()));
+                buf.push(':');
+                canonicalize_json(&map[*k], buf);
+            }
+            buf.push('}');
+        }
+    }
+}
+
+pub fn canonical_timeline_hash(doc: &Timeline) -> String {
+    let mut clone = doc.clone();
+    clone.revision = 0;
+    let val = serde_json::to_value(&clone).unwrap_or(Value::Null);
+    let mut s = String::with_capacity(4096);
+    canonicalize_json(&val, &mut s);
+    let mut h = Sha256::new();
+    h.update(s.as_bytes());
+    h.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -141,6 +218,8 @@ pub enum TimelineOp {
         #[serde(default)]
         speaker: Option<String>,
         style: Value,
+        #[serde(default)]
+        mark_user_modified: Option<bool>,
     },
     AddAsset {
         asset: TimelineAsset,
@@ -157,6 +236,8 @@ pub enum TimelineOp {
     AddTransition {
         item_id: String,
         transition_in: Option<TransitionSpec>,
+        #[serde(default)]
+        mark_user_modified: Option<bool>,
     },
     SetKeyframes {
         item_id: String,
@@ -257,21 +338,29 @@ fn find_item_pos(doc: &Timeline, item_id: &str) -> Result<(usize, usize)> {
             return Ok((ti, ii));
         }
     }
-    bail!("Item '{}' not found", item_id)
+    bail!("[E_ITEM_NOT_FOUND] Item '{}' not found", item_id)
 }
 
 fn find_track_idx(doc: &Timeline, track_id: &str) -> Result<usize> {
     doc.tracks
         .iter()
         .position(|t| t.id == track_id)
-        .ok_or_else(|| anyhow::anyhow!("Track '{}' not found", track_id))
+        .ok_or_else(|| anyhow::anyhow!("[E_TRACK_NOT_FOUND] Track '{}' not found", track_id))
 }
 
 fn ensure_unlocked(track: &Track) -> Result<()> {
     if track.locked {
-        bail!("Track '{}' is locked", track.id);
+        bail!("[E_TRACK_LOCKED] Track '{}' is locked", track.id);
     }
     Ok(())
+}
+
+fn total_items_count(doc: &Timeline) -> usize {
+    doc.tracks.iter().map(|t| t.items.len()).sum()
+}
+
+fn total_captions_count(doc: &Timeline) -> usize {
+    doc.tracks.iter().map(|t| t.captions.len()).sum()
 }
 
 /// Apply one validated op to `doc` (without bumping `revision`) and return the ordered
@@ -280,8 +369,18 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
     let mut inv: Vec<TimelineOp> = Vec::new();
     match op {
         TimelineOp::AddItem { track_id, mut item } => {
-            if item.duration_us <= 0 || item.start_us < 0 {
-                bail!("Invalid item timing");
+            if item.duration_us <= 0
+                || item.start_us < 0
+                || item.source_in_us < 0
+                || item.source_out_us < item.source_in_us
+            {
+                bail!("[E_INVALID_TIMING] Invalid item timing");
+            }
+            if total_items_count(doc) >= MAX_ITEMS_PER_TIMELINE {
+                bail!(
+                    "[E_LIMIT_EXCEEDED] Maximum items per timeline ({}) reached",
+                    MAX_ITEMS_PER_TIMELINE
+                );
             }
             let ti = find_track_idx(doc, &track_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
@@ -290,7 +389,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .iter()
                 .any(|t| t.items.iter().any(|x| x.id == item.id))
             {
-                bail!("Duplicate item id '{}'", item.id);
+                bail!("[E_DUPLICATE_ID] Duplicate item id '{}'", item.id);
             }
             item.track_id = track_id.clone();
             let iid = item.id.clone();
@@ -308,7 +407,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             mark_user_modified,
         } => {
             if new_start_us < 0 {
-                bail!("new_start_us must be non-negative");
+                bail!("[E_INVALID_TIMING] new_start_us must be non-negative");
             }
             let (from_ti, from_ii) = find_item_pos(doc, &item_id)?;
             ensure_unlocked(&doc.tracks[from_ti])?;
@@ -339,16 +438,27 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             sync_captions,
             mark_user_modified,
         } => {
-            if new_start_us < 0
-                || new_duration_us <= 0
-                || new_source_in_us < 0
-                || new_source_out_us < new_source_in_us
-            {
-                bail!("Invalid trim bounds");
+            if new_start_us < 0 || new_duration_us <= 0 {
+                bail!("[E_INVALID_TIMING] Invalid trim timing");
+            }
+            if new_source_in_us < 0 || new_source_out_us < new_source_in_us {
+                bail!("[E_INVALID_BOUNDS] Invalid trim source bounds");
             }
             let (ti, ii) = find_item_pos(doc, &item_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
             let old = doc.tracks[ti].items[ii].clone();
+            if let Some(ref aid) = old.asset_id {
+                if let Some(asset) = doc.assets.iter().find(|a| &a.id == aid) {
+                    if (asset.kind == "video" || asset.kind == "audio")
+                        && asset.duration_us > 0
+                        && new_source_out_us > asset.duration_us
+                    {
+                        bail!(
+                            "[E_INVALID_BOUNDS] Trim source_out_us exceeds source asset duration"
+                        );
+                    }
+                }
+            }
             let old_end = old.start_us + old.duration_us;
             let new_end = new_start_us + new_duration_us;
             let is_main_video =
@@ -425,13 +535,19 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .iter()
                 .any(|t| t.items.iter().any(|x| x.id == new_right_id))
             {
-                bail!("Duplicate right item id '{}'", new_right_id);
+                bail!(
+                    "[E_DUPLICATE_ID] Duplicate right item id '{}'",
+                    new_right_id
+                );
+            }
+            if total_items_count(doc) >= MAX_ITEMS_PER_TIMELINE {
+                bail!("[E_LIMIT_EXCEEDED] Maximum items per timeline reached");
             }
             let (ti, ii) = find_item_pos(doc, &item_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
             let orig = doc.tracks[ti].items[ii].clone();
             if split_us <= orig.start_us || split_us >= orig.start_us + orig.duration_us {
-                bail!("split_us must fall strictly inside item range");
+                bail!("[E_INVALID_TIMING] split_us must fall strictly inside item range");
             }
             let left_dur = split_us - orig.start_us;
             let right_dur = orig.duration_us - left_dur;
@@ -534,6 +650,9 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             new_item_id,
             offset_us,
         } => {
+            if total_items_count(doc) >= MAX_ITEMS_PER_TIMELINE {
+                bail!("[E_LIMIT_EXCEEDED] Maximum items per timeline reached");
+            }
             let (ti, ii) = find_item_pos(doc, &item_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
             let mut copy = doc.tracks[ti].items[ii].clone();
@@ -546,7 +665,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .iter()
                 .any(|t| t.items.iter().any(|x| x.id == new_item_id))
             {
-                bail!("Duplicate item id '{}'", new_item_id);
+                bail!("[E_DUPLICATE_ID] Duplicate item id '{}'", new_item_id);
             }
             doc.tracks[ti].items.push(copy);
             doc.tracks[ti].items.sort_by_key(|x| x.start_us);
@@ -575,7 +694,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
 
             if let Some(opac) = opacity {
                 if !(0.0..=1.0).contains(&opac) {
-                    bail!("Opacity out of bounds 0..1");
+                    bail!("[E_INVALID_BOUNDS] Opacity out of bounds 0..1");
                 }
                 it.opacity = opac;
             }
@@ -605,7 +724,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             mark_user_modified,
         } => {
             if !(0.1..=16.0).contains(&speed) {
-                bail!("Speed out of range 0.1..16.0");
+                bail!("[E_INVALID_BOUNDS] Speed out of range 0.1..16.0");
             }
             let (ti, ii) = find_item_pos(doc, &item_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
@@ -616,7 +735,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             it.speed = speed;
             if let Some(nd) = new_duration_us {
                 if nd <= 0 {
-                    bail!("Duration must be positive");
+                    bail!("[E_INVALID_TIMING] Duration must be positive");
                 }
                 it.duration_us = nd;
             } else {
@@ -639,7 +758,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             mark_user_modified,
         } => {
             if !(0.0..=4.0).contains(&volume) || fade_in_us < 0 || fade_out_us < 0 {
-                bail!("Invalid volume/fade values");
+                bail!("[E_INVALID_BOUNDS] Invalid volume/fade values");
             }
             let (ti, ii) = find_item_pos(doc, &item_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
@@ -661,11 +780,17 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             });
         }
         TimelineOp::AddTrack { track, index } => {
+            if doc.tracks.len() >= MAX_TRACKS_PER_TIMELINE {
+                bail!(
+                    "[E_LIMIT_EXCEEDED] Maximum tracks per timeline ({}) reached",
+                    MAX_TRACKS_PER_TIMELINE
+                );
+            }
             if doc.tracks.iter().any(|t| t.id == track.id) {
-                bail!("Duplicate track id '{}'", track.id);
+                bail!("[E_DUPLICATE_ID] Duplicate track id '{}'", track.id);
             }
             if track.magnetic && doc.tracks.iter().any(|t| t.magnetic) {
-                bail!("Only one magnetic main track permitted");
+                bail!("[E_MAGNETIC_CONFLICT] Only one magnetic main track permitted");
             }
             let tid = track.id.clone();
             let pos = index.unwrap_or(doc.tracks.len()).min(doc.tracks.len());
@@ -747,12 +872,18 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
         }
         TimelineOp::AddCaptionSegment { track_id, segment } => {
             if segment.start_us < 0 || segment.end_us <= segment.start_us {
-                bail!("Invalid caption timing");
+                bail!("[E_INVALID_TIMING] Invalid caption timing");
+            }
+            if total_captions_count(doc) >= MAX_CAPTIONS_PER_TIMELINE {
+                bail!(
+                    "[E_LIMIT_EXCEEDED] Maximum captions per timeline ({}) reached",
+                    MAX_CAPTIONS_PER_TIMELINE
+                );
             }
             let ti = find_track_idx(doc, &track_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
             if doc.tracks[ti].captions.iter().any(|c| c.id == segment.id) {
-                bail!("Duplicate caption id '{}'", segment.id);
+                bail!("[E_DUPLICATE_ID] Duplicate caption id '{}'", segment.id);
             }
             let sid = segment.id.clone();
             doc.tracks[ti].captions.push(segment);
@@ -772,7 +903,9 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .captions
                 .iter()
                 .position(|c| c.id == segment_id)
-                .ok_or_else(|| anyhow::anyhow!("Caption '{}' not found", segment_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_CAPTION_NOT_FOUND] Caption '{}' not found", segment_id)
+                })?;
             let removed = doc.tracks[ti].captions.remove(ci);
             inv.push(TimelineOp::AddCaptionSegment {
                 track_id,
@@ -786,7 +919,9 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .captions
                 .iter()
                 .position(|c| c.id == segment.id)
-                .ok_or_else(|| anyhow::anyhow!("Caption '{}' not found", segment.id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_CAPTION_NOT_FOUND] Caption '{}' not found", segment.id)
+                })?;
             let old = doc.tracks[ti].captions[ci].clone();
             doc.tracks[ti].captions[ci] = segment;
             doc.tracks[ti].captions.sort_by_key(|c| c.start_us);
@@ -806,7 +941,9 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .captions
                 .iter()
                 .position(|c| c.id == segment_id)
-                .ok_or_else(|| anyhow::anyhow!("Caption '{}' not found", segment_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_CAPTION_NOT_FOUND] Caption '{}' not found", segment_id)
+                })?;
             let old = doc.tracks[ti].captions[ci].clone();
             let words = redistribute_caption_words(old.start_us, old.end_us, &new_text);
             doc.tracks[ti].captions[ci].words = words;
@@ -823,7 +960,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             new_end_us,
         } => {
             if new_start_us < 0 || new_end_us <= new_start_us {
-                bail!("Invalid caption retime bounds");
+                bail!("[E_INVALID_TIMING] Invalid caption retime bounds");
             }
             let ti = find_track_idx(doc, &track_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
@@ -831,7 +968,9 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .captions
                 .iter()
                 .position(|c| c.id == segment_id)
-                .ok_or_else(|| anyhow::anyhow!("Caption '{}' not found", segment_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_CAPTION_NOT_FOUND] Caption '{}' not found", segment_id)
+                })?;
             let old = doc.tracks[ti].captions[ci].clone();
             let new_words = retime_words(
                 &old.words,
@@ -856,16 +995,21 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             word_index,
             new_segment_id,
         } => {
+            if total_captions_count(doc) >= MAX_CAPTIONS_PER_TIMELINE {
+                bail!("[E_LIMIT_EXCEEDED] Maximum captions per timeline reached");
+            }
             let ti = find_track_idx(doc, &track_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
             let ci = doc.tracks[ti]
                 .captions
                 .iter()
                 .position(|c| c.id == segment_id)
-                .ok_or_else(|| anyhow::anyhow!("Caption '{}' not found", segment_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_CAPTION_NOT_FOUND] Caption '{}' not found", segment_id)
+                })?;
             let old = doc.tracks[ti].captions[ci].clone();
             if word_index == 0 || word_index >= old.words.len() {
-                bail!("word_index out of bounds for split_caption");
+                bail!("[E_INVALID_TIMING] word_index out of bounds for split_caption");
             }
             let split_t = old.words[word_index].start_us;
             let mut left = old.clone();
@@ -909,14 +1053,21 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .captions
                 .iter()
                 .position(|c| c.id == segment_id)
-                .ok_or_else(|| anyhow::anyhow!("Caption '{}' not found", segment_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_CAPTION_NOT_FOUND] Caption '{}' not found", segment_id)
+                })?;
             let ni = doc.tracks[ti]
                 .captions
                 .iter()
                 .position(|c| c.id == next_segment_id)
-                .ok_or_else(|| anyhow::anyhow!("Next caption '{}' not found", next_segment_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "[E_CAPTION_NOT_FOUND] Next caption '{}' not found",
+                        next_segment_id
+                    )
+                })?;
             if ci == ni {
-                bail!("Cannot merge caption with itself");
+                bail!("[E_INVALID_SCOPE] Cannot merge caption with itself");
             }
             let old_first = doc.tracks[ti].captions[ci].clone();
             let old_second = doc.tracks[ti].captions[ni].clone();
@@ -945,6 +1096,7 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
             segment_id,
             speaker,
             style,
+            mark_user_modified,
         } => match scope.as_str() {
             "all" => {
                 let old_val = serde_json::to_value(&doc.caption_style_default)?;
@@ -956,34 +1108,43 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                     segment_id: None,
                     speaker: None,
                     style: old_val,
+                    mark_user_modified: None,
                 });
             }
             "segment" => {
-                let tid = track_id.ok_or_else(|| anyhow::anyhow!("track_id required"))?;
-                let sid = segment_id.ok_or_else(|| anyhow::anyhow!("segment_id required"))?;
+                let tid = track_id
+                    .ok_or_else(|| anyhow::anyhow!("[E_INVALID_SCOPE] track_id required"))?;
+                let sid = segment_id
+                    .ok_or_else(|| anyhow::anyhow!("[E_INVALID_SCOPE] segment_id required"))?;
                 let ti = find_track_idx(doc, &tid)?;
                 let ci = doc.tracks[ti]
                     .captions
                     .iter()
                     .position(|c| c.id == sid)
-                    .ok_or_else(|| anyhow::anyhow!("Caption '{}' not found", sid))?;
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("[E_CAPTION_NOT_FOUND] Caption '{}' not found", sid)
+                    })?;
                 let old_ov = doc.tracks[ti].captions[ci]
                     .style_override
                     .clone()
                     .unwrap_or(Value::Null);
+                let old_mod = doc.tracks[ti].captions[ci].flags.user_modified;
                 doc.tracks[ti].captions[ci].style_override =
                     if style.is_null() { None } else { Some(style) };
-                doc.tracks[ti].captions[ci].flags.user_modified = true;
+                doc.tracks[ti].captions[ci].flags.user_modified =
+                    mark_user_modified.unwrap_or(true);
                 inv.push(TimelineOp::SetCaptionStyle {
                     scope: "segment".into(),
                     track_id: Some(tid),
                     segment_id: Some(sid),
                     speaker: None,
                     style: old_ov,
+                    mark_user_modified: Some(old_mod),
                 });
             }
             "speaker" => {
-                let spk = speaker.ok_or_else(|| anyhow::anyhow!("speaker required"))?;
+                let spk =
+                    speaker.ok_or_else(|| anyhow::anyhow!("[E_INVALID_SCOPE] speaker required"))?;
                 let prev = doc.caption_style_default.speaker_colors.get(&spk).cloned();
                 if let Some(color) = style.as_str() {
                     doc.caption_style_default
@@ -998,13 +1159,17 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                     segment_id: None,
                     speaker: Some(spk),
                     style: prev.map(Value::String).unwrap_or(Value::Null),
+                    mark_user_modified: None,
                 });
             }
-            other => bail!("Invalid set_caption_style scope '{}'", other),
+            other => bail!(
+                "[E_INVALID_SCOPE] Invalid set_caption_style scope '{}'",
+                other
+            ),
         },
         TimelineOp::AddAsset { asset } => {
             if doc.assets.iter().any(|a| a.id == asset.id) {
-                bail!("Duplicate asset id '{}'", asset.id);
+                bail!("[E_DUPLICATE_ID] Duplicate asset id '{}'", asset.id);
             }
             let aid = asset.id.clone();
             doc.assets.push(asset);
@@ -1015,7 +1180,9 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .assets
                 .iter()
                 .position(|a| a.id == asset_id)
-                .ok_or_else(|| anyhow::anyhow!("Asset '{}' not found", asset_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_ASSET_NOT_FOUND] Asset '{}' not found", asset_id)
+                })?;
             let removed = doc.assets.remove(ai);
             inv.push(TimelineOp::AddAsset { asset: removed });
         }
@@ -1040,16 +1207,19 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
         TimelineOp::AddTransition {
             item_id,
             transition_in,
+            mark_user_modified,
         } => {
             let (ti, ii) = find_item_pos(doc, &item_id)?;
             ensure_unlocked(&doc.tracks[ti])?;
             let it = &mut doc.tracks[ti].items[ii];
             let old_tr = it.transition_in.clone();
+            let old_mod = it.flags.user_modified;
             it.transition_in = transition_in;
-            it.flags.user_modified = true;
+            it.flags.user_modified = mark_user_modified.unwrap_or(true);
             inv.push(TimelineOp::AddTransition {
                 item_id,
                 transition_in: old_tr,
+                mark_user_modified: Some(old_mod),
             });
         }
         TimelineOp::SetKeyframes {
@@ -1072,10 +1242,10 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
         }
         TimelineOp::AddMarker { marker } => {
             if marker.time_us < 0 {
-                bail!("Marker time_us must be non-negative");
+                bail!("[E_INVALID_TIMING] Marker time_us must be non-negative");
             }
             if doc.markers.iter().any(|m| m.id == marker.id) {
-                bail!("Duplicate marker id '{}'", marker.id);
+                bail!("[E_DUPLICATE_ID] Duplicate marker id '{}'", marker.id);
             }
             let mid = marker.id.clone();
             doc.markers.push(marker);
@@ -1087,7 +1257,9 @@ pub fn apply_op(doc: &mut Timeline, op: TimelineOp) -> Result<Vec<TimelineOp>> {
                 .markers
                 .iter()
                 .position(|m| m.id == marker_id)
-                .ok_or_else(|| anyhow::anyhow!("Marker '{}' not found", marker_id))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("[E_MARKER_NOT_FOUND] Marker '{}' not found", marker_id)
+                })?;
             let removed = doc.markers.remove(mi);
             inv.push(TimelineOp::AddMarker { marker: removed });
         }
@@ -1138,10 +1310,17 @@ pub fn apply_batch(
     expected_revision: Option<i64>,
     ops: Vec<TimelineOp>,
 ) -> Result<AppliedBatch> {
+    if ops.len() > MAX_OPS_PER_BATCH {
+        bail!(
+            "[E_LIMIT_EXCEEDED] Too many ops in single request ({} > {})",
+            ops.len(),
+            MAX_OPS_PER_BATCH
+        );
+    }
     if let Some(exp) = expected_revision {
         if doc.revision != exp {
             bail!(
-                "Revision conflict: expected revision {}, current revision {}",
+                "[E_REV_CONFLICT] Revision conflict: expected revision {}, current revision {}",
                 exp,
                 doc.revision
             );
@@ -1460,6 +1639,7 @@ mod tests {
                         segment_id: None,
                         speaker: None,
                         style: st,
+                        mark_user_modified: None,
                     }
                 }
             };
