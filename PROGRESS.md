@@ -178,3 +178,7 @@
   - **STOPPING after T3 Slice 1 for user review before Slice 2 & Slice 3.**
 - **Master Completion Plan — WP0 (Read-Only Status Audit):**
   - Audited all active branches (`feature/timeline-editor` @ `1014476`, `fix/render-speed` @ `7184d4e`, `site/showcase` in `C:\dev\Framely`), CI runs (`48266756202` 5/5 PASS), and measurement JSONs into [docs/COMPLETION_AUDIT.md](docs/COMPLETION_AUDIT.md) with an adjusted package order before further implementation.
+- **WP1 (Branches, Site Clean-Up & Docs Sync):**
+  - Audited `site/showcase` dirty files (`C:\dev\framely-site-dirty.patch`): confirmed byte-exact match against `fix/render-speed` (`5b924d6`) except tests in `5b924d6`, and restored `site/showcase` to site-only files (`apps/`, `docs/SITE_PLAN.md`).
+  - Pushed `fix/render-speed` (`7184d4e`) and opened PR `#20` into `main`.
+  - Synced `docs/README_FACTS.json`, `docs/README_FACTS.md`, and `README.md` with `backend/Dockerfile` (`rust:1-slim-bookworm`, `mediapipe>=0.10.15,<0.11`) + verified `readme-quickstart` CI run (`48266756202`), extended `scripts/check-readme-facts.mjs` Dockerfile drift checks, and marked `bulk_edit_route` legacy pending WP4 `TimelineOp` batch migration.

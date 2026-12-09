@@ -27,7 +27,7 @@ Framely turns long videos (talks, lectures, podcasts, VODs, local uploads up to 
 | Web UI (`React 19` + `Vite 6` + `Tailwind 4`) | **Beta** | Lint, TypeScript (`tsc -b`), and production bundle verified in `frontend/` |
 | MCP server (`/open/mcp` + stdio, **54 tools**) & OAuth 2.1/PKCE | **Beta** | Contract-verified in [tests/mcp/run_step_e_tests.mjs](tests/mcp/run_step_e_tests.mjs) |
 | Agent installer (`packages/framely-agents`, **13 clients**) | **Unverified** (host GUIs) | Schema-checked against docs (`2026-12-02`) + unit-tested; **not on npm yet** |
-| Docker Compose full stack (`:3000`, `:8000`) | **Unverified** locally | Dockerfile & Compose defined; live Compose verification runs in Ubuntu CI |
+| Docker Compose full stack (`:3000`, `:8000`) | **CI Verified** *(local Windows unverified)* | Full Compose build & Quick Start smoke clip passed in [`readme-quickstart` (`2026-12-09`)](https://github.com/mdanseergit/Framely/actions/runs/48266756202/job/148174037083) |
 | Windows MSVC build (`x86_64-pc-windows-msvc`) | **Unverified** locally | Host lacked VS Build Tools (`link.exe`); GNU verified locally, MSVC checked in CI |
 | `Studio`, `Nova Edit`, `Repurpose`, `YouTube Studio`, `AI Shorts` | **Labs** | Experimental routes present in [frontend/src/main.tsx](frontend/src/main.tsx) |
 | `Link-to-Video` (one-click generated video) | **Roadmap** | Planned; not implemented yet |
@@ -151,7 +151,7 @@ cp .env.example .env
 cp backend/.env.example backend/.env
 python -m venv backend/.venv-stt
 # Activate venv, then:
-pip install faster-whisper mediapipe==0.10.14 edge-tts
+pip install faster-whisper "mediapipe>=0.10.15,<0.11" edge-tts
 ```
 
 **3. Run API, Worker, and Frontend dev server (3 terminals):**

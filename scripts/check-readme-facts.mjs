@@ -102,4 +102,23 @@ for (const m of configSec.matchAll(/\|\s*`([A-Z][A-Z0-9_]{2,})`\s*\|/g)) {
   assert.ok(envKeys.has(key) || knownRuntimeFlags.has(key), `README Configuration table lists unknown env var: ${key}`);
 }
 
-console.log(`[PASS] README & ${docsToCheck.length} Markdown docs links, anchors, facts, counts, and env-var table passed!`);
+// Prevent Dockerfile <-> README/facts drift (builder image and pinned Python deps)
+const dockerfile = fs.readFileSync(path.join(ROOT, "backend/Dockerfile"), "utf8");
+const rustBaseMatch = /^FROM\s+([^\s]+)\s+AS\s+builder/m.exec(dockerfile);
+assert.ok(rustBaseMatch, "backend/Dockerfile missing builder base image");
+const rustBaseImage = rustBaseMatch[1];
+const rustFact = factsDoc.facts.find((f) => f.id === "stack_backend_rust");
+assert.ok(
+  rustFact && rustFact.claim.includes(rustBaseImage),
+  `docs/README_FACTS.json stack_backend_rust disagrees with backend/Dockerfile base image (${rustBaseImage})`
+);
+const mpMatch = /"(mediapipe[^"]+)"/.exec(dockerfile) || /\b(mediapipe==[^\s\\]+)/.exec(dockerfile);
+if (mpMatch) {
+  const expectedMp = mpMatch[1];
+  assert.ok(
+    md.includes(expectedMp),
+    `README.md pip install disagrees with backend/Dockerfile (${expectedMp})`
+  );
+}
+
+console.log(`[PASS] README & ${docsToCheck.length} Markdown docs links, anchors, facts, counts, Dockerfile sync, and env-var table passed!`);

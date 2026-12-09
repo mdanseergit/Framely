@@ -13,7 +13,7 @@
     },
     {
       "id": "stack_backend_rust",
-      "claim": "Backend crates (novaclip-api, novaclip-worker, novaclip-db) use Rust edition 2021 with Axum 0.8 and SQLx 0.8 (SQLite); Dockerfile builds on rust:1.83-slim and host GNU toolchain tested on rustc 1.100.1.",
+      "claim": "Backend crates (novaclip-api, novaclip-worker, novaclip-db) use Rust edition 2021 with Axum 0.8 and SQLx 0.8 (SQLite); Dockerfile builds on rust:1-slim-bookworm with mediapipe>=0.10.15,<0.11 and host GNU toolchain tested on rustc 1.100.1.",
       "evidence": {
         "file": "backend/Cargo.toml",
         "output_excerpt": "axum 0.8, sqlx 0.8 (sqlite), edition 2021; cargo test -p novaclip-worker --no-default-features -> 16 passed"
@@ -40,7 +40,7 @@
     },
     {
       "id": "docker_runtime",
-      "claim": "Docker Compose stack targets frontend port 3000 (nginx on 80) and backend port 8000, with optional bgutil-provider on 4416 (--profile pot); live Docker Compose execution on this Windows host is unverified (no Docker Desktop) and covered by Ubuntu CI.",
+      "claim": "Docker Compose stack targets frontend port 3000 (nginx on 80) and backend port 8000, with optional bgutil-provider on 4416 (--profile pot); Ubuntu CI readme-quickstart (run 48266756202, 2026-12-09) passed full Docker build & clip smoke test while Windows host execution remains unverified (no Docker Desktop).",
       "evidence": {
         "file": "docker-compose.yml",
         "output_excerpt": "ports: 3000:80 (frontend), 8000:8000 (api), 127.0.0.1:4416:4416 (bgutil-provider profile pot)"
@@ -170,7 +170,7 @@
     "11.1%", "6.7%", "16.7%", "3.3%", "70.0%", "83.3%", "89.3", "91", "1080x1920", "9:16", "1:1", "16:9",
     "540p", "1080p", "3000", "8000", "5173", "4416", "80", "5000000000", "10800", "5 GB", "5G", "3",
     "19", "35", "16", "0", "9", "6", "180s", "2.5x", "115.2s", "240.3s", "421.4s", "60.6s", "75.7s", "151.3s",
-    "293.3s", "602s", "903s", "73m", "116m", "2h", "8h09m", "2026", "0.1.0", "1.83", "1.100.1", "19.0.0",
+    "293.3s", "602s", "903s", "73m", "116m", "2h", "8h09m", "2026", "0.1.0", "1-slim-bookworm", "0.10.15", "0.11", "2026-12-09", "1.100.1", "19.0.0",
     "6.3.5", "5.8.3", "4.1.0", "7.6.2", "1.2.1", "8.1.2", "2.9.8", "2026.11.23", "0.3.45", "11434", "2.1",
     "8.79 MiB", "5 MB", "300 KB", "80 KB", "1280x360", "1280x640", "1200x630", "1440", "20", "2.1x", "15",
     "7.5s", "0.30s", "480p", "2021", "0.8", "24", "8.3.0", "10.14", "1.1", "2.0", "3.0", "4.0",
