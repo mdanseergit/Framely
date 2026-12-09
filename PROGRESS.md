@@ -182,3 +182,7 @@
   - Audited `site/showcase` dirty files (`C:\dev\framely-site-dirty.patch`): confirmed byte-exact match against `fix/render-speed` (`5b924d6`) except tests in `5b924d6`, and restored `site/showcase` to site-only files (`apps/`, `docs/SITE_PLAN.md`).
   - Pushed `fix/render-speed` (`7184d4e`) and opened PR `#20` into `main`.
   - Synced `docs/README_FACTS.json`, `docs/README_FACTS.md`, and `README.md` with `backend/Dockerfile` (`rust:1-slim-bookworm`, `mediapipe>=0.10.15,<0.11`) + verified `readme-quickstart` CI run (`48266756202`), extended `scripts/check-readme-facts.mjs` Dockerfile drift checks, and marked `bulk_edit_route` legacy pending WP4 `TimelineOp` batch migration.
+- **Master Plan & WP3a Root-Cause Audit:**
+  - Saved full Part 1 + Part 2 Master Plan verbatim into [docs/MASTER_PLAN.md](docs/MASTER_PLAN.md) (`a01845d`).
+  - Audited all 54 N6 evaluated clips (`43` pass / `11` fail), inspected `10` failing & `10` passing re-transcribed texts, diagnosed ETA estimation `63-70%` under-prediction, and verified `docs/clip-review.html` + `tests/eval/` tooling in [docs/QUALITY_GAP_ANALYSIS.md](docs/QUALITY_GAP_ANALYSIS.md).
+  - Ready for PR `#20` merge into `main`, then rebase/merge `main` into PR `#19` before executing WP3a fixes.
