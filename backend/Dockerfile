@@ -57,7 +57,7 @@ RUN apt-get update && apt-get install -y \
         edge-tts gtts \
         faster-whisper \
         numpy>=1.26 \
-        mediapipe==0.10.14 \
+        "mediapipe>=0.10.15,<0.11" \
         opencv-python>=4.10.0.84 \
         scenedetect>=0.6.4 \
         lap>=0.5.12
@@ -98,7 +98,7 @@ RUN apt-get update && apt-get install -y \
         edge-tts gtts \
         faster-whisper \
         numpy>=1.26 \
-        mediapipe==0.10.14 \
+        "mediapipe>=0.10.15,<0.11" \
         opencv-python>=4.10.0.84 \
         scenedetect>=0.6.4 \
         lap>=0.5.12
