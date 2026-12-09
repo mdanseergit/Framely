@@ -1,0 +1,63 @@
+{
+  "measured_at": "2026-12-09T02:41:12.609Z",
+  "browser": "Chromium headless (Chrome)",
+  "durationMeasuredSec": 60,
+  "cutGapsMs": [
+    0.1,
+    0.3,
+    0.2,
+    0.3,
+    0.3
+  ],
+  "maxCutGapMs": 0.3,
+  "avgCutGapMs": 0.2,
+  "avDriftSamplesMs": [
+    {
+      "tSec": 10,
+      "driftMs": 1.5
+    },
+    {
+      "tSec": 20,
+      "driftMs": 6.7
+    },
+    {
+      "tSec": 30,
+      "driftMs": 0
+    },
+    {
+      "tSec": 40,
+      "driftMs": 2.7
+    },
+    {
+      "tSec": 50,
+      "driftMs": 0.6
+    }
+  ],
+  "maxAbsAvDriftMs": 6.7,
+  "renderedFrames": 3645,
+  "droppedFrames": 3,
+  "avgFrameDrawMs": 0.76,
+  "p95FrameDrawMs": 1.5,
+  "longFramesOver16ms": 0,
+  "seekLatenciesMs": [
+    9,
+    34.3,
+    43.7,
+    36,
+    38.9,
+    45.6,
+    6.5,
+    42.1,
+    8.3,
+    31.2
+  ],
+  "avgSeekLatencyMs": 29.6,
+  "maxSeekLatencyMs": 45.6,
+  "jsHeapUsedMb": 17.8,
+  "jsHeapTotalMb": 28.1,
+  "jassubReady": true,
+  "jassubPaintedPixels": 1,
+  "cdp_script_duration_s": 18.495892,
+  "cdp_task_duration_s": 23.951395,
+  "cdp_js_heap_used_mb": 12.6
+}
