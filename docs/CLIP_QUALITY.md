@@ -1,6 +1,7 @@
 # Clip Quality Evaluation (`docs/CLIP_QUALITY.md` — Step N6 & WP3a Re-Baseline)
 
 **Date:** 2026-12-09 *(N6 initial: 2026-12-05; WP3a fixed-evaluator re-baseline: 2026-12-09)*  
+**Frozen Evaluator (`wp3a-fixed-v2`):** Commit **`820d5c0c4967269bf2b579beb86a86060d5527c2`** (local tag `eval/wp3a-fixed-v2`). Frozen on `2026-12-09`: any future change to evaluator semantics in `text_boundary.rs` or `framely.rs::eval_single_clip_mp4` requires justification from human review labels (`tests/eval/human_labels.json`) or a newly documented failing unit test, a new `evaluator_version`, and a complete re-run of all baselines.  
 **Method:** Independent post-render evaluation (`framely eval-clips`): extracts audio from every finished `1080x1920` MP4 clip (54 clips across 9 real public YouTube videos), re-transcribes the rendered audio from scratch using local `faster-whisper (base)` + FFmpeg `silencedetect`, and grades the actual rendered speech using the shared language-aware validator (`text_boundary.rs`: silence never overrides trailing non-terminal tokens, and unpunctuated ends require syntactic completeness + real pause).
 
 ## 1. Comparison Matrix (Including Fixed-Evaluator Re-Baseline Before Selector Fixes)

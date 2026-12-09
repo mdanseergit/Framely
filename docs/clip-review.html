@@ -3,146 +3,281 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Framely — 20-Clip Human Review Checklist</title>
+  <title>Framely — 20-Clip Blind Human Review</title>
   <style>
-    :root { --cream: #FBF3E4; --cream2: #F3E7CF; --black: #0B0D0B; --pink: #EB64B6; }
+    :root { --cream: #FBF3E4; --cream2: #F3E7CF; --black: #0B0D0B; --pink: #EB64B6; --muted: #4A4A44; }
     * { box-sizing: border-box; }
     body { margin: 0; padding: 24px; background: var(--cream); color: var(--black); font-family: Inter, system-ui, sans-serif; }
     header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-bottom: 3px solid var(--black); padding-bottom: 16px; margin-bottom: 24px; }
-    h1 { margin: 0; font-size: 1.6rem; }
-    .stats { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-weight: 700; }
-    .pill { padding: 6px 12px; border: 2px solid var(--black); background: var(--cream2); }
+    h1 { margin: 0; font-size: 1.55rem; }
+    .stats { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-weight: 700; }
+    .pill { padding: 6px 12px; border: 2px solid var(--black); background: var(--cream2); font-size: 0.85rem; }
     .pill.pink { background: var(--pink); }
     button { border: 2px solid var(--black); background: var(--cream); color: var(--black); font-weight: 700; padding: 8px 14px; cursor: pointer; box-shadow: 3px 3px 0 var(--black); }
+    button:focus-visible, input:focus-visible { outline: 3px solid var(--black); outline-offset: 2px; }
     button.primary { background: var(--pink); }
-    button.active-good { background: #4ade80; }
-    button.active-bad { background: #f87171; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 20px; }
-    .card { border: 3px solid var(--black); background: var(--cream2); padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 4px 4px 0 var(--black); }
+    button.active-good { background: #86efac; }
+    button.active-bad { background: #fca5a5; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 20px; }
+    .card { border: 3px solid var(--black); background: var(--cream2); padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 5px 5px 0 var(--black); }
     video { width: 100%; max-height: 360px; background: var(--black); border: 2px solid var(--black); }
-    textarea, input { width: 100%; border: 2px solid var(--black); padding: 8px; font-family: inherit; background: var(--cream); }
-    .meta { font-size: 0.8rem; color: #333; }
-    .whisper-box { font-size: 0.82rem; background: var(--cream); border: 2px solid var(--black); padding: 8px; max-height: 110px; overflow-y: auto; }
+    input[type="text"] { width: 100%; border: 2px solid var(--black); padding: 8px; font-family: inherit; background: var(--cream); }
+    .checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; padding: 8px 10px; border: 2px solid var(--black); background: var(--cream); font-size: 0.85rem; font-weight: 600; }
+    .checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .checks input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--pink); }
+    .meta { font-size: 0.82rem; color: var(--muted); }
+    .whisper-box { font-size: 0.82rem; background: var(--cream); border: 2px solid var(--black); padding: 8px; max-height: 115px; overflow-y: auto; line-height: 1.4; }
+    .verdict-row { display: flex; gap: 8px; }
+    .verdict-row button { flex: 1; }
+    .reveal-box { margin-top: 24px; border: 3px solid var(--black); background: var(--cream2); padding: 18px; box-shadow: 5px 5px 0 var(--black); display: none; }
+    .reveal-box.visible { display: block; }
+    .tag-eval { margin-top: 6px; padding: 6px 8px; border: 2px solid var(--black); background: var(--cream); font-size: 0.78rem; display: none; }
+    .tag-eval.visible { display: block; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>Framely Clip Quality Review (20 Random Sample)</h1>
-      <div class="meta">Mark clips Good / Bad with a reason to measure automated vs human agreement, then export <code>tests/eval/human_labels.json</code>.</div>
+      <h1>Framely Blind Clip Review (20 Balanced Random Clips)</h1>
+      <div class="meta">Seeded 10 clean + 10 non-clean baseline sample (`eval/wp3a-fixed-v2` verdicts stay hidden until you submit). Export saves text-only <code>tests/eval/human_labels.json</code>.</div>
     </div>
     <div class="stats">
       <span class="pill" id="count-pill">Reviewed: 0 / 20</span>
-      <span class="pill pink" id="agree-pill">Agreement: —</span>
-      <button class="primary" id="export-btn">Export human_labels.json</button>
+      <span class="pill" id="mode-pill">Blind mode: Evaluator hidden</span>
+      <button class="primary" id="submit-btn">Submit &amp; Export human_labels.json</button>
     </div>
   </header>
-  <div id="app" class="grid">Loading clips from <code>./measurements/clip_quality.json</code>...</div>
+
+  <div id="app" class="grid">Loading blinded 20-clip review sample...</div>
+  <section id="post-submit-summary" class="reveal-box" aria-live="polite"></section>
 
   <script>
-    const labels = JSON.parse(localStorage.getItem("framely_human_labels_v1") || "{}");
+    const STORAGE_KEY = "framely_human_labels_wp3a_v1";
+    const labels = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
     let sample = [];
+    let submitted = false;
+
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function() {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function shuffleWithSeed(arr, seed) {
+      const out = [...arr];
+      const rng = mulberry32(seed);
+      for (let i = out.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [out[i], out[j]] = [out[j], out[i]];
+      }
+      return out;
+    }
 
     function autoVerdict(c) {
-      return Boolean(c.starts_clean && c.ends_clean && c.hook_present && c.payoff_present && !c.sponsor_overlap);
+      return Boolean(c.starts_clean && c.ends_clean && c.hook_present && c.payoff_present && !c.weak_hook && !c.sponsor_overlap);
     }
 
     function updateSummary() {
-      const reviewed = sample.filter(c => labels[c.clip_id]?.verdict);
+      const reviewed = sample.filter(c => labels[c.clip_id]?.verdict === "good" || labels[c.clip_id]?.verdict === "bad");
       document.getElementById("count-pill").textContent = `Reviewed: ${reviewed.length} / ${sample.length}`;
-      if (reviewed.length === 0) {
-        document.getElementById("agree-pill").textContent = "Agreement: —";
-        return;
+      if (!submitted) {
+        document.getElementById("mode-pill").textContent = "Blind mode: Evaluator hidden";
+      } else {
+        const matches = reviewed.filter(c => (labels[c.clip_id].verdict === "good") === autoVerdict(c)).length;
+        const pct = reviewed.length ? ((matches / reviewed.length) * 100).toFixed(1) : "0.0";
+        document.getElementById("mode-pill").textContent = `Agreement: ${pct}% (${matches}/${reviewed.length})`;
       }
-      const matches = reviewed.filter(c => (labels[c.clip_id].verdict === "good") === autoVerdict(c)).length;
-      const pct = ((matches / reviewed.length) * 100).toFixed(1);
-      document.getElementById("agree-pill").textContent = `Auto vs Human Agreement: ${pct}% (${matches}/${reviewed.length})`;
     }
 
     function saveState() {
-      localStorage.setItem("framely_human_labels_v1", JSON.stringify(labels));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(labels));
       updateSummary();
     }
 
-    function relVideoSrc(filePath) {
-      if (!filePath) return "";
-      const norm = filePath.replace(/\\/g, "/");
-      const idx = norm.indexOf("backend/exports/");
-      if (idx >= 0) return "../" + norm.slice(idx);
-      const exIdx = norm.indexOf("exports/");
-      if (exIdx >= 0) return "../backend/" + norm.slice(exIdx);
-      const outIdx = norm.indexOf("outputs/");
-      if (outIdx >= 0) return "../backend/" + norm.slice(outIdx);
-      return "file:///" + norm;
+    function ensureLabel(c) {
+      if (!labels[c.clip_id]) {
+        labels[c.clip_id] = {
+          clip_id: c.clip_id,
+          task_id: c.task_id,
+          source_title: c.source_title || "",
+          source_url: c.source_url || "",
+          verdict: "",
+          starts_clean: false,
+          ends_clean: false,
+          hook_present: false,
+          payoff_present: false,
+          reason: ""
+        };
+      }
+      return labels[c.clip_id];
+    }
+
+    function relVideoSrc(c) {
+      if (c.video_url) return c.video_url;
+      const fp = c.file_path || "";
+      const norm = fp.replace(/\\/g, "/");
+      const idx = norm.indexOf("outputs/");
+      if (idx >= 0) return "../backend/" + norm.slice(idx);
+      return norm;
+    }
+
+    function renderPostSubmitSummary() {
+      if (!submitted) return;
+      document.querySelectorAll(".tag-eval").forEach(el => el.classList.add("visible"));
+      const box = document.getElementById("post-submit-summary");
+      const reviewed = sample.filter(c => labels[c.clip_id]?.verdict);
+      const metrics = [
+        ["Overall (Good/Bad)", c => labels[c.clip_id].verdict === "good", c => autoVerdict(c)],
+        ["Starts cleanly", c => Boolean(labels[c.clip_id].starts_clean), c => Boolean(c.starts_clean)],
+        ["Ends cleanly", c => Boolean(labels[c.clip_id].ends_clean), c => Boolean(c.ends_clean)],
+        ["Has a hook", c => Boolean(labels[c.clip_id].hook_present), c => Boolean(c.hook_present)],
+        ["Has a payoff", c => Boolean(labels[c.clip_id].payoff_present), c => Boolean(c.payoff_present)],
+      ];
+      const rows = metrics.map(([name, hFn, eFn]) => {
+        const agree = reviewed.filter(c => hFn(c) === eFn(c)).length;
+        return `<li><strong>${name}:</strong> ${agree}/${reviewed.length} (${reviewed.length ? ((agree / reviewed.length) * 100).toFixed(1) : "0.0"}%)</li>`;
+      }).join("");
+      box.innerHTML = `<h2>Submitted (${reviewed.length}/${sample.length} labeled) — Frozen Evaluator Revealed</h2><ul>${rows}</ul>`;
+      box.classList.add("visible");
     }
 
     async function boot() {
       const app = document.getElementById("app");
       let data;
       try {
-        const res = await fetch("./measurements/clip_quality.json");
+        // When served via `node tests/eval/serve_review.mjs`, `/review-sample.json` provides blinded balanced clips & playable URLs.
+        let res = await fetch("/review-sample.json");
+        if (!res.ok) {
+          res = await fetch("./measurements/clip_quality_rebaseline.json");
+        }
         data = await res.json();
       } catch (e) {
-        app.innerHTML = `<div class="card"><strong>Serve via Vite / static HTTP server</strong> from repo root (<code>http://127.0.0.1:5173</code> or <code>npx serve .</code>) so <code>./measurements/clip_quality.json</code> loads cleanly.</div>`;
+        app.innerHTML = `<div class="card"><strong>Serve via local review server:</strong><pre>node tests/eval/serve_review.mjs --media-root &lt;path-to-backend&gt;</pre>Then open the printed URL.</div>`;
         return;
       }
 
-      const pool = [...(data.clips || [])];
-      // Deterministic shuffle-sample 20 clips across videos
-      pool.sort((a, b) => a.clip_id.localeCompare(b.clip_id));
-      sample = pool.slice(0, 20);
+      if (data.sample && Array.isArray(data.sample)) {
+        sample = data.sample;
+      } else {
+        // Balance 10 clean + 10 non-clean deterministically across 54 clips
+        const all = [...(data.clips || [])].sort((a, b) => a.clip_id.localeCompare(b.clip_id));
+        const clean = shuffleWithSeed(all.filter(c => autoVerdict(c)), 20261209).slice(0, 10);
+        const notClean = shuffleWithSeed(all.filter(c => !autoVerdict(c)), 20261209).slice(0, 10);
+        sample = shuffleWithSeed([...clean, ...notClean], 20261209);
+      }
+
       app.innerHTML = "";
 
       sample.forEach((c, idx) => {
-        const cur = labels[c.clip_id] || { verdict: "", reason: "" };
+        const cur = labels[c.clip_id] || ensureLabel(c);
         const card = document.createElement("div");
         card.className = "card";
         card.innerHTML = `
-          <div><strong>#${idx + 1}: ${c.hook_title || "Clip"}</strong></div>
-          <div class="meta">${c.source_title || ""} · ${c.start_time}–${c.end_time} (${Number(c.duration).toFixed(1)}s) · Score ${c.virality_score}</div>
-          <video controls preload="metadata" src="${relVideoSrc(c.file_path)}"></video>
-          <div class="meta"><strong>Why this works:</strong> ${c.why_it_works || "—"}</div>
-          <div class="meta">Auto checks: start=${c.starts_clean ? "OK" : "FAIL"} · end=${c.ends_clean ? "OK" : "FAIL"} · hook=${c.hook_present ? "OK" : "FAIL"} · payoff=${c.payoff_present ? "OK" : "FAIL"} · sponsor=${c.sponsor_overlap ? "HIT" : "NONE"}</div>
-          <div class="whisper-box"><strong>Independent Whisper:</strong> ${c.whisper_text || "(empty)"}</div>
-          <div style="display:flex;gap:8px;">
-            <button type="button" class="btn-good ${cur.verdict === "good" ? "active-good" : ""}">Good</button>
-            <button type="button" class="btn-bad ${cur.verdict === "bad" ? "active-bad" : ""}">Bad</button>
+          <div><strong>Clip #${idx + 1} (${c.start_time}–${c.end_time}, ${Number(c.duration).toFixed(1)}s)</strong></div>
+          <div class="meta">${c.source_title || "Untitled source"}</div>
+          <video controls preload="metadata" src="${relVideoSrc(c)}"></video>
+          <div class="meta"><strong>Hook title:</strong> ${c.hook_title || "—"}</div>
+          <div class="whisper-box"><strong>Clip Audio Transcript:</strong> ${c.whisper_text || "(empty)"}</div>
+          <div class="checks">
+            <label><input type="checkbox" class="chk-start" ${cur.starts_clean ? "checked" : ""} /> Starts cleanly</label>
+            <label><input type="checkbox" class="chk-end" ${cur.ends_clean ? "checked" : ""} /> Ends cleanly</label>
+            <label><input type="checkbox" class="chk-hook" ${cur.hook_present ? "checked" : ""} /> Has a hook</label>
+            <label><input type="checkbox" class="chk-payoff" ${cur.payoff_present ? "checked" : ""} /> Has a payoff</label>
           </div>
-          <input type="text" class="reason-in" placeholder="Reason (e.g. clean arc / cut early / weak hook)..." value="${(cur.reason || "").replace(/"/g, "&quot;")}" />
+          <div class="verdict-row">
+            <button type="button" class="btn-good ${cur.verdict === "good" ? "active-good" : ""}">Good Short</button>
+            <button type="button" class="btn-bad ${cur.verdict === "bad" ? "active-bad" : ""}">Not good</button>
+          </div>
+          <input type="text" class="reason-in" placeholder="Free-text reason (e.g. abrupt cut / clean story / missing payoff)..." value="${(cur.reason || "").replace(/"/g, "&quot;")}" />
+          <div class="tag-eval">
+            <strong>Frozen eval (wp3a-fixed-v2):</strong> verdict=${autoVerdict(c) ? "good" : "bad"} · start=${c.starts_clean} · end=${c.ends_clean} · hook=${c.hook_present} · weak_hook=${c.weak_hook} · payoff=${c.payoff_present}
+          </div>
         `;
         const bGood = card.querySelector(".btn-good");
         const bBad = card.querySelector(".btn-bad");
+        const cStart = card.querySelector(".chk-start");
+        const cEnd = card.querySelector(".chk-end");
+        const cHook = card.querySelector(".chk-hook");
+        const cPayoff = card.querySelector(".chk-payoff");
         const rIn = card.querySelector(".reason-in");
-        bGood.onclick = () => {
-          labels[c.clip_id] = { clip_id: c.clip_id, task_id: c.task_id, verdict: "good", auto_verdict: autoVerdict(c) ? "good" : "bad", reason: rIn.value };
-          bGood.classList.add("active-good"); bBad.classList.remove("active-bad");
+
+        const sync = () => {
+          const item = ensureLabel(c);
+          item.starts_clean = cStart.checked;
+          item.ends_clean = cEnd.checked;
+          item.hook_present = cHook.checked;
+          item.payoff_present = cPayoff.checked;
+          item.reason = rIn.value;
           saveState();
+        };
+
+        cStart.onchange = sync;
+        cEnd.onchange = sync;
+        cHook.onchange = sync;
+        cPayoff.onchange = sync;
+        rIn.oninput = sync;
+
+        bGood.onclick = () => {
+          const item = ensureLabel(c);
+          item.verdict = "good";
+          bGood.classList.add("active-good"); bBad.classList.remove("active-bad");
+          sync();
         };
         bBad.onclick = () => {
-          labels[c.clip_id] = { clip_id: c.clip_id, task_id: c.task_id, verdict: "bad", auto_verdict: autoVerdict(c) ? "good" : "bad", reason: rIn.value };
+          const item = ensureLabel(c);
+          item.verdict = "bad";
           bBad.classList.add("active-bad"); bGood.classList.remove("active-good");
-          saveState();
+          sync();
         };
-        rIn.oninput = () => {
-          if (labels[c.clip_id]) {
-            labels[c.clip_id].reason = rIn.value;
-            saveState();
-          }
-        };
+
         app.appendChild(card);
       });
       updateSummary();
     }
 
-    document.getElementById("export-btn").onclick = () => {
-      const list = Object.values(labels).filter(x => x.verdict);
-      const agreed = list.filter(x => x.verdict === x.auto_verdict).length;
+    document.getElementById("submit-btn").onclick = async () => {
+      const list = sample
+        .map(c => labels[c.clip_id])
+        .filter(x => x && (x.verdict === "good" || x.verdict === "bad"))
+        .map(x => ({
+          clip_id: x.clip_id,
+          task_id: x.task_id,
+          source_title: x.source_title,
+          source_url: x.source_url,
+          verdict: x.verdict,
+          starts_clean: Boolean(x.starts_clean),
+          ends_clean: Boolean(x.ends_clean),
+          hook_present: Boolean(x.hook_present),
+          payoff_present: Boolean(x.payoff_present),
+          reason: x.reason || ""
+        }));
+
+      submitted = true;
+      updateSummary();
+      renderPostSubmitSummary();
+
       const payload = {
+        schema: "framely_human_labels_v2",
+        seed: 20261209,
+        evaluator_version: "wp3a-fixed-v2",
         exported_at: new Date().toISOString(),
         reviewed_count: list.length,
-        agreement_pct: list.length ? +((agreed / list.length) * 100).toFixed(1) : null,
-        labels: list,
+        labels: list
       };
+
+      // Also POST to local review server if running so `tests/eval/human_labels.json` is written directly
+      try {
+        await fetch("/save-labels", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch {}
+
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
