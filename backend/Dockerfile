@@ -1,5 +1,5 @@
 # Multi-stage Rust build
-FROM rust:1.88-slim-bookworm AS builder
+FROM rust:1-slim-bookworm AS builder
 
 ARG INSTALL_VOSK=1
 ENV VOSK_VERSION=0.3.45
