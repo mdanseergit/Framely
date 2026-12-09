@@ -1,0 +1,108 @@
+{
+  "timestamp": "2026-12-09T02:56:48.230Z",
+  "attacks": [
+    {
+      "case": "renamed_exe",
+      "status": 422,
+      "error": "File failed security validation: Executable binary files are rejected",
+      "passed": true
+    },
+    {
+      "case": "truncated_mp4",
+      "status": 422,
+      "error": "File failed security validation: File failed media container validation (corrupt or truncated)",
+      "passed": true
+    },
+    {
+      "case": "png_dimension_bomb",
+      "status": 422,
+      "error": "File failed security validation: Image dimensions 30000x30000 exceed safety limits (1..12000px)",
+      "passed": true
+    },
+    {
+      "case": "gif_frame_bomb",
+      "status": 422,
+      "error": "File failed security validation: Animated GIF exceeds maximum frame limit (600 frames)",
+      "passed": true
+    },
+    {
+      "case": "m3u8_as_mp4",
+      "status": 422,
+      "error": "File failed security validation: Playlist and concat text containers (m3u8/ffconcat/sdp) are rejected",
+      "passed": true
+    },
+    {
+      "case": "ffconcat_as_mp4",
+      "status": 422,
+      "error": "File failed security validation: Playlist and concat text containers (m3u8/ffconcat/sdp) are rejected",
+      "passed": true
+    },
+    {
+      "case": "svg_as_png",
+      "status": 422,
+      "error": "File failed security validation: SVG and XML documents are blocked for security; upload PNG, JPG, WebP, or GIF",
+      "passed": true
+    },
+    {
+      "case": "traversal_filename",
+      "status": 422,
+      "error": "Rejected unsafe filename: Path traversal segment rejected in filename",
+      "passed": true
+    },
+    {
+      "case": "bidi_unicode_filename",
+      "status": 422,
+      "error": "Rejected unsafe filename: Control or bidirectional override characters are not permitted in filenames",
+      "passed": true
+    },
+    {
+      "case": "absolute_path_filename",
+      "status": 422,
+      "error": "Rejected unsafe filename: Absolute paths are not permitted in filenames",
+      "passed": true
+    },
+    {
+      "case": "resumable_svg_extension",
+      "status": 422,
+      "passed": true
+    }
+  ],
+  "valid": [
+    {
+      "case": "rotated_portrait_video",
+      "id": "38674fa6-04e3-410b-b7d3-0ab53d8d14d1",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": 1500
+    },
+    {
+      "case": "wav_audio",
+      "id": "30845057-9269-4f2e-954b-50228a8503e4",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": 1200
+    },
+    {
+      "case": "png_image",
+      "id": "5cc437b0-f316-44fd-befe-8017a2d1afaa",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": null
+    },
+    {
+      "case": "srt_subtitle",
+      "id": "f9f9c001-284b-4104-a560-6ddc1823ab3e",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": null
+    }
+  ],
+  "resumable_cancel": {
+    "upload_id": "f7f39347-78d2-448b-882f-3b8958f87f4b",
+    "cancelled": true
+  },
+  "cache_api": {
+    "timeline_editor": true,
+    "cleared_bytes": 670999
+  }
+}

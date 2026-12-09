@@ -8,6 +8,7 @@ pub mod dedup;
 pub mod download;
 pub mod ingest;
 pub mod llm_gateway;
+pub mod media_ingest;
 pub mod nova_edit;
 pub mod originality;
 pub mod perf;

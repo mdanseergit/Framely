@@ -512,9 +512,24 @@ async fn process_standard_task(
     let sp_acq1 = rec.begin("probe_and_captions");
     if cfg.source_type == "upload"
         || cfg.source_type == "local_file"
+        || cfg.url.starts_with("asset://")
         || Path::new(&cfg.url).exists()
     {
-        let p = if cfg.source_type == "upload" {
+        let p = if let Some(aid) = cfg.url.strip_prefix("asset://") {
+            let stored_opt: Option<String> = sqlx::query_scalar(
+                "SELECT stored_path FROM media_assets WHERE id = ? OR sha256 = ? LIMIT 1",
+            )
+            .bind(aid)
+            .bind(aid)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+            match stored_opt {
+                Some(sp) => PathBuf::from(sp),
+                None => anyhow::bail!("Media asset '{}' not found", aid),
+            }
+        } else if cfg.source_type == "upload" {
             resolve_upload_path(&cfg.url, &cfg.temp_dir)
         } else {
             PathBuf::from(&cfg.url)
@@ -729,84 +744,155 @@ async fn process_standard_task(
     .await
     .ok();
 
-    let mut story_pool =
-        generate_story_candidates(&sentences, &digest, resolved_num_clips as usize);
+    let (selected_bps, raw_candidates_count) = if cfg.processing_mode == "just_edit" {
+        let title_str = source_title_opt
+            .clone()
+            .filter(|t| {
+                !t.trim().is_empty() && !t.starts_with("upload://") && !t.starts_with("asset://")
+            })
+            .unwrap_or_else(|| "Full Video Timeline".to_string());
+        let first_id = sentences
+            .first()
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| "S1".to_string());
+        let last_id = sentences
+            .last()
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| first_id.clone());
+        let last_idx = sentences.len().saturating_sub(1);
+        let dur_secs = duration.max(0.0).round() as u64;
+        let bp = ShortBlueprint {
+            id: uuid::Uuid::new_v4().to_string(),
+            sentence_start_id: first_id.clone(),
+            sentence_end_id: last_id.clone(),
+            start_sentence_idx: 0,
+            end_sentence_idx: last_idx,
+            start_time: "00:00".to_string(),
+            end_time: format!("{:02}:{:02}", dur_secs / 60, dur_secs % 60),
+            src_start: 0.0,
+            src_end: duration,
+            duration,
+            segments: vec![pipeline::story::BlueprintSegment {
+                src_start: 0.0,
+                src_end: duration,
+                start_sentence_id: first_id,
+                end_sentence_id: last_id,
+                role: "body".to_string(),
+                text: transcript_text.clone(),
+            }],
+            hook: pipeline::story::HookSpec {
+                text: title_str.clone(),
+                technique: "first_line".to_string(),
+                start: 0.0,
+                end: duration.min(3.0),
+                alternatives: Vec::new(),
+            },
+            outro: pipeline::story::OutroSpec {
+                outro_type: "natural".to_string(),
+                text: String::new(),
+            },
+            title: title_str,
+            why_it_works: "Direct timeline edit from your uploaded footage with auto-captions."
+                .to_string(),
+            scores: pipeline::story::BlueprintScores {
+                hook: 80,
+                self_contained: 100,
+                arc_completeness: 90,
+                emotion: 75,
+                shareability: 80,
+                clean_boundaries: 100,
+                overall: 85,
+            },
+            fatal_flaws: Vec::new(),
+            transcript_text: transcript_text.clone(),
+            critic_passed: true,
+            chapter_id: None,
+        };
+        rec.end(sp_ana, transcript_text.len() as u64, 1, "just_edit_bypass");
+        let sp_dedup = rec.begin("dedup");
+        rec.end(sp_dedup, 0, 1, "1->1");
+        (vec![bp], 1usize)
+    } else {
+        let mut story_pool =
+            generate_story_candidates(&sentences, &digest, resolved_num_clips as usize);
 
-    // Optional LLM proposals (grounded via sentence/timestamp alignment if paid keys/Ollama exist)
-    let has_llm_key =
-        !cfg.gemini_api_key.trim().is_empty() || !cfg.openrouter_api_key.trim().is_empty();
-    if has_llm_key && std::env::var("BRAIN").ok().as_deref() != Some("agent") {
-        if let Ok(analysis) = analyze_transcript_mapreduce(
-            &transcript_text,
-            resolved_num_clips,
-            &cfg.llm_provider,
-            &cfg.gemini_api_key,
-            &cfg.openrouter_api_key,
-        )
-        .await
-        {
-            for seg in analysis.most_relevant_segments {
-                let ts_s = timestamp_to_seconds(&seg.start_time);
-                let ts_e = timestamp_to_seconds(&seg.end_time);
-                if let (Some(si), Some(ei)) = (
-                    sentences.iter().position(|s| s.end >= ts_s).or(Some(0)),
-                    sentences.iter().rposition(|s| s.start <= ts_e),
-                ) {
-                    if let Some(bp) = pipeline::story::assemble_blueprint(
-                        &sentences,
-                        &digest,
-                        si,
-                        ei.max(si),
-                        &seg.reasoning,
-                        seg.hook_title,
+        // Optional LLM proposals (grounded via sentence/timestamp alignment if paid keys/Ollama exist)
+        let has_llm_key =
+            !cfg.gemini_api_key.trim().is_empty() || !cfg.openrouter_api_key.trim().is_empty();
+        if has_llm_key && std::env::var("BRAIN").ok().as_deref() != Some("agent") {
+            if let Ok(analysis) = analyze_transcript_mapreduce(
+                &transcript_text,
+                resolved_num_clips,
+                &cfg.llm_provider,
+                &cfg.gemini_api_key,
+                &cfg.openrouter_api_key,
+            )
+            .await
+            {
+                for seg in analysis.most_relevant_segments {
+                    let ts_s = timestamp_to_seconds(&seg.start_time);
+                    let ts_e = timestamp_to_seconds(&seg.end_time);
+                    if let (Some(si), Some(ei)) = (
+                        sentences.iter().position(|s| s.end >= ts_s).or(Some(0)),
+                        sentences.iter().rposition(|s| s.start <= ts_e),
                     ) {
-                        story_pool.push(bp);
+                        if let Some(bp) = pipeline::story::assemble_blueprint(
+                            &sentences,
+                            &digest,
+                            si,
+                            ei.max(si),
+                            &seg.reasoning,
+                            seg.hook_title,
+                        ) {
+                            story_pool.push(bp);
+                        }
                     }
                 }
             }
         }
-    }
 
-    let raw_candidates_count = story_pool.len();
-    rec.end(
-        sp_ana,
-        transcript_text.len() as u64,
-        raw_candidates_count as u64,
-        "story_digest_blueprints",
-    );
+        let raw_candidates_count = story_pool.len();
+        rec.end(
+            sp_ana,
+            transcript_text.len() as u64,
+            raw_candidates_count as u64,
+            "story_digest_blueprints",
+        );
 
-    let sp_dedup = rec.begin("dedup");
-    let (mut selected_bps, mut quality_bar_note) = select_story_blueprints(
-        story_pool.clone(),
-        duration,
-        resolved_num_clips as usize,
-        false,
-    );
-    if selected_bps.is_empty() && !story_pool.is_empty() {
-        let (relaxed, r_note) =
-            select_story_blueprints(story_pool, duration, resolved_num_clips as usize, true);
-        selected_bps = relaxed;
-        quality_bar_note = r_note.or_else(|| {
-            Some(
-                "Strict story critic had zero passes; showing best complete-sentence candidates."
-                    .into(),
-            )
-        });
-    }
-    if let Some(ref note) = quality_bar_note {
-        sqlx::query("UPDATE tasks SET quality_bar_note = ? WHERE id = ?")
-            .bind(note)
-            .bind(task_id_str)
-            .execute(db)
-            .await
-            .ok();
-    }
-    rec.end(
-        sp_dedup,
-        0,
-        selected_bps.len() as u64,
-        &format!("{}->{}", raw_candidates_count, selected_bps.len()),
-    );
+        let sp_dedup = rec.begin("dedup");
+        let (mut selected_bps, mut quality_bar_note) = select_story_blueprints(
+            story_pool.clone(),
+            duration,
+            resolved_num_clips as usize,
+            false,
+        );
+        if selected_bps.is_empty() && !story_pool.is_empty() {
+            let (relaxed, r_note) =
+                select_story_blueprints(story_pool, duration, resolved_num_clips as usize, true);
+            selected_bps = relaxed;
+            quality_bar_note = r_note.or_else(|| {
+                Some(
+                    "Strict story critic had zero passes; showing best complete-sentence candidates."
+                        .into(),
+                )
+            });
+        }
+        if let Some(ref note) = quality_bar_note {
+            sqlx::query("UPDATE tasks SET quality_bar_note = ? WHERE id = ?")
+                .bind(note)
+                .bind(task_id_str)
+                .execute(db)
+                .await
+                .ok();
+        }
+        rec.end(
+            sp_dedup,
+            0,
+            selected_bps.len() as u64,
+            &format!("{}->{}", raw_candidates_count, selected_bps.len()),
+        );
+        (selected_bps, raw_candidates_count)
+    };
     info!(
         "Story DAG selected {} clean clips from {} blueprints (requested {})",
         selected_bps.len(),

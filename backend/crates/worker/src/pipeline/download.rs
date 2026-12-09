@@ -43,10 +43,15 @@ pub async fn download_with_options(url: &str, opts: &LinkAccessOptions) -> Resul
     })
 }
 
-/// Resolve an uploaded video path (upload://filename -> actual path)
+/// Resolve an uploaded video path (upload://filename -> actual path).
+/// Sanitizes filename so `..` or path separators cannot escape the uploads directory.
 pub fn resolve_upload_path(url: &str, temp_dir: &str) -> PathBuf {
-    let filename = url.strip_prefix("upload://").unwrap_or(url);
-    PathBuf::from(format!("{}/uploads/{}", temp_dir, filename))
+    let raw = url.strip_prefix("upload://").unwrap_or(url);
+    let safe_name = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("invalid");
+    PathBuf::from(format!("{}/uploads/{}", temp_dir, safe_name))
 }
 
 /// Check whether a media file contains at least one audio stream via ffprobe.

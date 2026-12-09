@@ -47,6 +47,47 @@ export interface DoctorReport {
   checks: { name: string; status: string; detail: string; fix?: string | null }[];
 }
 
+export interface MediaAssetRecord {
+  id: string;
+  project_id: string;
+  kind: "video" | "audio" | "image" | "font" | "subtitle";
+  display_name: string;
+  sha256: string;
+  ext: string;
+  mime: string;
+  bytes: number;
+  duration_ms?: number | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  pix_fmt?: string | null;
+  is_vfr: number;
+  is_hdr: number;
+  rotation: number;
+  proxy_path?: string | null;
+  filmstrip_path?: string | null;
+  filmstrip_cols?: number | null;
+  filmstrip_rows?: number | null;
+  waveform_path?: string | null;
+  loudness_lufs?: number | null;
+  font_family?: string | null;
+  font_license?: string | null;
+  status: "normalizing" | "ready" | "quarantined" | "failed";
+  progress: number;
+  error_message?: string | null;
+  rights_confirmed: number;
+  used_in_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FeatureSettings {
+  timeline_editor: boolean;
+  rights_notice_accepted: boolean;
+  cache_budget_bytes: number;
+  cache_used_bytes: number;
+}
+
 export const api = {
   async createTask(payload: object) {
     const geminiKey = localStorage.getItem("novaclip_gemini_key");
@@ -129,18 +170,45 @@ export const api = {
     return r.json();
   },
 
-  async uploadVideo(file: File, onProgress?: (pct: number) => void): Promise<{ video_path: string }> {
+  async uploadVideo(
+    file: File,
+    onProgress?: (pct: number, etaSeconds?: number | null) => void,
+    signal?: AbortSignal
+  ): Promise<{ video_path: string; filename?: string; upload_id?: string }> {
     const CHUNK_BYTES = 8 * 1024 * 1024;
+    const startTs = performance.now();
     if (file.size <= CHUNK_BYTES) {
-      return new Promise<{ video_path: string }>((resolve, reject) => {
+      return new Promise<{ video_path: string; filename?: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const fd = new FormData();
         fd.append("video", file);
         xhr.open("POST", `${API_BASE}/media/upload`);
-        if (onProgress) xhr.upload.onprogress = (e) => onProgress((e.loaded / e.total) * 100);
+        if (signal) {
+          if (signal.aborted) {
+            reject(new DOMException("Upload cancelled", "AbortError"));
+            return;
+          }
+          signal.addEventListener("abort", () => {
+            xhr.abort();
+            reject(new DOMException("Upload cancelled", "AbortError"));
+          }, { once: true });
+        }
+        if (onProgress) {
+          xhr.upload.onprogress = (e) => {
+            const pct = e.total > 0 ? (e.loaded / e.total) * 100 : 0;
+            const elapsed = (performance.now() - startTs) / 1000;
+            const eta = elapsed > 0.25 && e.loaded > 0 ? Math.max(0, ((e.total - e.loaded) * elapsed) / e.loaded) : null;
+            onProgress(pct, eta);
+          };
+        }
         xhr.onload = () => {
-          if (xhr.status < 300) resolve(JSON.parse(xhr.responseText));
-          else reject(new Error(JSON.parse(xhr.responseText).error || "Upload failed"));
+          try {
+            const parsed = JSON.parse(xhr.responseText);
+            if (xhr.status < 300) resolve(parsed);
+            else reject(new Error(parsed.error || "Upload failed"));
+          } catch {
+            reject(new Error(`Upload failed (${xhr.status})`));
+          }
         };
         xhr.onerror = () => reject(new Error("Upload failed"));
         xhr.send(fd);
@@ -152,47 +220,141 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ filename: file.name, total_bytes: file.size }),
+      signal,
     });
     if (!initResp.ok) throw new Error((await initResp.json()).error || "Could not start upload");
     const initData = await initResp.json();
     const uploadId: string = initData.upload_id;
     let offset = 0;
 
-    while (offset < file.size) {
-      const end = Math.min(offset + CHUNK_BYTES, file.size);
-      const chunk = file.slice(offset, end);
-      let attempts = 0;
-      while (true) {
-        try {
-          const patchResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "Upload-Offset": String(offset),
-            },
-            body: chunk,
-          });
-          if (patchResp.status === 409) {
-            const headResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, { method: "HEAD" });
-            offset = Number(headResp.headers.get("upload-offset") || offset);
+    try {
+      while (offset < file.size) {
+        if (signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
+        const end = Math.min(offset + CHUNK_BYTES, file.size);
+        const chunk = file.slice(offset, end);
+        let attempts = 0;
+        while (true) {
+          if (signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
+          try {
+            const patchResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, {
+              method: "PATCH",
+              headers: {
+                "Content-Type": "application/octet-stream",
+                "Upload-Offset": String(offset),
+              },
+              body: chunk,
+              signal,
+            });
+            if (patchResp.status === 409) {
+              const headResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, { method: "HEAD", signal });
+              offset = Number(headResp.headers.get("upload-offset") || offset);
+              break;
+            }
+            if (!patchResp.ok) {
+              const errJson = await patchResp.json().catch(() => ({}));
+              throw new Error(errJson.error || "Chunk upload failed");
+            }
+            const patchData = await patchResp.json();
+            offset = patchData.offset;
+            const elapsed = (performance.now() - startTs) / 1000;
+            const eta = elapsed > 0.25 && offset > 0 ? Math.max(0, ((file.size - offset) * elapsed) / offset) : null;
+            if (onProgress) onProgress((offset / file.size) * 100, eta);
+            if (patchData.completed) {
+              return { video_path: patchData.video_path, filename: patchData.filename || file.name, upload_id: uploadId };
+            }
             break;
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") throw err;
+            attempts++;
+            if (attempts >= 3) throw err;
+            await new Promise((r) => setTimeout(r, 800 * attempts));
           }
-          if (!patchResp.ok) throw new Error("Chunk upload failed");
-          const patchData = await patchResp.json();
-          offset = patchData.offset;
-          if (onProgress) onProgress((offset / file.size) * 100);
-          if (patchData.completed) {
-            return { video_path: patchData.video_path };
-          }
-          break;
-        } catch (err) {
-          attempts++;
-          if (attempts >= 3) throw err;
-          await new Promise((r) => setTimeout(r, 800 * attempts));
         }
       }
+      return { video_path: initData.video_path, filename: file.name, upload_id: uploadId };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, { method: "DELETE" }).catch(() => {});
+      }
+      throw err;
     }
-    return { video_path: initData.video_path };
+  },
+
+  async uploadProjectAsset(
+    projectId: string,
+    file: File,
+    opts?: {
+      rightsConfirmed?: boolean;
+      onProgress?: (pct: number, etaSeconds?: number | null) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<{ asset: MediaAssetRecord }> {
+    const uploaded = await this.uploadVideo(file, opts?.onProgress, opts?.signal);
+    const r = await fetch(`${API_BASE}/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        video_path: uploaded.video_path,
+        filename: file.name,
+        rights_confirmed: Boolean(opts?.rightsConfirmed),
+      }),
+      signal: opts?.signal,
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Asset registration failed");
+    return data;
+  },
+
+  async listProjectAssets(projectId: string): Promise<{ assets: MediaAssetRecord[] }> {
+    const r = await fetch(`${API_BASE}/api/v1/projects/${encodeURIComponent(projectId)}/assets`);
+    if (!r.ok) throw new Error("Failed to load project media bin");
+    return r.json();
+  },
+
+  async deleteProjectAsset(projectId: string, assetId: string) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: "DELETE" }
+    );
+    return r.ok;
+  },
+
+  assetFileUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/file`;
+  },
+
+  assetProxyUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/proxy`;
+  },
+
+  assetFilmstripUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/filmstrip`;
+  },
+
+  assetWaveformUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/waveform`;
+  },
+
+  async getFeatureSettings(): Promise<FeatureSettings> {
+    const r = await fetch(`${API_BASE}/api/v1/settings/features`);
+    if (!r.ok) throw new Error("Failed to load feature settings");
+    return r.json();
+  },
+
+  async updateFeatureSettings(payload: Partial<Pick<FeatureSettings, "timeline_editor" | "rights_notice_accepted" | "cache_budget_bytes">>): Promise<FeatureSettings> {
+    const r = await fetch(`${API_BASE}/api/v1/settings/features`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) throw new Error("Failed to save feature settings");
+    return r.json();
+  },
+
+  async clearCache(): Promise<{ cleared_bytes: number; cache_used_bytes: number }> {
+    const r = await fetch(`${API_BASE}/api/v1/cache/clear`, { method: "POST" });
+    if (!r.ok) throw new Error("Failed to clear cache");
+    return r.json();
   },
 
   clipFileUrl(taskId: string, clipId: string) {

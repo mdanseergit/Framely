@@ -381,6 +381,7 @@ struct CreateTaskRequest {
     quality_mode: Option<String>,
     template_id: Option<String>,
     intensity: Option<String>,
+    asset_ids: Option<Vec<String>>,
 }
 
 fn validate_aspect_ratio(ar: &str) -> &str {
@@ -424,7 +425,7 @@ async fn create_task(
         "repurpose"
     } else if url.contains("youtube.com") || url.contains("youtu.be") {
         "youtube"
-    } else if url.starts_with("upload://") {
+    } else if url.starts_with("upload://") || url.starts_with("asset://") {
         "upload"
     } else {
         "video_url"
@@ -592,6 +593,29 @@ async fn create_task(
         tracing::error!("Create task SQL error: {}", e);
         (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))
     })?;
+
+    let extra_assets = req.asset_ids.clone().unwrap_or_default();
+    for (idx, aid) in extra_assets.iter().enumerate() {
+        sqlx::query(
+            "INSERT OR IGNORE INTO project_sources (project_id, asset_id, sort_order) VALUES (?, ?, ?)",
+        )
+        .bind(task_id.to_string())
+        .bind(aid)
+        .bind(idx as i64)
+        .execute(&state.db)
+        .await
+        .ok();
+    }
+    if let Some(primary_aid) = url.strip_prefix("asset://") {
+        sqlx::query(
+            "INSERT OR IGNORE INTO project_sources (project_id, asset_id, sort_order) VALUES (?, ?, 0)",
+        )
+        .bind(task_id.to_string())
+        .bind(primary_aid)
+        .execute(&state.db)
+        .await
+        .ok();
+    }
 
     // Push to in-process job queue (replaces Redis LPUSH)
     state.job_tx.send(task_id).await.map_err(|_| {

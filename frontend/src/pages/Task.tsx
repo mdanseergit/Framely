@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { createTaskSSE } from "@/lib/sse";
+import { MediaBin } from "@/components/MediaBin";
 import { TemplateGalleryModal, type TemplateDef } from "@/components/TemplateGalleryModal";
 import { Badge, Button, Card, EmptyState, Input, Modal, ProgressBar, ScoreBadge, Select, Skeleton, Tabs } from "@/ui";
 
@@ -92,7 +93,7 @@ export default function TaskPage() {
 
   const [task, setTask] = useState<TaskDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"clips" | "transcript" | "summary">("clips");
+  const [activeTab, setActiveTab] = useState<"clips" | "transcript" | "summary" | "media">("clips");
   const [sortBy, setSortBy] = useState<"score" | "order" | "duration">("score");
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -480,9 +481,10 @@ export default function TaskPage() {
         <Tabs
           ariaLabel="Project sections"
           activeId={activeTab}
-          onChange={(t) => setActiveTab(t as "clips" | "transcript" | "summary")}
+          onChange={(t) => setActiveTab(t as "clips" | "transcript" | "summary" | "media")}
           items={[
             { id: "clips", label: "Clips", count: sortedClips.length },
+            { id: "media", label: "Media bin" },
             { id: "transcript", label: "Transcript" },
             { id: "summary", label: "Summary" },
           ]}
@@ -890,6 +892,10 @@ export default function TaskPage() {
             <p style={{ color: "var(--fr-ink-muted)" }}>Summary highlights will populate after clip scoring.</p>
           )}
         </Card>
+      )}
+
+      {activeTab === "media" && id && (
+        <MediaBin projectId={id} />
       )}
 
       {/* Quick Publish Modal */}

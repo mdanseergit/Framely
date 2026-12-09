@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArrowRight, CheckCircle2, KeyRound, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, type DoctorReport, type LinkAccessSettings } from "@/lib/api";
+import { api, type DoctorReport, type FeatureSettings, type LinkAccessSettings } from "@/lib/api";
 import { Badge, Button, Card, CopyPrompt, Input, Modal, Select, Tabs } from "@/ui";
 
 type SettingsTab = "providers" | "ai" | "link-access" | "agents" | "brand-kit";
@@ -91,10 +91,12 @@ export default function Settings() {
   const [newKeyName, setNewKeyName] = useState("");
   const [issuedKey, setIssuedKey] = useState<string | null>(null);
 
-  // Brand Kit
+  // Brand Kit & Cache/Editor Feature Settings
   const [brandFont, setBrandFont] = useState(() => localStorage.getItem("framely_brand_font") || "THEBOLDFONT");
   const [brandCaption, setBrandCaption] = useState(() => localStorage.getItem("framely_brand_caption") || "default");
   const [brandWatermarkPos, setBrandWatermarkPos] = useState(() => localStorage.getItem("framely_watermark_pos") || "top_right");
+  const [featureSettings, setFeatureSettings] = useState<FeatureSettings | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
 
   useEffect(() => {
     setSearchParams({ tab }, { replace: true });
@@ -145,6 +147,8 @@ export default function Settings() {
         await refreshDiagnostics();
       } else if (tab === "agents") {
         await refreshAgents();
+      } else if (tab === "brand-kit") {
+        api.getFeatureSettings().then(setFeatureSettings).catch(() => {});
       }
     })();
     return () => { active = false; };
@@ -827,7 +831,8 @@ export default function Settings() {
 
       {/* Tab 4: Brand Kit */}
       {tab === "brand-kit" && (
-        <Card style={{ maxWidth: "680px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "24px", maxWidth: "680px" }}>
+        <Card>
           <h2 style={{ fontSize: "1.35rem", marginBottom: "16px" }}>Brand Kit &amp; Templates</h2>
           <form onSubmit={saveBrandKit} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <Select
@@ -868,6 +873,85 @@ export default function Settings() {
             </div>
           </form>
         </Card>
+
+        {featureSettings && (
+          <Card>
+            <h2 style={{ fontSize: "1.25rem", marginBottom: "12px" }}>Timeline Editor &amp; Disk Cache</h2>
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer", fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={featureSettings.timeline_editor}
+                  onChange={async (e) => {
+                    try {
+                      const updated = await api.updateFeatureSettings({ timeline_editor: e.target.checked });
+                      setFeatureSettings(updated);
+                      toast.success("Editor preference saved");
+                    } catch {
+                      toast.error("Could not update setting");
+                    }
+                  }}
+                />
+                <span>Enable Multi-Track Timeline Editor (feature flag)</span>
+              </label>
+
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: "16px" }}>
+                <div style={{ flex: 1, minWidth: "220px" }}>
+                  <Select
+                    label="Media &amp; reframe cache budget"
+                    value={String(featureSettings.cache_budget_bytes)}
+                    onChange={async (e) => {
+                      try {
+                        const updated = await api.updateFeatureSettings({
+                          cache_budget_bytes: Number(e.target.value),
+                        });
+                        setFeatureSettings(updated);
+                        toast.success("Cache budget updated");
+                      } catch {
+                        toast.error("Could not update cache budget");
+                      }
+                    }}
+                    options={[
+                      { value: String(2 * 1024 * 1024 * 1024), label: "2 GB" },
+                      { value: String(5 * 1024 * 1024 * 1024), label: "5 GB" },
+                      { value: String(10 * 1024 * 1024 * 1024), label: "10 GB (Default)" },
+                      { value: String(25 * 1024 * 1024 * 1024), label: "25 GB" },
+                      { value: String(50 * 1024 * 1024 * 1024), label: "50 GB" },
+                    ]}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={clearingCache}
+                  onClick={async () => {
+                    setClearingCache(true);
+                    try {
+                      const res = await api.clearCache();
+                      setFeatureSettings((prev) =>
+                        prev ? { ...prev, cache_used_bytes: res.cache_used_bytes } : prev
+                      );
+                      toast.success(
+                        `Cleared ${(res.cleared_bytes / (1024 * 1024)).toFixed(1)} MB of cached files`
+                      );
+                    } catch {
+                      toast.error("Failed to clear cache");
+                    } finally {
+                      setClearingCache(false);
+                    }
+                  }}
+                >
+                  {clearingCache ? "Clearing..." : "Clear cache"}
+                </Button>
+              </div>
+              <p style={{ fontSize: "0.85rem", color: "var(--fr-ink-muted)" }}>
+                Current disk usage: {(featureSettings.cache_used_bytes / (1024 * 1024)).toFixed(1)} MB /{" "}
+                {(featureSettings.cache_budget_bytes / (1024 * 1024 * 1024)).toFixed(1)} GB
+              </p>
+            </div>
+          </Card>
+        )}
+        </div>
       )}
     </main>
   );
