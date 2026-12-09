@@ -731,4 +731,54 @@ export const api = {
     if (!r.ok) throw new Error("Could not load relaxed candidates");
     return r.json();
   },
+
+  async getClipTimeline(clipId: string) {
+    const r = await fetch(`${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline`);
+    if (!r.ok) throw new Error("Failed to load clip timeline");
+    return r.json();
+  },
+
+  async applyTimelineOps(
+    clipId: string,
+    payload: { expected_revision?: number; label?: string; ops: unknown[] }
+  ) {
+    const r = await fetch(`${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Failed to apply timeline ops");
+    return data;
+  },
+
+  async listTimelineRevisions(clipId: string) {
+    const r = await fetch(`${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/revisions`);
+    if (!r.ok) throw new Error("Failed to load timeline revisions");
+    return r.json();
+  },
+
+  async restoreTimelineRevision(clipId: string, rev: number) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/restore/${rev}`,
+      { method: "POST" }
+    );
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Failed to restore revision");
+    return data;
+  },
+
+  async regenerateTimelineAi(clipId: string, resetAll = false) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/regenerate`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reset_all: resetAll }),
+      }
+    );
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Failed to regenerate timeline");
+    return data;
+  },
 };

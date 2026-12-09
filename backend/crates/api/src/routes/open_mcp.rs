@@ -522,25 +522,63 @@ async fn dispatch_tool(
             if instruction.is_empty() && args.get("start").is_none() && args.get("end").is_none() {
                 return Err("instruction or start/end bounds required".into());
             }
+            let mut new_revision: Option<i64> = None;
             if let Some(cid) = clip_ids.first() {
-                if let (Some(s), Some(e)) = (args["start"].as_f64(), args["end"].as_f64()) {
-                    sqlx::query("UPDATE generated_clips SET start_time = ?, end_time = ?, duration = ? WHERE id = ? AND task_id = ?")
-                        .bind(format!("{:.2}", s))
-                        .bind(format!("{:.2}", e))
-                        .bind((e - s).max(1.0))
-                        .bind(cid)
-                        .bind(jid)
-                        .execute(&state.db)
-                        .await
-                        .ok();
+                if let Ok((doc, _)) =
+                    crate::routes::timeline::load_or_derive_timeline(&state, cid).await
+                {
+                    let mut ops = Vec::new();
+                    if let (Some(s), Some(e)) = (args["start"].as_f64(), args["end"].as_f64()) {
+                        let start_us = (s.max(0.0) * 1_000_000.0).round() as i64;
+                        let dur_us = ((e - s).max(0.5) * 1_000_000.0).round() as i64;
+                        for tr in &doc.tracks {
+                            if (tr.id == "v1" || tr.id == "a1") && !tr.items.is_empty() {
+                                ops.push(
+                                    novaclip_worker::pipeline::timeline::TimelineOp::TrimItem {
+                                        item_id: tr.items[0].id.clone(),
+                                        new_start_us: 0,
+                                        new_duration_us: dur_us,
+                                        new_source_in_us: start_us,
+                                        new_source_out_us: start_us + dur_us,
+                                        sync_captions: tr.id == "v1",
+                                        mark_user_modified: Some(true),
+                                    },
+                                );
+                            }
+                        }
+                    } else if !instruction.is_empty() {
+                        ops.push(novaclip_worker::pipeline::timeline::TimelineOp::AddMarker {
+                            marker: novaclip_worker::pipeline::timeline::Marker {
+                                id: format!("mcp-edit-{}", uuid::Uuid::new_v4()),
+                                time_us: 0,
+                                label: instruction.chars().take(80).collect(),
+                                color: Some("#EB64B6".into()),
+                            },
+                        });
+                    }
+                    if !ops.is_empty() {
+                        if let Ok((updated, _)) =
+                            crate::routes::timeline::apply_and_persist_timeline_ops(
+                                &state,
+                                cid,
+                                Some(doc.revision),
+                                &format!("MCP edit: {}", instruction),
+                                ops,
+                            )
+                            .await
+                        {
+                            new_revision = Some(updated.revision);
+                        }
+                    }
                 }
             }
             Ok(json!({
                 "job_id": jid,
                 "clip_ids": clip_ids,
                 "instruction": instruction,
+                "revision": new_revision,
                 "status": "updated",
-                "next_step": "Call framely_render_clips if re-exporting edited MP4"
+                "next_step": "Timeline revision persisted non-destructively."
             }))
         }
         _ => Err(format!("Unknown or unimplemented tool: {}", tool)),

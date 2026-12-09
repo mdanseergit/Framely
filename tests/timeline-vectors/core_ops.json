@@ -1,0 +1,559 @@
+{
+  "cases": [
+    {
+      "name": "split_move_ripple_delete_captions_sync",
+      "initial": {
+        "schema_version": 1,
+        "id": "tl-vec-1",
+        "clip_id": "clip-1",
+        "fps": 30.0,
+        "duration_us": 10000000,
+        "canvas": { "w": 1080, "h": 1920, "ratio": "9:16" },
+        "tracks": [
+          {
+            "id": "v1",
+            "type": "video",
+            "order": 0,
+            "name": "Video",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": true,
+            "items": [
+              {
+                "id": "v-0",
+                "track_id": "v1",
+                "start_us": 0,
+                "duration_us": 10000000,
+                "asset_id": "asset-1",
+                "source_in_us": 0,
+                "source_out_us": 10000000,
+                "speed": 1.0,
+                "volume": 1.0,
+                "fade_in_us": 0,
+                "fade_out_us": 0,
+                "opacity": 1.0,
+                "transform": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "scale": 1.0,
+                  "rotation": 0.0,
+                  "crop": { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 },
+                  "mask": null,
+                  "fit": "fill"
+                },
+                "keyframes": [],
+                "transition_in": null,
+                "linked_group": "av-0",
+                "flags": { "ai_generated": true, "user_modified": false },
+                "text": null,
+                "style": null
+              }
+            ],
+            "captions": []
+          },
+          {
+            "id": "c1",
+            "type": "caption",
+            "order": 1,
+            "name": "Captions",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": false,
+            "items": [],
+            "captions": [
+              {
+                "id": "cap-0",
+                "start_us": 0,
+                "end_us": 3000000,
+                "words": [
+                  { "text": "Hello", "start_us": 0, "end_us": 1500000 },
+                  { "text": "world", "start_us": 1500000, "end_us": 3000000 }
+                ],
+                "speaker": "Host",
+                "style_override": null,
+                "flags": { "ai_generated": true, "user_modified": false }
+              },
+              {
+                "id": "cap-1",
+                "start_us": 5000000,
+                "end_us": 8000000,
+                "words": [
+                  { "text": "Keep", "start_us": 5000000, "end_us": 6500000 },
+                  { "text": "going", "start_us": 6500000, "end_us": 8000000 }
+                ],
+                "speaker": "Host",
+                "style_override": null,
+                "flags": { "ai_generated": true, "user_modified": false }
+              }
+            ]
+          }
+        ],
+        "assets": [
+          {
+            "id": "asset-1",
+            "kind": "video",
+            "path_hash": "deadbeef",
+            "duration_us": 10000000,
+            "size": 4096,
+            "proxy": null,
+            "waveform": null,
+            "thumbs": null,
+            "license_note": null,
+            "uploaded_by_user": true
+          }
+        ],
+        "markers": [],
+        "caption_style_default": {
+          "template_id": "default",
+          "font_family": "THEBOLDFONT",
+          "font_size": 46,
+          "primary_color": "#FFFFFF",
+          "highlight_color": "#EB64B6",
+          "outline_color": "#0B0D0B",
+          "position": "bottom",
+          "animation": "karaoke_pop",
+          "max_words_per_line": 4,
+          "speaker_colors": {}
+        },
+        "revision": 1
+      },
+      "ops": [
+        { "op": "split_item", "item_id": "v-0", "split_us": 4000000, "new_right_id": "v-1" },
+        { "op": "delete_item", "item_id": "v-0", "ripple": true },
+        { "op": "edit_caption_text", "track_id": "c1", "segment_id": "cap-1", "new_text": "Ship fast" },
+        {
+          "op": "add_marker",
+          "marker": { "id": "m-1", "time_us": 1000000, "label": "Payoff", "color": "#EB64B6" }
+        }
+      ],
+      "expected": {
+        "schema_version": 1,
+        "id": "tl-vec-1",
+        "clip_id": "clip-1",
+        "fps": 30.0,
+        "duration_us": 6000000,
+        "canvas": { "w": 1080, "h": 1920, "ratio": "9:16" },
+        "tracks": [
+          {
+            "id": "v1",
+            "type": "video",
+            "order": 0,
+            "name": "Video",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": true,
+            "items": [
+              {
+                "id": "v-1",
+                "track_id": "v1",
+                "start_us": 0,
+                "duration_us": 6000000,
+                "asset_id": "asset-1",
+                "source_in_us": 4000000,
+                "source_out_us": 10000000,
+                "speed": 1.0,
+                "volume": 1.0,
+                "fade_in_us": 0,
+                "fade_out_us": 0,
+                "opacity": 1.0,
+                "transform": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "scale": 1.0,
+                  "rotation": 0.0,
+                  "crop": { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 },
+                  "mask": null,
+                  "fit": "fill"
+                },
+                "keyframes": [],
+                "transition_in": null,
+                "linked_group": "av-0",
+                "flags": { "ai_generated": true, "user_modified": true },
+                "text": null,
+                "style": null
+              }
+            ],
+            "captions": []
+          },
+          {
+            "id": "c1",
+            "type": "caption",
+            "order": 1,
+            "name": "Captions",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": false,
+            "items": [],
+            "captions": [
+              {
+                "id": "cap-0",
+                "start_us": 0,
+                "end_us": 3000000,
+                "words": [
+                  { "text": "Hello", "start_us": 0, "end_us": 1500000 },
+                  { "text": "world", "start_us": 1500000, "end_us": 3000000 }
+                ],
+                "speaker": "Host",
+                "style_override": null,
+                "flags": { "ai_generated": true, "user_modified": false }
+              },
+              {
+                "id": "cap-1",
+                "start_us": 1000000,
+                "end_us": 4000000,
+                "words": [
+                  { "text": "Ship", "start_us": 1000000, "end_us": 2500000 },
+                  { "text": "fast", "start_us": 2500000, "end_us": 4000000 }
+                ],
+                "speaker": "Host",
+                "style_override": null,
+                "flags": { "ai_generated": true, "user_modified": true }
+              }
+            ]
+          }
+        ],
+        "assets": [
+          {
+            "id": "asset-1",
+            "kind": "video",
+            "path_hash": "deadbeef",
+            "duration_us": 10000000,
+            "size": 4096,
+            "proxy": null,
+            "waveform": null,
+            "thumbs": null,
+            "license_note": null,
+            "uploaded_by_user": true
+          }
+        ],
+        "markers": [
+          { "id": "m-1", "time_us": 1000000, "label": "Payoff", "color": "#EB64B6" }
+        ],
+        "caption_style_default": {
+          "template_id": "default",
+          "font_family": "THEBOLDFONT",
+          "font_size": 46,
+          "primary_color": "#FFFFFF",
+          "highlight_color": "#EB64B6",
+          "outline_color": "#0B0D0B",
+          "position": "bottom",
+          "animation": "karaoke_pop",
+          "max_words_per_line": 4,
+          "speaker_colors": {}
+        },
+        "revision": 2
+      }
+    },
+    {
+      "name": "tracks_captions_styles_assets_keyframes_all_roundtrip",
+      "initial": {
+        "schema_version": 1,
+        "id": "tl-vec-2",
+        "clip_id": "clip-2",
+        "fps": 30.0,
+        "duration_us": 4000000,
+        "canvas": { "w": 1080, "h": 1920, "ratio": "9:16" },
+        "tracks": [
+          {
+            "id": "v1",
+            "type": "video",
+            "order": 0,
+            "name": "Video",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": true,
+            "items": [
+              {
+                "id": "v-main",
+                "track_id": "v1",
+                "start_us": 0,
+                "duration_us": 4000000,
+                "asset_id": "a1",
+                "source_in_us": 0,
+                "source_out_us": 4000000,
+                "speed": 1.0,
+                "volume": 1.0,
+                "fade_in_us": 0,
+                "fade_out_us": 0,
+                "opacity": 1.0,
+                "transform": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "scale": 1.0,
+                  "rotation": 0.0,
+                  "crop": { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 },
+                  "mask": null,
+                  "fit": "fill"
+                },
+                "keyframes": [],
+                "transition_in": null,
+                "linked_group": null,
+                "flags": { "ai_generated": true, "user_modified": false },
+                "text": null,
+                "style": null
+              }
+            ],
+            "captions": []
+          },
+          {
+            "id": "c1",
+            "type": "caption",
+            "order": 1,
+            "name": "Captions",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": false,
+            "items": [],
+            "captions": [
+              {
+                "id": "seg-1",
+                "start_us": 0,
+                "end_us": 2000000,
+                "words": [
+                  { "text": "One", "start_us": 0, "end_us": 1000000 },
+                  { "text": "two", "start_us": 1000000, "end_us": 2000000 }
+                ],
+                "speaker": "A",
+                "style_override": null,
+                "flags": { "ai_generated": true, "user_modified": false }
+              }
+            ]
+          }
+        ],
+        "assets": [],
+        "markers": [],
+        "caption_style_default": {
+          "template_id": "default",
+          "font_family": "THEBOLDFONT",
+          "font_size": 46,
+          "primary_color": "#FFFFFF",
+          "highlight_color": "#EB64B6",
+          "outline_color": "#0B0D0B",
+          "position": "bottom",
+          "animation": "karaoke_pop",
+          "max_words_per_line": 4,
+          "speaker_colors": {}
+        },
+        "revision": 1
+      },
+      "ops": [
+        {
+          "op": "add_track",
+          "track": {
+            "id": "o1",
+            "type": "overlay",
+            "order": 2,
+            "name": "Overlay",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": false,
+            "items": [],
+            "captions": []
+          }
+        },
+        {
+          "op": "add_asset",
+          "asset": {
+            "id": "img-1",
+            "kind": "image",
+            "path_hash": "cafe1234",
+            "duration_us": 0,
+            "size": 512,
+            "proxy": null,
+            "waveform": null,
+            "thumbs": null,
+            "license_note": null,
+            "uploaded_by_user": true
+          }
+        },
+        { "op": "replace_asset", "item_id": "v-main", "new_asset_id": "img-1" },
+        {
+          "op": "add_transition",
+          "item_id": "v-main",
+          "transition_in": { "kind": "fade", "duration_us": 300000 }
+        },
+        {
+          "op": "set_keyframes",
+          "item_id": "v-main",
+          "keyframes": [{ "time_us": 500000, "prop": "scale", "value": 1.15, "easing": "ease_in_out" }]
+        },
+        { "op": "set_speed", "item_id": "v-main", "speed": 2.0 },
+        { "op": "set_volume", "item_id": "v-main", "volume": 0.5, "fade_in_us": 100000, "fade_out_us": 100000 },
+        {
+          "op": "set_item_props",
+          "item_id": "v-main",
+          "opacity": 0.85
+        },
+        { "op": "split_caption", "track_id": "c1", "segment_id": "seg-1", "word_index": 1, "new_segment_id": "seg-2" },
+        { "op": "merge_caption", "track_id": "c1", "segment_id": "seg-1", "next_segment_id": "seg-2" },
+        { "op": "set_caption_style", "scope": "speaker", "speaker": "A", "style": "#EB64B6" },
+        { "op": "link_audio", "item_ids": ["v-main"], "linked_group": "grp-9" },
+        { "op": "unlink_audio", "item_ids": ["v-main"] }
+      ]
+    },
+    {
+      "name": "locked_track_rejects_edit",
+      "initial": {
+        "schema_version": 1,
+        "id": "tl-vec-3",
+        "clip_id": "clip-3",
+        "fps": 30.0,
+        "duration_us": 1000000,
+        "canvas": { "w": 1080, "h": 1920, "ratio": "9:16" },
+        "tracks": [
+          {
+            "id": "v1",
+            "type": "video",
+            "order": 0,
+            "name": "Locked Video",
+            "muted": false,
+            "locked": true,
+            "hidden": false,
+            "magnetic": true,
+            "items": [
+              {
+                "id": "v-locked",
+                "track_id": "v1",
+                "start_us": 0,
+                "duration_us": 1000000,
+                "asset_id": null,
+                "source_in_us": 0,
+                "source_out_us": 1000000,
+                "speed": 1.0,
+                "volume": 1.0,
+                "fade_in_us": 0,
+                "fade_out_us": 0,
+                "opacity": 1.0,
+                "transform": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "scale": 1.0,
+                  "rotation": 0.0,
+                  "crop": { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 },
+                  "mask": null,
+                  "fit": "fill"
+                },
+                "keyframes": [],
+                "transition_in": null,
+                "linked_group": null,
+                "flags": { "ai_generated": false, "user_modified": false },
+                "text": null,
+                "style": null
+              }
+            ],
+            "captions": []
+          }
+        ],
+        "assets": [],
+        "markers": [],
+        "caption_style_default": {
+          "template_id": "default",
+          "font_family": "THEBOLDFONT",
+          "font_size": 46,
+          "primary_color": "#FFFFFF",
+          "highlight_color": "#EB64B6",
+          "outline_color": "#0B0D0B",
+          "position": "bottom",
+          "animation": "karaoke_pop",
+          "max_words_per_line": 4,
+          "speaker_colors": {}
+        },
+        "revision": 1
+      },
+      "ops": [{ "op": "delete_item", "item_id": "v-locked", "ripple": false }],
+      "expect_error": true
+    }
+  ],
+  "upgrade_cases": [
+    {
+      "v0": {
+        "id": "legacy-1",
+        "clip_id": "c-legacy",
+        "duration_seconds": 3.5,
+        "tracks": [
+          {
+            "id": "v1",
+            "type": "video",
+            "name": "Main",
+            "magnetic": true,
+            "items": [{ "id": "i1", "start": 0.0, "duration": 3.5, "asset_id": "a0" }]
+          }
+        ]
+      },
+      "v1": {
+        "schema_version": 1,
+        "id": "legacy-1",
+        "clip_id": "c-legacy",
+        "fps": 30.0,
+        "duration_us": 3500000,
+        "canvas": { "w": 1080, "h": 1920, "ratio": "9:16" },
+        "tracks": [
+          {
+            "id": "v1",
+            "type": "video",
+            "order": 0,
+            "name": "Main",
+            "muted": false,
+            "locked": false,
+            "hidden": false,
+            "magnetic": true,
+            "items": [
+              {
+                "id": "i1",
+                "track_id": "v1",
+                "start_us": 0,
+                "duration_us": 3500000,
+                "asset_id": "a0",
+                "source_in_us": 0,
+                "source_out_us": 3500000,
+                "speed": 1.0,
+                "volume": 1.0,
+                "fade_in_us": 0,
+                "fade_out_us": 0,
+                "opacity": 1.0,
+                "transform": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "scale": 1.0,
+                  "rotation": 0.0,
+                  "crop": { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 },
+                  "mask": null,
+                  "fit": "fill"
+                },
+                "keyframes": [],
+                "transition_in": null,
+                "linked_group": null,
+                "flags": { "ai_generated": true, "user_modified": false },
+                "text": null,
+                "style": null
+              }
+            ],
+            "captions": []
+          }
+        ],
+        "assets": [],
+        "markers": [],
+        "caption_style_default": {
+          "template_id": "default",
+          "font_family": "THEBOLDFONT",
+          "font_size": 46,
+          "primary_color": "#FFFFFF",
+          "highlight_color": "#EB64B6",
+          "outline_color": "#0B0D0B",
+          "position": "bottom",
+          "animation": "karaoke_pop",
+          "max_words_per_line": 4,
+          "speaker_colors": {}
+        },
+        "revision": 1
+      }
+    }
+  ]
+}

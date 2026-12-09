@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://framely.local/schemas/timeline.v1.json",
+  "title": "Framely Timeline Document v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "clip_id",
+    "fps",
+    "duration_us",
+    "canvas",
+    "tracks",
+    "assets",
+    "markers",
+    "caption_style_default",
+    "revision"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "clip_id": { "type": "string", "minLength": 1 },
+    "fps": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
+    "duration_us": { "type": "integer", "minimum": 0 },
+    "revision": { "type": "integer", "minimum": 1 },
+    "canvas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["w", "h", "ratio"],
+      "properties": {
+        "w": { "type": "integer", "minimum": 64, "maximum": 7680 },
+        "h": { "type": "integer", "minimum": 64, "maximum": 7680 },
+        "ratio": { "type": "string", "enum": ["9:16", "1:1", "4:5", "16:9", "3:4", "4:3", "original"] }
+      }
+    },
+    "caption_style_default": { "$ref": "#/$defs/CaptionStyle" },
+    "tracks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Track" }
+    },
+    "assets": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/TimelineAsset" }
+    },
+    "markers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Marker" }
+    }
+  },
+  "$defs": {
+    "CaptionStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_id", "font_family", "font_size", "primary_color", "highlight_color", "outline_color", "position", "animation", "max_words_per_line"],
+      "properties": {
+        "template_id": { "type": "string" },
+        "font_family": { "type": "string" },
+        "font_size": { "type": "integer", "minimum": 8, "maximum": 240 },
+        "primary_color": { "type": "string" },
+        "highlight_color": { "type": "string" },
+        "outline_color": { "type": "string" },
+        "position": { "type": "string", "enum": ["top", "middle", "bottom"] },
+        "animation": { "type": "string" },
+        "max_words_per_line": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "speaker_colors": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "Track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "order", "name", "muted", "locked", "hidden", "magnetic", "items", "captions"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "type": "string", "enum": ["video", "audio", "caption", "overlay", "text", "effect"] },
+        "order": { "type": "integer" },
+        "name": { "type": "string" },
+        "muted": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "hidden": { "type": "boolean" },
+        "magnetic": { "type": "boolean" },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Item" }
+        },
+        "captions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CaptionSegment" }
+        }
+      }
+    },
+    "Item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "track_id", "start_us", "duration_us", "source_in_us", "source_out_us",
+        "speed", "volume", "fade_in_us", "fade_out_us", "opacity", "transform", "keyframes", "flags"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "track_id": { "type": "string", "minLength": 1 },
+        "start_us": { "type": "integer", "minimum": 0 },
+        "duration_us": { "type": "integer", "minimum": 1 },
+        "asset_id": { "type": ["string", "null"] },
+        "source_in_us": { "type": "integer", "minimum": 0 },
+        "source_out_us": { "type": "integer", "minimum": 0 },
+        "speed": { "type": "number", "minimum": 0.1, "maximum": 16.0 },
+        "volume": { "type": "number", "minimum": 0.0, "maximum": 4.0 },
+        "fade_in_us": { "type": "integer", "minimum": 0 },
+        "fade_out_us": { "type": "integer", "minimum": 0 },
+        "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "transform": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y", "scale", "rotation", "crop", "fit"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "scale": { "type": "number", "minimum": 0.01, "maximum": 10.0 },
+            "rotation": { "type": "number" },
+            "crop": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["left", "top", "right", "bottom"],
+              "properties": {
+                "left": { "type": "number", "minimum": 0, "maximum": 0.99 },
+                "top": { "type": "number", "minimum": 0, "maximum": 0.99 },
+                "right": { "type": "number", "minimum": 0, "maximum": 0.99 },
+                "bottom": { "type": "number", "minimum": 0, "maximum": 0.99 }
+              }
+            },
+            "mask": { "type": ["object", "null"] },
+            "fit": { "type": "string", "enum": ["fill", "fit", "blur"] }
+          }
+        },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["time_us", "prop", "value"],
+            "properties": {
+              "time_us": { "type": "integer", "minimum": 0 },
+              "prop": { "type": "string" },
+              "value": { "type": "number" },
+              "easing": { "type": "string" }
+            }
+          }
+        },
+        "transition_in": {
+          "type": ["object", "null"],
+          "properties": {
+            "kind": { "type": "string" },
+            "duration_us": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "linked_group": { "type": ["string", "null"] },
+        "flags": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ai_generated", "user_modified"],
+          "properties": {
+            "ai_generated": { "type": "boolean" },
+            "user_modified": { "type": "boolean" }
+          }
+        },
+        "text": { "type": ["string", "null"] },
+        "style": { "type": ["object", "null"] }
+      }
+    },
+    "CaptionSegment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "start_us", "end_us", "words", "flags"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "start_us": { "type": "integer", "minimum": 0 },
+        "end_us": { "type": "integer", "minimum": 1 },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "start_us", "end_us"],
+            "properties": {
+              "text": { "type": "string" },
+              "start_us": { "type": "integer", "minimum": 0 },
+              "end_us": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "speaker": { "type": ["string", "null"] },
+        "style_override": { "type": ["object", "null"] },
+        "flags": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ai_generated", "user_modified"],
+          "properties": {
+            "ai_generated": { "type": "boolean" },
+            "user_modified": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "TimelineAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "path_hash", "duration_us", "size", "uploaded_by_user"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string", "enum": ["video", "audio", "image", "font", "subtitle"] },
+        "path_hash": { "type": "string" },
+        "duration_us": { "type": "integer", "minimum": 0 },
+        "size": { "type": "integer", "minimum": 0 },
+        "proxy": { "type": ["string", "null"] },
+        "waveform": { "type": ["string", "null"] },
+        "thumbs": { "type": ["string", "null"] },
+        "license_note": { "type": ["string", "null"] },
+        "uploaded_by_user": { "type": "boolean" }
+      }
+    },
+    "Marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "time_us", "label"],
+      "properties": {
+        "id": { "type": "string" },
+        "time_us": { "type": "integer", "minimum": 0 },
+        "label": { "type": "string" },
+        "color": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

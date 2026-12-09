@@ -30,6 +30,7 @@ pub fn build_app_router(state: AppState) -> Router {
         .merge(routes::clips_router())
         .merge(routes::media_router())
         .merge(routes::media_bin_router())
+        .merge(routes::timeline_router())
         .merge(routes::ai_edit_router())
         .merge(routes::youtube_router())
         .merge(routes::mcp_router())

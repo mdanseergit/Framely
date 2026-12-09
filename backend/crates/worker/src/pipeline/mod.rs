@@ -20,6 +20,7 @@ pub mod shorts_render;
 pub mod story;
 pub mod studio_llm;
 pub mod templates;
+pub mod timeline;
 pub mod transcribe;
 pub mod translate;
 pub mod tts;

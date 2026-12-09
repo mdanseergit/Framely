@@ -10,6 +10,7 @@ pub mod media_bin;
 pub mod oauth;
 pub mod open_mcp;
 pub mod tasks;
+pub mod timeline;
 pub mod youtube_studio;
 
 pub use ai_edit::ai_edit_router;
@@ -23,4 +24,5 @@ pub use media_bin::media_bin_router;
 pub use oauth::oauth_router;
 pub use open_mcp::open_mcp_router;
 pub use tasks::tasks_router;
+pub use timeline::timeline_router;
 pub use youtube_studio::youtube_router;
