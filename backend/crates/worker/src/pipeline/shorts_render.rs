@@ -601,25 +601,7 @@ pub async fn render_single_pass_clip(
     let af = if pass.draft {
         "aresample=async=1:first_pts=0".to_string()
     } else {
-        let sfx_part = if !sfx_cues.is_empty() {
-            let mut terms = Vec::new();
-            for c in &sfx_cues {
-                let freq = match c.cue.as_str() {
-                    "ding" => 1046.0,
-                    "pop" => 520.0,
-                    _ => 240.0,
-                };
-                terms.push(format!(
-                    "0.07*sin(2*PI*{}*t)*between(t\\,{:.2}\\,{:.2})",
-                    freq,
-                    c.at_sec,
-                    c.at_sec + 0.14
-                ));
-            }
-            format!(",aeval='val(0)+{}':c=same", terms.join("+"))
-        } else {
-            String::new()
-        };
+        let sfx_part = build_sfx_aeval_filter(&sfx_cues);
         if opts.denoise_audio {
             format!(
                 "highpass=f=80,afftdn=nf=-25{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.30",
@@ -1215,6 +1197,32 @@ pub async fn render_template_sample_clip(
     Ok(())
 }
 
+/// Build an FFmpeg `aeval` audio-filter segment for synthesized SFX cues, with commas
+/// escaped (`\,`) inside `between(...)` and the expression quoted so FFmpeg filtergraph
+/// parsing never splits arguments on unescaped commas.
+pub fn build_sfx_aeval_filter(sfx_cues: &[SfxCue]) -> String {
+    if sfx_cues.is_empty() {
+        return String::new();
+    }
+    let terms: Vec<String> = sfx_cues
+        .iter()
+        .map(|c| {
+            let freq = match c.cue.as_str() {
+                "ding" => 1046.0,
+                "pop" => 520.0,
+                _ => 240.0,
+            };
+            format!(
+                "0.07*sin(2*PI*{}*t)*between(t\\,{:.2}\\,{:.2})",
+                freq,
+                c.at_sec,
+                c.at_sec + 0.14
+            )
+        })
+        .collect();
+    format!(",aeval='val(0)+{}':c=same", terms.join("+"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1250,5 +1258,25 @@ mod tests {
         assert!(vf.starts_with("fps=30,"));
         assert!(vf.contains("enable='between(t\\,0\\,2.8)'"));
         assert!(!vf.contains("there's"));
+    }
+
+    #[test]
+    fn sfx_aeval_filter_escapes_commas_and_quotes_expression() {
+        let cues = vec![
+            SfxCue {
+                at_sec: 0.25,
+                cue: "pop".into(),
+            },
+            SfxCue {
+                at_sec: 1.50,
+                cue: "ding".into(),
+            },
+        ];
+        let af = build_sfx_aeval_filter(&cues);
+        assert!(af.starts_with(",aeval='val(0)+"));
+        assert!(af.ends_with("':c=same"));
+        assert!(af.contains("between(t\\,0.25\\,0.39)"));
+        assert!(af.contains("between(t\\,1.50\\,1.64)"));
+        assert!(!af.contains("between(t,"));
     }
 }
