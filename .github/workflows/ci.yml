@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
@@ -40,12 +40,14 @@ jobs:
           npm --prefix packages/framely-agents run build
           node packages/framely-agents/dist/cli.js clients --json > /dev/null
 
-      - name: Env drift, README facts, privacy & MCP contract checks
+      - name: Env drift, README facts, privacy, timeline vectors & MCP contract checks
         run: |
           node scripts/check-env-drift.mjs
           node scripts/check-readme-facts.mjs
           node scripts/check-privacy.mjs
           node tests/mcp/run_step_e_tests.mjs
+          node tests/timeline/run_t2_vectors.mjs
+          node tests/timeline/run_t2_store_rebase_test.mjs
 
       - name: Install Linux deps & fetch Vosk library
         run: |
@@ -63,14 +65,20 @@ jobs:
           cargo check -p novaclip-worker --no-default-features --features vosk,whisper
         working-directory: backend
 
-      - name: Backend cargo test
+      - name: Backend cargo test & build timeline_eval
         env:
           VOSK_LIB_DIR: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
           LD_LIBRARY_PATH: ${{ github.workspace }}/backend/models/vosk-linux-x86_64-0.3.45
         run: |
           cargo test -p novaclip-worker --no-default-features --features vosk,whisper
           cargo test -p novaclip-db -p novaclip-api --features vosk,whisper
+          cargo build -p novaclip-worker --bin timeline_eval --no-default-features
         working-directory: backend
+
+      - name: Differential fuzz (200 seeds on PR / push)
+        env:
+          FUZZ_SEEDS: 200
+        run: node tests/timeline-vectors/fuzz/run_diff_fuzz.mjs
 
   windows-check:
     runs-on: windows-latest
@@ -78,7 +86,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
@@ -109,6 +117,8 @@ jobs:
           node scripts/check-readme-facts.mjs
           node scripts/check-privacy.mjs
           node tests/mcp/run_step_e_tests.mjs
+          node tests/timeline/run_t2_vectors.mjs
+          node tests/timeline/run_t2_store_rebase_test.mjs
 
       - name: Backend MSVC check & test (Windows)
         shell: pwsh
@@ -117,6 +127,53 @@ jobs:
           cargo fmt --check
           cargo check -p novaclip-api --bins --no-default-features
           cargo test -p novaclip-worker -p novaclip-db -p novaclip-api --no-default-features
+
+  macos-check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Frontend lint, typecheck & build (macOS)
+        env:
+          VITE_API_URL: http://127.0.0.1:8000
+        run: |
+          npm ci
+          npm run lint
+          npx tsc -b
+          npm run build
+        working-directory: frontend
+
+      - name: Timeline vector, rebase & repo checks (macOS)
+        run: |
+          node scripts/check-env-drift.mjs
+          node scripts/check-readme-facts.mjs
+          node scripts/check-privacy.mjs
+          node tests/timeline/run_t2_vectors.mjs
+          node tests/timeline/run_t2_store_rebase_test.mjs
+
+      - name: Backend check, tests & 200-seed diff fuzz (macOS)
+        working-directory: backend
+        run: |
+          cargo fmt --check
+          cargo check -p novaclip-api --bins --no-default-features
+          cargo test -p novaclip-worker -p novaclip-db -p novaclip-api --no-default-features
+          cargo build -p novaclip-worker --bin timeline_eval --no-default-features
+
+      - name: Differential fuzz 200 seeds (macOS)
+        env:
+          FUZZ_SEEDS: 200
+        run: node tests/timeline-vectors/fuzz/run_diff_fuzz.mjs
 
   readme-quickstart:
     runs-on: ubuntu-latest

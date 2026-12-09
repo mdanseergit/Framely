@@ -36,7 +36,8 @@ async function main() {
     OUTPUT_DIR: outDir,
   };
 
-  const apiBin = path.join(ROOT, "backend", "target", "debug", "novaclip-api.exe");
+  const apiBinName = process.platform === "win32" ? "novaclip-api.exe" : "novaclip-api";
+  const apiBin = path.join(ROOT, "backend", "target", "debug", apiBinName);
   const proc = spawn(apiBin, [], { cwd: path.join(ROOT, "backend"), env, stdio: ["ignore", "pipe", "pipe"] });
   let logs = "";
   proc.stdout.on("data", (d) => (logs += d.toString()));

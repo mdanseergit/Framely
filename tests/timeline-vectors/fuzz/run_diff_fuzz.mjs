@@ -14,7 +14,8 @@ import {
 } from "../../../frontend/src/timeline/ops.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
-const RUST_BIN = path.join(ROOT, "backend", "target", "debug", "timeline_eval.exe");
+const BIN_NAME = process.platform === "win32" ? "timeline_eval.exe" : "timeline_eval";
+const RUST_BIN = path.join(ROOT, "backend", "target", "debug", BIN_NAME);
 const OUT_METRICS = path.join(ROOT, "docs", "measurements", "diff_fuzz.json");
 const SEEDS_COUNT = Number(process.env.FUZZ_SEEDS || 2000);
 
@@ -500,8 +501,10 @@ async function main() {
       elapsed_ms: elapsedMs,
       mismatches: 0,
     };
-    fs.mkdirSync(path.dirname(OUT_METRICS), { recursive: true });
-    fs.writeFileSync(OUT_METRICS, JSON.stringify(summary, null, 2));
+    if (SEEDS_COUNT >= 2000 || process.env.WRITE_METRICS === "1") {
+      fs.mkdirSync(path.dirname(OUT_METRICS), { recursive: true });
+      fs.writeFileSync(OUT_METRICS, JSON.stringify(summary, null, 2));
+    }
     console.log(
       `DIFFERENTIAL FUZZ PASSED: ${SEEDS_COUNT} seeds, ${totalOpsEvaluated} valid ops (per-op + undo-all SHA-256 identical), ${invalidCases.length}/${invalidCases.length} error codes matched in ${elapsedMs} ms`
     );

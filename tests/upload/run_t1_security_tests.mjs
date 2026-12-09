@@ -139,7 +139,8 @@ async function main() {
     OUTPUT_DIR: outDir,
   };
 
-  const apiBin = path.join(ROOT, "backend", "target", "debug", "novaclip-api.exe");
+  const apiBinName = process.platform === "win32" ? "novaclip-api.exe" : "novaclip-api";
+  const apiBin = path.join(ROOT, "backend", "target", "debug", apiBinName);
   if (!fs.existsSync(apiBin)) {
     throw new Error(`Missing built binary ${apiBin} — run cargo build -p novaclip-api --bin novaclip-api --no-default-features first`);
   }
