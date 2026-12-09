@@ -66,10 +66,49 @@ pub fn profile_path() -> PathBuf {
     framely_home_dir().join("profile.json")
 }
 
+/// Normalize tracking/share query parameters on known platforms so repeat runs hit cache.
+pub fn canonical_media_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        let has_list = parsed.query_pairs().any(|(k, _)| k == "list");
+        if !has_list {
+            if host == "youtu.be" || host.ends_with(".youtu.be") {
+                if let Some(id) = parsed
+                    .path_segments()
+                    .and_then(|mut s| s.next())
+                    .filter(|s| !s.is_empty())
+                {
+                    return format!("yt:{}", id);
+                }
+            }
+            if host.ends_with("youtube.com") || host.ends_with("youtube-nocookie.com") {
+                if let Some((_, v)) = parsed.query_pairs().find(|(k, _)| k == "v") {
+                    if !v.is_empty() {
+                        return format!("yt:{}", v);
+                    }
+                }
+                let segs: Vec<&str> = parsed
+                    .path_segments()
+                    .map(|s| s.collect())
+                    .unwrap_or_default();
+                if segs.len() >= 2
+                    && matches!(segs[0], "shorts" | "live" | "embed")
+                    && !segs[1].is_empty()
+                {
+                    return format!("yt:{}", segs[1]);
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
 /// Stable content-addressed cache key for URL + variant + optional range.
 pub fn cache_key_hex(url: &str, variant: &str, range: Option<(f64, f64)>) -> String {
+    let canon = canonical_media_url(url);
     let mut h = Sha256::new();
-    h.update(url.trim().as_bytes());
+    h.update(canon.as_bytes());
     h.update(b"|");
     h.update(variant.as_bytes());
     if let Some((s, e)) = range {
@@ -454,17 +493,21 @@ pub fn estimate_upfront_eta(
     } else {
         0.0
     };
-    // Draft (540x960 ultrafast) ~3-4s/clip parallel; Final (1080x1920) scales by calibrated enc_fps
+    // Draft (540x960 ultrafast) ~3-4s/clip parallel + 1 batched Whisper refine (~15-35s) + Final (1080x1920 + QA)
     let clip_avg_s = 32.0;
-    let draft_time_per_clip = (clip_avg_s * 30.0) / (profile.enc_fps.max(25.0) * 2.5);
-    let first_clip = (acq_base + stt_extra + draft_time_per_clip + 4.0).round() as i32;
+    let effective_fps = profile.enc_fps.clamp(25.0, 65.0);
+    let draft_time_per_clip = (clip_avg_s * 30.0) / (effective_fps * 2.0);
+    let dl_est = ((dur / 60.0) * 2.5).clamp(12.0, 90.0);
+    let refine_est = 10.0 + clips * 2.5;
+    let first_clip =
+        (acq_base + stt_extra + dl_est + refine_est + draft_time_per_clip).round() as i32;
 
-    let final_time_per_clip = (clip_avg_s * 30.0) / profile.enc_fps.max(25.0);
+    let final_time_per_clip = (clip_avg_s * 30.0) / effective_fps;
     let conc = profile.optimal_render_concurrency.max(1) as f64;
-    let section_dl_est = (clips * 2.2).min(45.0);
     let total_mid = acq_base
         + stt_extra
-        + section_dl_est
+        + dl_est
+        + refine_est
         + (clips * (draft_time_per_clip + final_time_per_clip)) / conc;
 
     let low = (total_mid * 0.78).max(first_clip as f64).round() as i32;
@@ -574,5 +617,25 @@ mod tests {
         assert!((ranges[0].1 - 72.0).abs() < 0.01);
         assert!((ranges[1].0 - 198.0).abs() < 0.01);
         assert!(ratio < 0.15);
+    }
+
+    #[test]
+    fn canonicalizes_youtube_share_urls_for_cache() {
+        assert_eq!(
+            canonical_media_url("https://youtu.be/fznITeFkaUk?si=eaM4WL_7gEbEsIgb"),
+            "yt:fznITeFkaUk"
+        );
+        assert_eq!(
+            canonical_media_url("https://www.youtube.com/watch?v=fznITeFkaUk&t=42s"),
+            "yt:fznITeFkaUk"
+        );
+        assert_eq!(
+            cache_key_hex("https://youtu.be/fznITeFkaUk?si=111", "full1080", None),
+            cache_key_hex(
+                "https://www.youtube.com/watch?v=fznITeFkaUk&si=222",
+                "full1080",
+                None
+            )
+        );
     }
 }

@@ -156,25 +156,15 @@ def load_audio_float32_16k(audio_path: str):
     return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def transcribe_once(
+def transcribe_with_model(
+    model: Any,
     audio_path: str,
     model_size: str,
-    models_dir: Path,
     device: str,
     compute_type: str,
     language: Optional[str],
     strict_anti_loop: bool = False,
 ) -> Dict[str, Any]:
-    from faster_whisper import WhisperModel  # type: ignore
-
-    models_dir.mkdir(parents=True, exist_ok=True)
-    model = WhisperModel(
-        model_size,
-        device=device,
-        compute_type=compute_type,
-        download_root=str(models_dir),
-    )
-
     audio_input = load_audio_float32_16k(audio_path)
     temps = [0.0] if strict_anti_loop else [0.0, 0.2, 0.4, 0.6]
     segments_iter, info = model.transcribe(
@@ -252,6 +242,35 @@ def transcribe_once(
     }
 
 
+def transcribe_once(
+    audio_path: str,
+    model_size: str,
+    models_dir: Path,
+    device: str,
+    compute_type: str,
+    language: Optional[str],
+    strict_anti_loop: bool = False,
+) -> Dict[str, Any]:
+    from faster_whisper import WhisperModel  # type: ignore
+
+    models_dir.mkdir(parents=True, exist_ok=True)
+    model = WhisperModel(
+        model_size,
+        device=device,
+        compute_type=compute_type,
+        download_root=str(models_dir),
+    )
+    return transcribe_with_model(
+        model,
+        audio_path,
+        model_size,
+        device,
+        compute_type,
+        language,
+        strict_anti_loop=strict_anti_loop,
+    )
+
+
 def emit_error(code: str, message: str, exit_code: int = 1) -> None:
     print(json.dumps({"ok": False, "error_code": code, "error": message}), flush=True)
     sys.exit(exit_code)
@@ -262,6 +281,7 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="Return doctor readiness JSON")
     parser.add_argument("--download-model", help="Pre-download and verify a Whisper model size")
     parser.add_argument("--audio", help="Path to audio file (16kHz mono wav/mp3)")
+    parser.add_argument("--batch-manifest", help="JSON manifest [{id, audio, language}] to transcribe in one loaded model")
     parser.add_argument("--output", help="Write transcript JSON to path instead of stdout")
     parser.add_argument("--model", default=os.environ.get("FRAMELY_WHISPER_MODEL", "auto"))
     parser.add_argument("--language", default="")
@@ -288,6 +308,47 @@ def main() -> None:
             print(json.dumps({"ok": True, "model": args.download_model, "models_dir": str(models_dir)}))
         except Exception as exc:
             emit_error("model_download_failed", f"Failed to download Whisper model {args.download_model}: {exc}")
+        return
+
+    if args.batch_manifest:
+        try:
+            from faster_whisper import WhisperModel  # type: ignore
+
+            items = json.loads(Path(args.batch_manifest).read_text(encoding="utf-8"))
+            device, compute_type, rec = detect_hardware()
+            chosen_model = rec if args.model in ("", "auto") else args.model
+            effective_device = "cpu" if compute_type == "int8" and device == "cuda" else device
+            models_dir.mkdir(parents=True, exist_ok=True)
+            model = WhisperModel(
+                chosen_model,
+                device=effective_device,
+                compute_type=compute_type,
+                download_root=str(models_dir),
+            )
+            results: Dict[str, Any] = {}
+            for item in items:
+                item_id = str(item["id"])
+                aud = str(item["audio"])
+                item_lang = str(item.get("language") or args.language or "").strip() or None
+                try:
+                    cand = transcribe_with_model(
+                        model, aud, chosen_model, effective_device, compute_type, item_lang, strict_anti_loop=False
+                    )
+                    if detect_hallucination(cand["words"], cand["segments"]):
+                        cand = transcribe_with_model(
+                            model, aud, chosen_model, effective_device, compute_type, item_lang, strict_anti_loop=True
+                        )
+                    results[item_id] = cand
+                except Exception as exc:
+                    results[item_id] = {"ok": False, "error": str(exc)}
+            payload = json.dumps({"ok": True, "results": results}, ensure_ascii=False)
+            if args.output:
+                Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.output).write_text(payload, encoding="utf-8")
+            else:
+                print(payload)
+        except Exception as exc:
+            emit_error("batch_failed", f"Batch transcription failed: {exc}")
         return
 
     if not args.audio:

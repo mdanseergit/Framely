@@ -165,11 +165,11 @@ pub fn build_clip_srt(words: &[DeepgramWord], start: f64, end: f64) -> String {
     cues.join("\n")
 }
 
-/// Escape text cleanly for FFmpeg drawtext filter.
+/// Escape text cleanly for FFmpeg drawtext filter inside single-quoted `text='...'`.
 fn escape_drawtext(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace(':', "\\:")
-        .replace('\'', "\\'")
+        .replace('\'', "\u{2019}")
         .replace('%', "\\%")
 }
 
@@ -601,25 +601,7 @@ pub async fn render_single_pass_clip(
     let af = if pass.draft {
         "aresample=async=1:first_pts=0".to_string()
     } else {
-        let sfx_part = if !sfx_cues.is_empty() {
-            let mut terms = Vec::new();
-            for c in &sfx_cues {
-                let freq = match c.cue.as_str() {
-                    "ding" => 1046.0,
-                    "pop" => 520.0,
-                    _ => 240.0,
-                };
-                terms.push(format!(
-                    "0.07*sin(2*PI*{}*t)*between(t,{:.2},{:.2})",
-                    freq,
-                    c.at_sec,
-                    c.at_sec + 0.14
-                ));
-            }
-            format!(",aeval=val(0)+{}:c=same", terms.join("+"))
-        } else {
-            String::new()
-        };
+        let sfx_part = build_sfx_aeval_filter(&sfx_cues);
         if opts.denoise_audio {
             format!(
                 "highpass=f=80,afftdn=nf=-25{},loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.05,afade=t=out:st={:.2}:d=0.30",
@@ -769,17 +751,17 @@ pub fn build_edit_vf_chain(
 ) -> String {
     let mut vf_chain = if ratio == "9:16" && effective_layout == "fit" {
         format!(
-            "split=2[bg][fg];[bg]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},boxblur=16:2[bgb];[fg]scale={}:-2:force_original_aspect_ratio=decrease[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2,setsar=1",
+            "fps=30,split=2[bg][fg];[bg]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},boxblur=16:2[bgb];[fg]scale={}:-2:force_original_aspect_ratio=decrease[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2,setsar=1",
             target_w, target_h, target_w, target_h, target_w
         )
     } else if ratio == "9:16" {
         format!(
-            "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
+            "fps=30,scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
             target_w, target_h, target_w, target_h
         )
     } else {
         format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+            "fps=30,scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
             target_w, target_h, target_w, target_h
         )
     };
@@ -881,7 +863,7 @@ pub fn build_edit_vf_chain(
                 .clamp(20.0, 52.0) as i32;
             let hook_y = ((target_h as f64) * 0.14).round() as i32;
             vf_chain.push_str(&format!(
-                ",drawtext={}text='{}':fontsize={}:fontcolor={}:borderw=3:bordercolor={}:box=1:boxcolor=black@0.76:boxborderw=10:x=(w-text_w)/2:y={}:enable='between(t,0,2.8)'",
+                ",drawtext={}text='{}':fontsize={}:fontcolor={}:borderw=3:bordercolor={}:box=1:boxcolor=black@0.76:boxborderw=10:x=(w-text_w)/2:y={}:enable='between(t\\,0\\,2.8)'",
                 fontfile, escaped, hook_fs, tpl.primary_hex, tpl.stroke_hex, hook_y
             ));
         }
@@ -900,7 +882,7 @@ pub fn build_edit_vf_chain(
                 .clamp(16.0, 40.0) as i32;
             let lt_y = ((target_h as f64) * 0.65).round() as i32;
             vf_chain.push_str(&format!(
-                ",drawtext={}text='{}':fontsize={}:fontcolor={}:box=1:boxcolor=black@0.82:boxborderw=10:x=32:y={}:enable='between(t,1.2,4.8)'",
+                ",drawtext={}text='{}':fontsize={}:fontcolor={}:box=1:boxcolor=black@0.82:boxborderw=10:x=32:y={}:enable='between(t\\,1.2\\,4.8)'",
                 fontfile, escaped, lt_fs, tpl.highlight_hex, lt_y
             ));
         }
@@ -1213,4 +1195,88 @@ pub async fn render_template_sample_clip(
         .output()
         .await;
     Ok(())
+}
+
+/// Build an FFmpeg `aeval` audio-filter segment for synthesized SFX cues, with commas
+/// escaped (`\,`) inside `between(...)` and the expression quoted so FFmpeg filtergraph
+/// parsing never splits arguments on unescaped commas.
+pub fn build_sfx_aeval_filter(sfx_cues: &[SfxCue]) -> String {
+    if sfx_cues.is_empty() {
+        return String::new();
+    }
+    let terms: Vec<String> = sfx_cues
+        .iter()
+        .map(|c| {
+            let freq = match c.cue.as_str() {
+                "ding" => 1046.0,
+                "pop" => 520.0,
+                _ => 240.0,
+            };
+            format!(
+                "0.07*sin(2*PI*{}*t)*between(t\\,{:.2}\\,{:.2})",
+                freq,
+                c.at_sec,
+                c.at_sec + 0.14
+            )
+        })
+        .collect();
+    format!(",aeval='val(0)+{}':c=same", terms.join("+"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::templates::resolve_template_with_intensity;
+
+    #[test]
+    fn drawtext_escapes_apostrophes_and_specials_without_breaking_quotes() {
+        let esc = escape_drawtext("Why is there 100% loot: It's wild!");
+        assert!(!esc.contains('\''));
+        assert!(esc.contains('\u{2019}'));
+        assert!(esc.contains("\\:"));
+        assert!(esc.contains("\\%"));
+    }
+
+    #[test]
+    fn vf_chain_caps_fps_at_30_and_escapes_enable_commas() {
+        let tpl = resolve_template_with_intensity("default", "balanced");
+        let pass = FastPassConfig {
+            draft: false,
+            ..Default::default()
+        };
+        let vf = build_edit_vf_chain(
+            1080,
+            1920,
+            "9:16",
+            "full",
+            25.0,
+            &pass,
+            &tpl,
+            Some("Oh, there's another!"),
+            Some("caps.ass"),
+        );
+        assert!(vf.starts_with("fps=30,"));
+        assert!(vf.contains("enable='between(t\\,0\\,2.8)'"));
+        assert!(!vf.contains("there's"));
+    }
+
+    #[test]
+    fn sfx_aeval_filter_escapes_commas_and_quotes_expression() {
+        let cues = vec![
+            SfxCue {
+                at_sec: 0.25,
+                cue: "pop".into(),
+            },
+            SfxCue {
+                at_sec: 1.50,
+                cue: "ding".into(),
+            },
+        ];
+        let af = build_sfx_aeval_filter(&cues);
+        assert!(af.starts_with(",aeval='val(0)+"));
+        assert!(af.ends_with("':c=same"));
+        assert!(af.contains("between(t\\,0.25\\,0.39)"));
+        assert!(af.contains("between(t\\,1.50\\,1.64)"));
+        assert!(!af.contains("between(t,"));
+    }
 }

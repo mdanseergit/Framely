@@ -684,6 +684,124 @@ pub async fn transcribe_with_faster_whisper(
     })
 }
 
+/// Transcribe a batch of short audio slices in a single Python/WhisperModel process
+/// so multi-clip refinement loads the model once instead of N times.
+pub async fn transcribe_batch_with_faster_whisper(
+    items: &[(String, PathBuf)],
+    model_size: &str,
+    language: &str,
+    work_dir: &Path,
+) -> Result<std::collections::HashMap<String, TimestampedTranscript>> {
+    use std::collections::HashMap;
+    if items.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (py, script) = find_faster_whisper_python_and_script().ok_or_else(|| {
+        anyhow::anyhow!("MODEL_MISSING::faster-whisper sidecar script or Python not found")
+    })?;
+    tokio::fs::create_dir_all(work_dir).await.ok();
+    let batch_id = uuid::Uuid::new_v4().simple().to_string();
+    let manifest_path = work_dir.join(format!("fw_batch_{}.json", batch_id));
+    let out_json_path = work_dir.join(format!("fw_batch_{}_out.json", batch_id));
+
+    let manifest_entries: Vec<serde_json::Value> = items
+        .iter()
+        .map(|(id, p)| {
+            serde_json::json!({
+                "id": id,
+                "audio": p.to_str().unwrap_or_default(),
+                "language": if language == "auto" { "" } else { language },
+            })
+        })
+        .collect();
+    tokio::fs::write(&manifest_path, serde_json::to_vec(&manifest_entries)?).await?;
+
+    let mut args = vec![
+        script,
+        "--batch-manifest".to_string(),
+        manifest_path.to_str().unwrap_or_default().to_string(),
+        "--output".to_string(),
+        out_json_path.to_str().unwrap_or_default().to_string(),
+        "--model".to_string(),
+        if model_size.trim().is_empty() {
+            "base".into()
+        } else {
+            model_size.trim().to_string()
+        },
+    ];
+    if !language.trim().is_empty() && language != "auto" {
+        args.push("--language".into());
+        args.push(language.trim().to_string());
+    }
+
+    info!(
+        "Batch transcribing {} refine clips in 1 faster-whisper process (model={})",
+        items.len(),
+        model_size
+    );
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(600),
+        tokio::process::Command::new(&py)
+            .args(&args)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1")
+            .output(),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("TIMEOUT::faster-whisper batch timed out"))?
+    .context("Failed to spawn faster-whisper batch")?;
+
+    let raw_payload = if out_json_path.exists() {
+        tokio::fs::read_to_string(&out_json_path)
+            .await
+            .unwrap_or_default()
+    } else {
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+    let _ = tokio::fs::remove_file(&manifest_path).await;
+    let _ = tokio::fs::remove_file(&out_json_path).await;
+
+    let v: serde_json::Value = serde_json::from_str(raw_payload.trim()).map_err(|_| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::anyhow!(
+            "faster-whisper batch failed ({}): {}",
+            output.status,
+            stderr.chars().take(240).collect::<String>()
+        )
+    })?;
+    if !v["ok"].as_bool().unwrap_or(false) {
+        anyhow::bail!(
+            "faster-whisper batch error: {}",
+            v["error"].as_str().unwrap_or("unknown")
+        );
+    }
+
+    let mut out_map = HashMap::new();
+    if let Some(obj) = v["results"].as_object() {
+        for (id, entry) in obj {
+            if entry["ok"].as_bool().unwrap_or(false) {
+                let words: Vec<DeepgramWord> =
+                    serde_json::from_value(entry["words"].clone()).unwrap_or_default();
+                let full_text = entry["full_text"].as_str().unwrap_or("").to_string();
+                let duration = entry["duration"]
+                    .as_f64()
+                    .unwrap_or_else(|| words.last().map(|w| w.end).unwrap_or(0.0));
+                if !words.is_empty() {
+                    out_map.insert(
+                        id.clone(),
+                        TimestampedTranscript {
+                            full_text,
+                            words,
+                            duration,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(out_map)
+}
+
 pub async fn transcribe_with_whisper_cpp(
     audio_path: &Path,
     model_path: &Path,
