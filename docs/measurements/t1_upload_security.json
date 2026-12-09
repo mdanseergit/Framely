@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-09T03:36:33.162Z",
+  "timestamp": "2026-12-09T08:01:55.734Z",
   "attacks": [
     {
       "case": "renamed_exe",
@@ -70,35 +70,35 @@
   "valid": [
     {
       "case": "rotated_portrait_video",
-      "id": "2dd7b725-8ee8-4604-b6ad-70137ae515a0",
+      "id": "f74f4497-2b23-4520-9d8e-04351a97d4ee",
       "status": "ready",
       "rotation": 0,
       "duration_ms": 1500
     },
     {
       "case": "wav_audio",
-      "id": "fbc9fd35-e8fb-4eea-a61e-c97fd28e5d2c",
+      "id": "eff9851f-34df-4f68-b206-e0034b2e6dd2",
       "status": "ready",
       "rotation": 0,
       "duration_ms": 1200
     },
     {
       "case": "png_image",
-      "id": "ea73eb1e-1c3a-4485-9e21-14b11481e44b",
+      "id": "67a11520-3437-4997-8dd8-b7b5e9a09aba",
       "status": "ready",
       "rotation": 0,
       "duration_ms": null
     },
     {
       "case": "srt_subtitle",
-      "id": "e2bf3bed-941c-496b-9594-c4e88287396b",
+      "id": "91d7ef99-a777-4e6f-ab02-3610e2a1e870",
       "status": "ready",
       "rotation": 0,
       "duration_ms": null
     }
   ],
   "resumable_cancel": {
-    "upload_id": "19d27d05-f6c0-4917-8578-b5c1f0b5a12d",
+    "upload_id": "2b178c27-915a-4e54-bd56-956afa3d7c7f",
     "cancelled": true
   },
   "cache_api": {

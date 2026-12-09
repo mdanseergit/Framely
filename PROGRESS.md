@@ -1,7 +1,7 @@
 # Framely Build Progress (`PROGRESS.md`)
 
-**Current Step:** Step J1 & L1 Measured (`docs/PERF_BASELINE.md`, `docs/CLIP_COUNT_DEBUG.md`) -> Executing Step J2–J8 (DAG, Fast Acquisition, Hardware Auto-Tune, Draft-Then-Final, Honest ETA)  
-**Updated:** 2026-12-03
+**Current Step:** Part A (T2 Gap Closures A1–A7) + Part B (Minimal Exporter + Parity Regression) Complete — Stopped for Review Before T3 Editor UI  
+**Updated:** 2026-12-09
 
 ## Done
 ### Phase 0 & Step 0
@@ -159,4 +159,10 @@
 - **Phase T2 (Timeline Schema, Dual-Enforced Ops, Revisions & Non-Destructive Wrappers):**
   - Defined single JSON Schema ([schemas/timeline.v1.json](schemas/timeline.v1.json)), Rust engine ([schema.rs](backend/crates/worker/src/pipeline/timeline/schema.rs), [ops.rs](backend/crates/worker/src/pipeline/timeline/ops.rs), [migrate.rs](backend/crates/worker/src/pipeline/timeline/migrate.rs)), mirrored TypeScript engine & Zustand store ([types.ts](frontend/src/timeline/types.ts), [ops.ts](frontend/src/timeline/ops.ts), [store.ts](frontend/src/timeline/store.ts)), and SQLite persistence ([020_timelines_and_revisions.sql](backend/migrations/020_timelines_and_revisions.sql), [timeline.rs](backend/crates/api/src/routes/timeline.rs)) with compressed DEFLATE snapshots every 10 revisions, optimistic `expected_revision` concurrency (`409` on conflict), lazy derived migration, and `ai_generated` vs `user_modified` merge policy.
   - Replaced legacy destructive handlers (`trim_clip`, `reframe`, `change_captions`, `boost_originality`, `add_meme`, `framely_edit_clip`) with non-destructive Timeline op wrappers (removing unimplemented `split_clip`/`regenerate_clip`/`update_captions`/`merge_clips` stubs and deprecating `merge`).
-  - **STOPPING after T2 checkpoint for user review before T3 (Editor UI).**
+- **T2 Gap Closures & Part B Minimal Exporter Slice (`docs/TIMELINE_EDITOR.md`):**
+  - **A1 Differential Fuzz (`532546d`):** Aligned 13 `[E_*]` error codes + batch/track/item/caption limits across Rust & TS; added 60 golden vectors (`core_ops.json`); ran `timeline_eval` (`2000` seeds, `109,935` valid ops, `10/10` invalid cases) with `0` SHA-256 mismatches across every op & undo-all (`docs/measurements/diff_fuzz.json`).
+  - **A2–A5 Upload, Quarantine, Limits & Concurrency (`d80e980`):** Fixed legacy MKV `ROTATE` tag transpose alongside `Display Matrix` + `display_hflip` normalization, swapped upright dimensions, added quarantine 24h TTL + 512 MB cap + non-exec/non-route isolation + 15m janitor, enforced 413/422 `/ops` caps, and verified HTTP 409 two-writer + Zustand `rebaseOpsOntoServer` conflict recovery.
+  - **A6–A7 Preview Spike v2 & Lazy JASSUB (`989ee8d`):** Lazy-loaded `SpikePreview` & `jassub` chunks out of main bundle (`index-*.js` `693.77 kB` / `194.16 kB` gzip; `2.2 MB` WASM deferred); ran Spike v2 across headed Chrome (`0.1 ms` cut gap, `6.9 ms` 10-min scrub) and Firefox 159 (`0.2 ms` cut gap, `7.1 ms` 10-min scrub, single-video `?fallback=1` path, `0` page errors) with HEVC & 10-bit proxy validation (`docs/PREVIEW_SPIKE.md`, `docs/measurements/preview_spike_v2.json`).
+  - **Part B Minimal Exporter (`export.rs`, `timeline_parity.rs`):** Built single-pass `-filter_complex_script` compiler with deterministic cache keys, draft-from-proxy vs final-from-original modes, fixed upstream `aeval` comma bug in `shorts_render.rs`, and verified SSIM (`0.9796–0.9861`), duration (`0.0 ms` delta), loudness (`0.0–0.8 LU` delta), cache hits, and `1.25x` speed scaling (`docs/measurements/exporter_parity.json`).
+  - **STOPPING after Part A + Part B report for user feedback before T3 Editor UI.**
+- **Deferred Rename Note (1g):** Renaming crates/packages from `novaclip-*` to `framely-*` is intentionally **deferred to a dedicated separate PR after `feature/timeline-editor` merges** so this feature diff remains scoped and clean.

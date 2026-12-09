@@ -19,6 +19,10 @@ path = "src/bin/test_diarize.rs"
 name = "timeline_eval"
 path = "src/bin/timeline_eval.rs"
 
+[[bin]]
+name = "timeline_parity"
+path = "src/bin/timeline_parity.rs"
+
 [dependencies]
 novaclip-db = { path = "../db" }
 tokio = { workspace = true }

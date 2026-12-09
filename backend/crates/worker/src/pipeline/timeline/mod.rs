@@ -1,6 +1,12 @@
+pub mod export;
 pub mod migrate;
 pub mod ops;
 pub mod schema;
+
+pub use export::{
+    build_timeline_ass, compute_export_cache_key, export_minimal_timeline, MinimalExportConfig,
+    MinimalExportResult, DEFAULT_TARGET_LUFS, DEFAULT_TARGET_TRUE_PEAK, MINIMAL_COMPILER_VERSION,
+};
 
 pub use migrate::derive_timeline_from_clip;
 pub use ops::{
