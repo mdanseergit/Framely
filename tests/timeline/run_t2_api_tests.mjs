@@ -125,7 +125,81 @@ conn.commit()
     assert.equal(restored.timeline.markers.length, 0);
     assert.equal(restored.timeline.duration_us, t0.timeline.duration_us);
 
-    console.log("T2 API PERSISTENCE, CONCURRENCY, SNAPSHOT, RESTORE & NON-DESTRUCTIVE WRAPPERS PASSED!");
+    // 7. A4 Safe Limits on POST /ops:
+    // 7a. > 500 ops in one batch -> 413 Payload Too Large
+    const ops505 = Array.from({ length: 505 }, (_, i) => ({
+      op: "add_marker",
+      marker: { id: `big-${i}`, time_us: i, label: "x" },
+    }));
+    const overOpsResp = await fetch(`${BASE}/api/v1/clips/${clipId}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: restored.timeline.revision, ops: ops505 }),
+    });
+    assert.equal(overOpsResp.status, 413, `Expected 413 on 505 ops, got ${overOpsResp.status}`);
+
+    // 7b. > 2 MB body -> 413 Payload Too Large
+    const hugeLabel = "A".repeat(2_200_000);
+    const overBodyResp = await fetch(`${BASE}/api/v1/clips/${clipId}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_revision: restored.timeline.revision,
+        ops: [{ op: "add_marker", marker: { id: "huge", time_us: 0, label: hugeLabel } }],
+      }),
+    });
+    assert.equal(overBodyResp.status, 413, `Expected 413 on >2MB body, got ${overBodyResp.status}`);
+
+    // 7c. > 20 tracks -> 422 Unprocessable Entity (E_LIMIT_EXCEEDED)
+    const curTracks = restored.timeline.tracks.length;
+    const trackOps = [];
+    for (let i = 0; i < 25 - curTracks; i++) {
+      trackOps.push({
+        op: "add_track",
+        track: { id: `extra-tr-${i}`, type: "overlay", order: 10 + i, name: `T${i}`, muted: false, locked: false, hidden: false, magnetic: false, items: [], captions: [] },
+      });
+    }
+    const overTracksResp = await fetch(`${BASE}/api/v1/clips/${clipId}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: restored.timeline.revision, ops: trackOps }),
+    });
+    assert.equal(overTracksResp.status, 422, `Expected 422 on >20 tracks, got ${overTracksResp.status}`);
+    const overTracksErr = await overTracksResp.json();
+    assert.ok(String(overTracksErr.error || "").includes("E_LIMIT_EXCEEDED"), `Expected E_LIMIT_EXCEEDED, got ${JSON.stringify(overTracksErr)}`);
+
+    // 8. A5 Two-writer HTTP Concurrency Rebase (no data loss)
+    const revBase = restored.timeline.revision;
+    const wAResp = await fetch(`${BASE}/api/v1/clips/${clipId}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_revision: revBase,
+        ops: [{ op: "add_marker", marker: { id: "writer-A", time_us: 1000, label: "From A" } }],
+      }),
+    });
+    assert.equal(wAResp.status, 200);
+    // Writer B attempts stale revBase -> gets 409 + current_revision + timeline
+    const writerBOps = [{ op: "add_marker", marker: { id: "writer-B", time_us: 2000, label: "From B" } }];
+    const wBStale = await fetch(`${BASE}/api/v1/clips/${clipId}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: revBase, ops: writerBOps }),
+    });
+    assert.equal(wBStale.status, 409);
+    const conflictBody = await wBStale.json();
+    assert.equal(conflictBody.current_revision, revBase + 1);
+    const wBRetry = await fetch(`${BASE}/api/v1/clips/${clipId}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: conflictBody.current_revision, ops: writerBOps }),
+    });
+    assert.equal(wBRetry.status, 200);
+    const merged = await wBRetry.json();
+    assert.ok(merged.timeline.markers.some((m) => m.id === "writer-A"));
+    assert.ok(merged.timeline.markers.some((m) => m.id === "writer-B"));
+
+    console.log("T2 API PERSISTENCE, CONCURRENCY, SNAPSHOT, RESTORE, LIMITS (413/422) & TWO-WRITER REBASE PASSED!");
   } catch (err) {
     console.error("T2 API TEST FAILED:", err);
     console.error("--- API LOGS ---\n", logs);

@@ -3,14 +3,77 @@ import { applyBatch, cloneDoc } from "./ops.ts";
 import type { Timeline, TimelineOp } from "./types.ts";
 
 export const MAX_UNDO_HISTORY = 150;
+export const MAX_UNDO_MEMORY_BYTES = 8 * 1024 * 1024; // 8 MB serialized undo cap
 
 export interface HistoryEntry {
   label: string;
   ops: TimelineOp[];
   inverseOps: TimelineOp[];
+  approxBytes: number;
 }
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
+
+export interface CommitConflict extends Error {
+  status?: number;
+  currentRevision?: number;
+  serverTimeline?: Timeline;
+}
+
+export type CommitFn = (
+  ops: TimelineOp[],
+  expectedRevision: number,
+  label: string
+) => Promise<{ revision: number; timeline?: Timeline } | void>;
+
+function trimHistoryToBudget(entries: HistoryEntry[]): HistoryEntry[] {
+  let trimmed = entries.slice(-MAX_UNDO_HISTORY);
+  let total = trimmed.reduce((s, e) => s + e.approxBytes, 0);
+  while (trimmed.length > 1 && total > MAX_UNDO_MEMORY_BYTES) {
+    const dropped = trimmed.shift()!;
+    total -= dropped.approxBytes;
+  }
+  return trimmed;
+}
+
+/**
+ * Pure conflict-rebase helper: when a commit hits 409 Conflict against a newer server timeline,
+ * re-applies `pendingOps` sequentially onto a fresh clone of `serverDoc` and returns the
+ * rebased document + newly valid `inverseOps` + server `expectedRevision` for immediate retry.
+ */
+export function rebaseOpsOntoServer(
+  serverDoc: Timeline,
+  pendingOps: TimelineOp[]
+): {
+  rebasedDoc: Timeline;
+  inverseOps: TimelineOp[];
+  acceptedOps: TimelineOp[];
+  droppedOps: TimelineOp[];
+  targetRevision: number;
+} {
+  const rebasedDoc = cloneDoc(serverDoc);
+  const acceptedOps: TimelineOp[] = [];
+  const droppedOps: TimelineOp[] = [];
+  const inverseOps: TimelineOp[] = [];
+
+  for (const op of pendingOps) {
+    try {
+      const applied = applyBatch(rebasedDoc, rebasedDoc.revision, [op]);
+      acceptedOps.push(op);
+      inverseOps.unshift(...applied.inverse_ops);
+    } catch {
+      droppedOps.push(op);
+    }
+  }
+
+  return {
+    rebasedDoc,
+    inverseOps,
+    acceptedOps,
+    droppedOps,
+    targetRevision: serverDoc.revision,
+  };
+}
 
 interface TimelineStoreState {
   doc: Timeline | null;
@@ -28,14 +91,45 @@ interface TimelineStoreState {
   dispatchBatch: (
     ops: TimelineOp[],
     label?: string,
-    onCommit?: (ops: TimelineOp[], expectedRevision: number, label: string) => Promise<{ revision: number } | void>
+    onCommit?: CommitFn,
+    refetchLatest?: () => Promise<Timeline>
   ) => Promise<void>;
-  undo: (
-    onCommit?: (ops: TimelineOp[], expectedRevision: number, label: string) => Promise<{ revision: number } | void>
-  ) => Promise<void>;
-  redo: (
-    onCommit?: (ops: TimelineOp[], expectedRevision: number, label: string) => Promise<{ revision: number } | void>
-  ) => Promise<void>;
+  undo: (onCommit?: CommitFn, refetchLatest?: () => Promise<Timeline>) => Promise<void>;
+  redo: (onCommit?: CommitFn, refetchLatest?: () => Promise<Timeline>) => Promise<void>;
+}
+
+async function commitWithConflictRebase(
+  ops: TimelineOp[],
+  initialRev: number,
+  label: string,
+  onCommit: CommitFn,
+  refetchLatest?: () => Promise<Timeline>
+): Promise<{ finalDoc?: Timeline; inverseOps?: TimelineOp[]; revision?: number }> {
+  try {
+    const server = await onCommit(ops, initialRev, label);
+    return {
+      revision: server && typeof server.revision === "number" ? server.revision : undefined,
+      finalDoc: server?.timeline,
+    };
+  } catch (err) {
+    const conflict = err as CommitConflict;
+    if (conflict && conflict.status === 409) {
+      const serverDoc =
+        conflict.serverTimeline ?? (refetchLatest ? await refetchLatest() : null);
+      if (serverDoc) {
+        const { rebasedDoc, inverseOps, acceptedOps, targetRevision } = rebaseOpsOntoServer(serverDoc, ops);
+        if (acceptedOps.length === 0) {
+          return { finalDoc: cloneDoc(serverDoc), inverseOps: [], revision: serverDoc.revision };
+        }
+        const retry = await onCommit(acceptedOps, targetRevision, label);
+        const finalRev =
+          retry && typeof retry.revision === "number" ? retry.revision : rebasedDoc.revision;
+        rebasedDoc.revision = finalRev;
+        return { finalDoc: retry?.timeline ?? rebasedDoc, inverseOps, revision: finalRev };
+      }
+    }
+    throw err;
+  }
 }
 
 export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
@@ -62,17 +156,18 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   setPlayheadUs: (us) => set({ playheadUs: Math.max(0, Math.round(us)) }),
   setSaveStatus: (saveStatus, error = null) => set({ saveStatus, lastError: error }),
 
-  dispatchBatch: async (ops, label = "Edit timeline", onCommit) => {
+  dispatchBatch: async (ops, label = "Edit timeline", onCommit, refetchLatest) => {
     const cur = get().doc;
     if (!cur || ops.length === 0) return;
     const expectedRev = cur.revision;
     const next = cloneDoc(cur);
     const applied = applyBatch(next, expectedRev, ops);
+    const approxBytes = JSON.stringify(ops).length + JSON.stringify(applied.inverse_ops).length;
 
-    const nextUndo = [
-      ...get().undoStack.slice(-(MAX_UNDO_HISTORY - 1)),
-      { label, ops, inverseOps: applied.inverse_ops },
-    ];
+    const nextUndo = trimHistoryToBudget([
+      ...get().undoStack,
+      { label, ops, inverseOps: applied.inverse_ops, approxBytes },
+    ]);
     set({
       doc: next,
       undoStack: nextUndo,
@@ -83,12 +178,29 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
 
     if (onCommit) {
       try {
-        const server = await onCommit(ops, expectedRev, label);
-        if (server && typeof server.revision === "number") {
-          set((s) => (s.doc ? { doc: { ...s.doc, revision: server.revision }, saveStatus: "saved" } : { saveStatus: "saved" }));
-        } else {
-          set({ saveStatus: "saved" });
-        }
+        const res = await commitWithConflictRebase(
+          ops,
+          expectedRev,
+          label,
+          onCommit,
+          refetchLatest
+        );
+        set((s) => {
+          if (res.finalDoc) {
+            const updatedStack = [...s.undoStack];
+            if (res.inverseOps && updatedStack.length > 0) {
+              updatedStack[updatedStack.length - 1] = {
+                ...updatedStack[updatedStack.length - 1],
+                inverseOps: res.inverseOps,
+              };
+            }
+            return { doc: res.finalDoc, undoStack: updatedStack, saveStatus: "saved" };
+          }
+          if (s.doc && typeof res.revision === "number") {
+            return { doc: { ...s.doc, revision: res.revision }, saveStatus: "saved" };
+          }
+          return { saveStatus: "saved" };
+        });
       } catch (err) {
         set({
           doc: cur,
@@ -101,7 +213,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     }
   },
 
-  undo: async (onCommit) => {
+  undo: async (onCommit, refetchLatest) => {
     const cur = get().doc;
     const stack = get().undoStack;
     if (!cur || stack.length === 0) return;
@@ -113,18 +225,26 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     set({
       doc: next,
       undoStack: stack.slice(0, -1),
-      redoStack: [...get().redoStack.slice(-(MAX_UNDO_HISTORY - 1)), entry],
+      redoStack: trimHistoryToBudget([...get().redoStack, entry]),
       saveStatus: onCommit ? "saving" : "saved",
     });
 
     if (onCommit) {
       try {
-        const server = await onCommit(entry.inverseOps, expectedRev, `Undo: ${entry.label}`);
-        if (server && typeof server.revision === "number") {
-          set((s) => (s.doc ? { doc: { ...s.doc, revision: server.revision }, saveStatus: "saved" } : { saveStatus: "saved" }));
-        } else {
-          set({ saveStatus: "saved" });
-        }
+        const res = await commitWithConflictRebase(
+          entry.inverseOps,
+          expectedRev,
+          `Undo: ${entry.label}`,
+          onCommit,
+          refetchLatest
+        );
+        set((s) =>
+          res.finalDoc
+            ? { doc: res.finalDoc, saveStatus: "saved" }
+            : s.doc && typeof res.revision === "number"
+              ? { doc: { ...s.doc, revision: res.revision }, saveStatus: "saved" }
+              : { saveStatus: "saved" }
+        );
       } catch (err) {
         set({
           saveStatus: "error",
@@ -134,7 +254,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     }
   },
 
-  redo: async (onCommit) => {
+  redo: async (onCommit, refetchLatest) => {
     const cur = get().doc;
     const stack = get().redoStack;
     if (!cur || stack.length === 0) return;
@@ -146,21 +266,29 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     set({
       doc: next,
       redoStack: stack.slice(0, -1),
-      undoStack: [
-        ...get().undoStack.slice(-(MAX_UNDO_HISTORY - 1)),
+      undoStack: trimHistoryToBudget([
+        ...get().undoStack,
         { ...entry, inverseOps: applied.inverse_ops },
-      ],
+      ]),
       saveStatus: onCommit ? "saving" : "saved",
     });
 
     if (onCommit) {
       try {
-        const server = await onCommit(entry.ops, expectedRev, `Redo: ${entry.label}`);
-        if (server && typeof server.revision === "number") {
-          set((s) => (s.doc ? { doc: { ...s.doc, revision: server.revision }, saveStatus: "saved" } : { saveStatus: "saved" }));
-        } else {
-          set({ saveStatus: "saved" });
-        }
+        const res = await commitWithConflictRebase(
+          entry.ops,
+          expectedRev,
+          `Redo: ${entry.label}`,
+          onCommit,
+          refetchLatest
+        );
+        set((s) =>
+          res.finalDoc
+            ? { doc: res.finalDoc, saveStatus: "saved" }
+            : s.doc && typeof res.revision === "number"
+              ? { doc: { ...s.doc, revision: res.revision }, saveStatus: "saved" }
+              : { saveStatus: "saved" }
+        );
       } catch (err) {
         set({
           saveStatus: "error",

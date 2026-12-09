@@ -66,6 +66,31 @@ async fn main() -> anyhow::Result<()> {
     });
     tracing::info!("In-process worker started");
 
+    // Background quarantine TTL & size-cap janitor (every 15m, default 24h TTL)
+    let janitor_qdir =
+        novaclip_api::routes::media_bin::data_root_for_temp(&cfg.temp_dir).join("quarantine");
+    let janitor_ttl: u64 = std::env::var("FRAMELY_QUARANTINE_TTL_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(novaclip_worker::pipeline::media_ingest::DEFAULT_QUARANTINE_TTL_SECS);
+    tokio::spawn(async move {
+        loop {
+            let (deleted, freed) = novaclip_worker::pipeline::media_ingest::cleanup_quarantine(
+                &janitor_qdir,
+                janitor_ttl,
+                novaclip_worker::pipeline::media_ingest::MAX_QUARANTINE_BYTES,
+            );
+            if deleted > 0 {
+                tracing::info!(
+                    "[Quarantine Janitor] Removed {} expired/oversize items ({} bytes)",
+                    deleted,
+                    freed
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(900)).await;
+        }
+    });
+
     let state = AppState {
         db,
         job_tx,

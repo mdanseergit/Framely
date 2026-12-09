@@ -58,6 +58,29 @@ function writeCorpus() {
     path.join(dir, "rotated_portrait.mp4"),
   ], { stdio: "ignore" });
 
+  // A2 rotation/mirror corpus: asymmetric red TL (x=0,y=0) + blue TR (x=120,y=0) on 160x90 base
+  const rotBase = path.join(dir, "_rot_base.mp4");
+  execFileSync("ffmpeg", [
+    "-y", "-protocol_whitelist", "file,pipe", "-nostdin",
+    "-f", "lavfi", "-i", "color=c=black:s=160x90:r=15:d=1.2,drawbox=x=0:y=0:w=50:h=45:color=red:t=fill,drawbox=x=110:y=0:w=50:h=45:color=blue:t=fill",
+    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+    rotBase,
+  ], { stdio: "ignore" });
+  for (const [deg, outName] of [[90, "disp_90.mp4"], [180, "disp_180.mp4"], [270, "disp_270.mp4"]]) {
+    execFileSync("ffmpeg", [
+      "-y", "-noautorotate", `-display_rotation:v:0`, String(deg),
+      "-i", rotBase, "-c:v", "copy", path.join(dir, outName),
+    ], { stdio: "ignore" });
+  }
+  execFileSync("ffmpeg", [
+    "-y", "-noautorotate", "-display_hflip",
+    "-i", rotBase, "-c:v", "copy", path.join(dir, "disp_hflip.mp4"),
+  ], { stdio: "ignore" });
+  execFileSync("ffmpeg", [
+    "-y", "-i", rotBase, "-c:v", "copy", "-metadata:s:v:0", "rotate=90",
+    path.join(dir, "legacy_90.mkv"),
+  ], { stdio: "ignore" });
+
   execFileSync("ffmpeg", [
     "-y", "-protocol_whitelist", "file,pipe", "-nostdin",
     "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=44100:duration=1.2",
@@ -202,6 +225,90 @@ async function main() {
       }
       report.valid.push({ case: label, id: asset.id, status: asset.status, rotation: asset.rotation, duration_ms: asset.duration_ms });
     }
+
+    // 3b. A2 Upright Rotation & Filmstrip Marker Orientation Tests (Display-Matrix 90/180/270 + hflip + Legacy MKV 90)
+    const orientationCases = [
+      // Note: ffmpeg rotates CCW by display_rotation deg!
+      // Base 160x90: red at TL(0..50, 0..45), blue at TR(110..160, 0..45)
+      ["disp_90.mp4", 540, 960, [30, 920], [30, 30]],     // 90 CCW -> 540x960 portrait: red->BL, blue->TL
+      ["disp_180.mp4", 960, 540, [910, 510], [30, 510]],  // 180 -> 960x540 landscape: red->BR, blue->BL
+      ["disp_270.mp4", 540, 960, [510, 30], [510, 920]],  // 270 CCW (90 CW) -> 540x960 portrait: red->TR, blue->BR
+      ["disp_hflip.mp4", 960, 540, [910, 30], [30, 30]],  // hflip -> 960x540 landscape: red->TR, blue->TL
+      ["legacy_90.mkv", 540, 960, [510, 30], [510, 920]], // mkv legacy rotate=90 -> 90 CW portrait: red->TR, blue->BR
+    ];
+    report.rotation_checks = [];
+    for (const [fname, expW, expH, redPt, bluePt] of orientationCases) {
+      const up = await uploadMultipartAsset("rot-proj", path.join(corpusDir, fname));
+      assert.equal(up.status, 201, `${fname} upload failed: ${JSON.stringify(up.body)}`);
+      let asset = up.body.asset;
+      for (let i = 0; i < 60 && asset.status === "normalizing"; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        const poll = await fetch(`${BASE}/api/v1/assets/${asset.id}`).then((r) => r.json());
+        asset = poll.asset;
+      }
+      assert.equal(asset.status, "ready", `${fname} normalization failed`);
+      const proxyPath = path.join(TMP, `proxy_${fname}.mp4`);
+      const filmPath = path.join(TMP, `film_${fname}.jpg`);
+      fs.writeFileSync(proxyPath, Buffer.from(await (await fetch(`${BASE}/api/v1/assets/${asset.id}/proxy`)).arrayBuffer()));
+      fs.writeFileSync(filmPath, Buffer.from(await (await fetch(`${BASE}/api/v1/assets/${asset.id}/filmstrip`)).arrayBuffer()));
+      const probeJson = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", proxyPath], { encoding: "utf8" }));
+      const vs = probeJson.streams[0];
+      assert.equal(vs.width, expW, `${fname} proxy width ${vs.width} != ${expW}`);
+      assert.equal(vs.height, expH, `${fname} proxy height ${vs.height} != ${expH}`);
+      assert.ok(!vs.side_data_list || !vs.side_data_list.some((s) => typeof s.rotation === "number" && s.rotation !== 0), `${fname} proxy still has rotation metadata`);
+      const framePng = path.join(TMP, `frame_${fname}.png`);
+      execFileSync("ffmpeg", ["-y", "-i", proxyPath, "-frames:v", "1", framePng], { stdio: "ignore" });
+      const pyVerify = `
+import json
+from PIL import Image
+im = Image.open(${JSON.stringify(framePng)}).convert('RGB')
+r_rgb = im.getpixel((${redPt[0]}, ${redPt[1]}))
+b_rgb = im.getpixel((${bluePt[0]}, ${bluePt[1]}))
+assert r_rgb[0] > 180 and r_rgb[2] < 80, f"Proxy red mismatch at ${redPt}: {r_rgb}"
+assert b_rgb[2] > 180 and b_rgb[0] < 80, f"Proxy blue mismatch at ${bluePt}: {b_rgb}"
+# Verify filmstrip tile 0 (160x90) has matching orientation in its active frame
+film = Image.open(${JSON.stringify(filmPath)}).convert('RGB').crop((0, 0, 160, 90))
+rx = max(0, min(159, int(round(${redPt[0]} * (50 / ${expW} if ${expW} < ${expH} else 160 / ${expW}) + (${expW} < ${expH} and 55 or 0)))))
+ry = max(0, min(89, int(round(${redPt[1]} * 90 / ${expH}))))
+bx = max(0, min(159, int(round(${bluePt[0]} * (50 / ${expW} if ${expW} < ${expH} else 160 / ${expW}) + (${expW} < ${expH} and 55 or 0)))))
+by = max(0, min(89, int(round(${bluePt[1]} * 90 / ${expH}))))
+fr = film.getpixel((rx, ry))
+fb = film.getpixel((bx, by))
+assert fr[0] > 140, f"Filmstrip red mismatch at {(rx, ry)}: {fr}"
+assert fb[2] > 140, f"Filmstrip blue mismatch at {(bx, by)}: {fb}"
+print(json.dumps({"proxy_red": r_rgb, "proxy_blue": b_rgb, "film_red": fr, "film_blue": fb}))
+`;
+      const markerCheck = JSON.parse(execFileSync("python", ["-c", pyVerify], { encoding: "utf8" }));
+      report.rotation_checks.push({ case: fname, proxy_dims: `${vs.width}x${vs.height}`, markerCheck });
+    }
+
+    // 3c. A3 Quarantine verification (admin diagnostics, never served by routes, non-exec, TTL cleanup)
+    const qList = await fetch(`${BASE}/api/v1/admin/quarantine`).then((r) => r.json());
+    assert.ok(qList.count >= 4, `Expected >= 4 quarantined blobs from attacks, got ${qList.count}`);
+    assert.equal(qList.ttl_hours, 24);
+    assert.ok(qList.total_bytes > 0);
+    for (const entry of qList.entries) {
+      const qRoute = await fetch(`${BASE}/api/v1/assets/${entry.id}`);
+      assert.equal(qRoute.status, 404, "Quarantined ID must NOT be served by asset routes");
+      const qBlob = path.join(TMP, "data", "quarantine", `${entry.id}.quarantined`);
+      assert.ok(fs.existsSync(qBlob), `Expected quarantined blob ${qBlob}`);
+      const mode = fs.statSync(qBlob).mode;
+      if (process.platform === "win32") {
+        // Windows marks quarantined blobs readonly and strips executable extension (.quarantined)
+        assert.equal(mode & 0o200, 0, "Quarantined file on Windows must be readonly");
+      } else {
+        assert.equal(mode & 0o111, 0, "Quarantined file must have no executable bits");
+      }
+    }
+    const qClean = await fetch(`${BASE}/api/v1/admin/quarantine/cleanup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ttl_seconds: 0 }),
+    }).then((r) => r.json());
+    assert.ok(qClean.deleted >= 4, `Expected TTL=0 cleanup to purge quarantined files, deleted=${qClean.deleted}`);
+    const qAfter = await fetch(`${BASE}/api/v1/admin/quarantine`).then((r) => r.json());
+    assert.equal(qAfter.count, 0, "Quarantine should be empty after ttl_seconds=0 purge");
+    report.quarantine = { initial_count: qList.count, purged: qClean.deleted, freed_bytes: qClean.freed_bytes };
 
     // Content-hash dedupe check
     const dup = await uploadMultipartAsset("valid-proj", path.join(corpusDir, "tone.wav"));

@@ -1,6 +1,6 @@
 use crate::state::AppState;
 use axum::{
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
@@ -8,7 +8,7 @@ use axum::{
 use novaclip_db::{GeneratedClip, MediaAsset, Task};
 use novaclip_worker::pipeline::timeline::{
     apply_batch, derive_timeline_from_clip, regenerate_ai_preserving_user, upgrade_v0_to_v1,
-    Timeline, TimelineOp, CURRENT_SCHEMA_VERSION,
+    Timeline, TimelineOp, CURRENT_SCHEMA_VERSION, MAX_OPS_PER_BATCH,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,7 +20,7 @@ pub fn timeline_router() -> Router<AppState> {
         .route("/api/v1/clips/{clip_id}/timeline", get(get_clip_timeline))
         .route(
             "/api/v1/clips/{clip_id}/timeline/ops",
-            post(apply_clip_timeline_ops),
+            post(apply_clip_timeline_ops).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
         .route(
             "/api/v1/clips/{clip_id}/timeline/revisions",
@@ -300,6 +300,15 @@ async fn apply_clip_timeline_ops(
     Path(clip_id): Path<String>,
     Json(req): Json<ApplyOpsReq>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if req.ops.len() > MAX_OPS_PER_BATCH {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "error": format!("[E_LIMIT_EXCEEDED] Too many ops in one request ({} > max {})", req.ops.len(), MAX_OPS_PER_BATCH),
+                "code": "E_LIMIT_EXCEEDED"
+            })),
+        ));
+    }
     let label = req.label.as_deref().unwrap_or("Edit timeline");
     let (doc, inverse_ops) =
         apply_and_persist_timeline_ops(&state, &clip_id, req.expected_revision, label, req.ops)

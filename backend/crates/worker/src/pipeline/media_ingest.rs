@@ -15,6 +15,16 @@ pub const MAX_VIDEO_PIXELS: u64 = 33_177_600; // 7680x4320 (8K)
 pub const MAX_VIDEO_DIM: u32 = 7680;
 pub const MAX_DURATION_SECS: f64 = 14_400.0; // 4 hours
 pub const DEFAULT_CACHE_BUDGET_BYTES: u64 = 10 * 1024 * 1024 * 1024; // 10 GB
+pub const DEFAULT_QUARANTINE_TTL_SECS: u64 = 24 * 3600;
+pub const MAX_QUARANTINE_BYTES: u64 = 512 * 1024 * 1024; // 512 MB
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuarantineEntry {
+    pub id: String,
+    pub reason: String,
+    pub bytes: u64,
+    pub created_at_epoch: u64,
+}
 
 const ALLOWED_FFPROBE_FORMATS: &[&str] = &[
     "mov",
@@ -51,6 +61,8 @@ pub struct SniffedAsset {
     pub is_vfr: bool,
     pub is_hdr: bool,
     pub rotation: i32,
+    #[serde(default)]
+    pub has_display_matrix: bool,
     pub font_family: Option<String>,
     pub font_license: Option<String>,
 }
@@ -495,6 +507,7 @@ pub async fn sniff_and_validate_upload(path: &Path, display_name: &str) -> Resul
             is_vfr: false,
             is_hdr: false,
             rotation: 0,
+            has_display_matrix: false,
             font_family: family.or_else(|| {
                 Path::new(display_name)
                     .file_stem()
@@ -541,6 +554,7 @@ pub async fn sniff_and_validate_upload(path: &Path, display_name: &str) -> Resul
             is_vfr: false,
             is_hdr: false,
             rotation: 0,
+            has_display_matrix: false,
             font_family: None,
             font_license: None,
         });
@@ -584,6 +598,7 @@ pub async fn sniff_and_validate_upload(path: &Path, display_name: &str) -> Resul
             is_vfr: false,
             is_hdr: false,
             rotation: 0,
+            has_display_matrix: false,
             font_family: None,
             font_license: None,
         });
@@ -690,16 +705,29 @@ pub async fn sniff_and_validate_upload(path: &Path, display_name: &str) -> Resul
                 .map(|p| p.contains("10"))
                 .unwrap_or(false);
 
-        let rotation = vs["tags"]["rotate"]
-            .as_str()
-            .and_then(|s| s.parse::<i32>().ok())
-            .or_else(|| {
-                vs["side_data_list"]
-                    .as_array()?
-                    .iter()
-                    .find_map(|sd| sd["rotation"].as_i64().map(|r| r as i32))
+        let tag_rot = vs["tags"].as_object().and_then(|map| {
+            map.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("rotate"))
+                .and_then(|(_, v)| {
+                    v.as_str()
+                        .and_then(|s| s.trim().parse::<f64>().ok())
+                        .or_else(|| v.as_f64())
+                })
+        });
+        let sd_rot = vs["side_data_list"].as_array().and_then(|arr| {
+            arr.iter().find_map(|sd| {
+                sd["rotation"]
+                    .as_f64()
+                    .or_else(|| sd["rotation"].as_i64().map(|n| n as f64))
             })
-            .unwrap_or(0);
+        });
+        // Note: ffprobe display-matrix reports counter-clockwise rotation (e.g. -90 for 90 deg CW phone recording)
+        let raw_deg = sd_rot.or(tag_rot).unwrap_or(0.0).round() as i32;
+        let rotation = if raw_deg == 0 {
+            0
+        } else {
+            ((raw_deg % 360) + 360) % 360
+        };
 
         let (ext, mime) = if fmt_name.contains("matroska") {
             ("mkv", "video/x-matroska")
@@ -713,18 +741,25 @@ pub async fn sniff_and_validate_upload(path: &Path, display_name: &str) -> Resul
             ("mp4", "video/mp4")
         };
 
+        let (disp_w, disp_h) = if rotation == 90 || rotation == 270 {
+            (h, w)
+        } else {
+            (w, h)
+        };
+
         return Ok(SniffedAsset {
             kind: "video".into(),
             ext: ext.into(),
             mime: mime.into(),
-            width: Some(w),
-            height: Some(h),
+            width: Some(disp_w),
+            height: Some(disp_h),
             duration_ms: Some((dur_s * 1000.0).round() as u64),
             fps: Some(avg_fps),
             pix_fmt,
             is_vfr,
             is_hdr,
             rotation,
+            has_display_matrix: sd_rot.is_some(),
             font_family: None,
             font_license: None,
         });
@@ -754,6 +789,7 @@ pub async fn sniff_and_validate_upload(path: &Path, display_name: &str) -> Resul
             is_vfr: false,
             is_hdr: false,
             rotation: 0,
+            has_display_matrix: false,
             font_family: None,
             font_license: None,
         });
@@ -939,13 +975,24 @@ pub async fn normalize_media_asset(
         return Ok(out);
     }
 
-    // 1. 540p H.264 CFR 30fps short-GOP (-g 15) SDR proxy (scrubbable immediately!)
+    // 1. 540p short-side H.264 CFR 30fps short-GOP (-g 15) SDR proxy (upright via autorotate + stripped metadata)
     let proxy = cache_dir.join(format!("{}_proxy540.mp4", sha256));
     if !proxy.exists() {
-        let vf = if info.is_hdr {
-            "fps=30,scale=-2:540:flags=bilinear,eq=contrast=1.04:saturation=1.08,format=yuv420p"
+        // Legacy stream tags (e.g. MKV ROTATE=90 without side_data Display Matrix) are ignored by FFmpeg autorotate
+        let legacy_rot_prefix = if !info.has_display_matrix {
+            match info.rotation {
+                90 => "transpose=1,",
+                180 => "hflip,vflip,",
+                270 => "transpose=2,",
+                _ => "",
+            }
         } else {
-            "fps=30,scale=-2:540:flags=bilinear,format=yuv420p"
+            ""
+        };
+        let vf = if info.is_hdr {
+            format!("{}fps=30,scale='if(gte(iw,ih),-2,540)':'if(gte(iw,ih),540,-2)':flags=bilinear,eq=contrast=1.04:saturation=1.08,format=yuv420p", legacy_rot_prefix)
+        } else {
+            format!("{}fps=30,scale='if(gte(iw,ih),-2,540)':'if(gte(iw,ih),540,-2)':flags=bilinear,format=yuv420p", legacy_rot_prefix)
         };
         let st = tokio::time::timeout(
             std::time::Duration::from_secs(600),
@@ -960,7 +1007,7 @@ pub async fn normalize_media_asset(
                     "-map_metadata",
                     "-1",
                     "-vf",
-                    vf,
+                    &vf,
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -1161,15 +1208,151 @@ pub fn clear_cache_dirs(dirs: &[PathBuf]) -> u64 {
 
 pub async fn quarantine_file(src: &Path, quarantine_dir: &Path, reason: &str) {
     tokio::fs::create_dir_all(quarantine_dir).await.ok();
-    let dest = quarantine_dir.join(format!("{}.quarantined", uuid::Uuid::new_v4().simple()));
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let dest = quarantine_dir.join(format!("{}.quarantined", id));
+    let meta_path = quarantine_dir.join(format!("{}.quarantine.json", id));
+
+    let bytes = tokio::fs::metadata(src).await.map(|m| m.len()).unwrap_or(0);
     if tokio::fs::rename(src, &dest).await.is_err() {
-        let _ = tokio::fs::remove_file(src).await;
+        if tokio::fs::copy(src, &dest).await.is_ok() {
+            let _ = tokio::fs::remove_file(src).await;
+        } else {
+            let _ = tokio::fs::remove_file(src).await;
+        }
     }
+
+    // Ensure quarantined file has zero execute bits and restricted permissions
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        if let Ok(meta) = std::fs::metadata(&dest) {
+            let mut perms = meta.permissions();
+            perms.set_readonly(true);
+            let _ = std::fs::set_permissions(&dest, perms);
+        }
+    }
+
+    let now_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let entry = QuarantineEntry {
+        id: id.clone(),
+        reason: reason.chars().take(240).collect(),
+        bytes,
+        created_at_epoch: now_epoch,
+    };
+    if let Ok(json_bytes) = serde_json::to_vec(&entry) {
+        let _ = tokio::fs::write(&meta_path, json_bytes).await;
+    }
+
+    cleanup_quarantine(
+        quarantine_dir,
+        DEFAULT_QUARANTINE_TTL_SECS,
+        MAX_QUARANTINE_BYTES,
+    );
     warn!(
         "Quarantined rejected upload ({}): {}",
         reason,
         dest.display()
     );
+}
+
+fn remove_quarantined_pair(quarantine_dir: &Path, id: &str) -> u64 {
+    let mut freed = 0u64;
+    let blob = quarantine_dir.join(format!("{}.quarantined", id));
+    let meta = quarantine_dir.join(format!("{}.quarantine.json", id));
+    for p in [&blob, &meta] {
+        if let Ok(m) = std::fs::metadata(p) {
+            freed += m.len();
+            #[cfg(not(unix))]
+            {
+                let mut perms = m.permissions();
+                perms.set_readonly(false);
+                let _ = std::fs::set_permissions(p, perms);
+            }
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    freed
+}
+
+pub fn cleanup_quarantine(quarantine_dir: &Path, ttl_secs: u64, max_bytes: u64) -> (usize, u64) {
+    let Ok(rd) = std::fs::read_dir(quarantine_dir) else {
+        return (0, 0);
+    };
+    let now_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mut deleted = 0usize;
+    let mut freed = 0u64;
+    let mut kept: Vec<(u64, u64, String)> = Vec::new(); // (created_at, bytes, id)
+
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if !p.is_file() {
+            continue;
+        }
+        let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if let Some(id) = fname.strip_suffix(".quarantined") {
+            let meta_path = quarantine_dir.join(format!("{}.quarantine.json", id));
+            let created = std::fs::read(&meta_path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<QuarantineEntry>(&b).ok())
+                .map(|q| q.created_at_epoch)
+                .unwrap_or_else(|| {
+                    ent.metadata()
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(now_epoch)
+                });
+            let sz = ent.metadata().map(|m| m.len()).unwrap_or(0);
+            if now_epoch.saturating_sub(created) >= ttl_secs {
+                freed += remove_quarantined_pair(quarantine_dir, id);
+                deleted += 1;
+            } else {
+                kept.push((created, sz, id.to_string()));
+            }
+        }
+    }
+
+    let mut total: u64 = kept.iter().map(|x| x.1).sum();
+    kept.sort_by_key(|x| x.0);
+    for (_, sz, id) in kept {
+        if total <= max_bytes {
+            break;
+        }
+        freed += remove_quarantined_pair(quarantine_dir, &id);
+        deleted += 1;
+        total = total.saturating_sub(sz);
+    }
+    (deleted, freed)
+}
+
+pub fn list_quarantine_entries(quarantine_dir: &Path) -> Vec<QuarantineEntry> {
+    let Ok(rd) = std::fs::read_dir(quarantine_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("json") {
+            if let Ok(raw) = std::fs::read(&p) {
+                if let Ok(q) = serde_json::from_slice::<QuarantineEntry>(&raw) {
+                    out.push(q);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| b.created_at_epoch.cmp(&a.created_at_epoch));
+    out
 }
 
 #[cfg(test)]

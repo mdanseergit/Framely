@@ -748,6 +748,17 @@ export const api = {
       body: JSON.stringify(payload),
     });
     const data = await r.json();
+    if (r.status === 409) {
+      const err = new Error(data.error || "Revision conflict") as Error & {
+        status?: number;
+        currentRevision?: number;
+        serverTimeline?: unknown;
+      };
+      err.status = 409;
+      err.currentRevision = data.current_revision;
+      err.serverTimeline = data.timeline;
+      throw err;
+    }
     if (!r.ok) throw new Error(data.error || "Failed to apply timeline ops");
     return data;
   },

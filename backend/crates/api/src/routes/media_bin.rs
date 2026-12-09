@@ -8,9 +8,10 @@ use axum::{
 };
 use novaclip_db::MediaAsset;
 use novaclip_worker::pipeline::media_ingest::{
-    clear_cache_dirs, dir_total_bytes, evict_cache_to_budget, normalize_media_asset,
-    quarantine_file, sanitize_display_filename, sniff_and_validate_upload, stream_sha256_hex,
-    DEFAULT_CACHE_BUDGET_BYTES,
+    cleanup_quarantine, clear_cache_dirs, dir_total_bytes, evict_cache_to_budget,
+    list_quarantine_entries, normalize_media_asset, quarantine_file, sanitize_display_filename,
+    sniff_and_validate_upload, stream_sha256_hex, DEFAULT_CACHE_BUDGET_BYTES,
+    DEFAULT_QUARANTINE_TTL_SECS, MAX_QUARANTINE_BYTES,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -38,6 +39,11 @@ pub fn media_bin_router() -> Router<AppState> {
             get(get_feature_settings).put(put_feature_settings),
         )
         .route("/api/v1/cache/clear", post(clear_cache_route))
+        .route("/api/v1/admin/quarantine", get(list_quarantine_admin))
+        .route(
+            "/api/v1/admin/quarantine/cleanup",
+            post(cleanup_quarantine_admin),
+        )
         .layer(DefaultBodyLimit::max(5 * 1024 * 1024 * 1024))
 }
 
@@ -856,5 +862,36 @@ async fn clear_cache_route(
     Ok(Json(json!({
         "cleared_bytes": cleared,
         "cache_used_bytes": dirs.iter().map(|d| dir_total_bytes(d)).sum::<u64>(),
+    })))
+}
+
+async fn list_quarantine_admin(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let qdir = data_root_for_temp(&state.config.temp_dir).join("quarantine");
+    let entries = list_quarantine_entries(&qdir);
+    let total_bytes: u64 = entries.iter().map(|e| e.bytes).sum();
+    Ok(Json(json!({
+        "count": entries.len(),
+        "total_bytes": total_bytes,
+        "ttl_hours": DEFAULT_QUARANTINE_TTL_SECS / 3600,
+        "max_bytes": MAX_QUARANTINE_BYTES,
+        "entries": entries,
+    })))
+}
+
+async fn cleanup_quarantine_admin(
+    State(state): State<AppState>,
+    body: Option<Json<Value>>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let ttl_secs = body
+        .as_ref()
+        .and_then(|v| v.get("ttl_seconds").and_then(|t| t.as_u64()))
+        .unwrap_or(DEFAULT_QUARANTINE_TTL_SECS);
+    let qdir = data_root_for_temp(&state.config.temp_dir).join("quarantine");
+    let (deleted, freed_bytes) = cleanup_quarantine(&qdir, ttl_secs, MAX_QUARANTINE_BYTES);
+    Ok(Json(json!({
+        "deleted": deleted,
+        "freed_bytes": freed_bytes,
     })))
 }

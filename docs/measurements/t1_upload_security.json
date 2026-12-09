@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-09T02:56:48.230Z",
+  "timestamp": "2026-12-09T03:36:33.162Z",
   "attacks": [
     {
       "case": "renamed_exe",
@@ -70,39 +70,176 @@
   "valid": [
     {
       "case": "rotated_portrait_video",
-      "id": "38674fa6-04e3-410b-b7d3-0ab53d8d14d1",
+      "id": "2dd7b725-8ee8-4604-b6ad-70137ae515a0",
       "status": "ready",
       "rotation": 0,
       "duration_ms": 1500
     },
     {
       "case": "wav_audio",
-      "id": "30845057-9269-4f2e-954b-50228a8503e4",
+      "id": "fbc9fd35-e8fb-4eea-a61e-c97fd28e5d2c",
       "status": "ready",
       "rotation": 0,
       "duration_ms": 1200
     },
     {
       "case": "png_image",
-      "id": "5cc437b0-f316-44fd-befe-8017a2d1afaa",
+      "id": "ea73eb1e-1c3a-4485-9e21-14b11481e44b",
       "status": "ready",
       "rotation": 0,
       "duration_ms": null
     },
     {
       "case": "srt_subtitle",
-      "id": "f9f9c001-284b-4104-a560-6ddc1823ab3e",
+      "id": "e2bf3bed-941c-496b-9594-c4e88287396b",
       "status": "ready",
       "rotation": 0,
       "duration_ms": null
     }
   ],
   "resumable_cancel": {
-    "upload_id": "f7f39347-78d2-448b-882f-3b8958f87f4b",
+    "upload_id": "19d27d05-f6c0-4917-8578-b5c1f0b5a12d",
     "cancelled": true
   },
   "cache_api": {
     "timeline_editor": true,
-    "cleared_bytes": 670999
+    "cleared_bytes": 768061
+  },
+  "rotation_checks": [
+    {
+      "case": "disp_90.mp4",
+      "proxy_dims": "540x960",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          230,
+          0,
+          2
+        ],
+        "film_blue": [
+          5,
+          0,
+          242
+        ]
+      }
+    },
+    {
+      "case": "disp_180.mp4",
+      "proxy_dims": "960x540",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          230,
+          0,
+          0
+        ],
+        "film_blue": [
+          1,
+          0,
+          243
+        ]
+      }
+    },
+    {
+      "case": "disp_270.mp4",
+      "proxy_dims": "540x960",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          231,
+          0,
+          4
+        ],
+        "film_blue": [
+          3,
+          0,
+          241
+        ]
+      }
+    },
+    {
+      "case": "disp_hflip.mp4",
+      "proxy_dims": "960x540",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          230,
+          0,
+          0
+        ],
+        "film_blue": [
+          1,
+          0,
+          243
+        ]
+      }
+    },
+    {
+      "case": "legacy_90.mkv",
+      "proxy_dims": "540x960",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          231,
+          0,
+          4
+        ],
+        "film_blue": [
+          3,
+          0,
+          241
+        ]
+      }
+    }
+  ],
+  "quarantine": {
+    "initial_count": 10,
+    "purged": 10,
+    "freed_bytes": 7918
   }
 }
