@@ -10,6 +10,7 @@ import {
   Edit3,
   RefreshCw,
   Send,
+  Sliders,
   ThumbsDown,
   ThumbsUp,
   XCircle,
@@ -112,6 +113,15 @@ export default function TaskPage() {
   const [applyingBulk, setApplyingBulk] = useState(false);
   const [relaxedClips, setRelaxedClips] = useState<Array<{ title: string; start_time: string; end_time: string; overall: number; why_it_works: string; transcript_text: string }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [timelineEditorEnabled, setTimelineEditorEnabled] = useState(() => import.meta.env.DEV);
+
+  useEffect(() => {
+    api.getFeatureSettings().then((f) => {
+      if (typeof f.timeline_editor === "boolean") {
+        setTimelineEditorEnabled(f.timeline_editor);
+      }
+    }).catch(() => {});
+  }, []);
 
   const fetchTask = async () => {
     if (!id) return;
@@ -800,6 +810,16 @@ export default function TaskPage() {
                             <Download size={15} /> Download
                           </Button>
                         </a>
+                      )}
+                      {timelineEditorEnabled && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          style={{ flexShrink: 0 }}
+                          onClick={() => navigate(`/task/${task.id}/timeline/${clip.id}`)}
+                        >
+                          <Sliders size={15} /> Edit timeline
+                        </Button>
                       )}
                       <Button
                         variant="secondary"

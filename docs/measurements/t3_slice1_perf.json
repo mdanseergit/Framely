@@ -1,0 +1,53 @@
+{
+  "measured_at": "2026-12-09T08:36:31.651Z",
+  "hardware": {
+    "cpu": "12th Gen Intel(R) Core(TM) i5-1235U",
+    "gpu": "Intel(R) Iris(R) Xe Graphics"
+  },
+  "browsers": {
+    "chromium": "159.0.8154.6",
+    "firefox": "159.0"
+  },
+  "entry_navigation": {
+    "time_to_mount_ms": 16,
+    "virtual_stats_sample_clip": "5 / 5 visible",
+    "exact_frame_rendered": true,
+    "scroll_overflow_1440": false,
+    "scroll_overflow_390": false,
+    "firefox_fallback_mode_ok": true
+  },
+  "perf_200_items": {
+    "open_wall_ms": 1172,
+    "virtual_stats": "108 / 300 visible",
+    "frames": 75,
+    "avgMs": 16.7,
+    "p95Ms": 16.7,
+    "fps": 60,
+    "heapMb": 24.8,
+    "note": "Measured short interactive horizontal scroll/zoom sweep over 200 items (~1.2s); 10-minute continuous soak deferred until T3 editing ops land."
+  },
+  "accessibility_axe": {
+    "total_violations": 0,
+    "critical_or_serious": 0,
+    "details": []
+  },
+  "bundle_sizes_kb": {
+    "main_entry_js": {
+      "name": "index-DucwunMB.js",
+      "kb": 678.26
+    },
+    "timeline_editor_lazy_js": {
+      "name": "TimelineEditor-bTgukR0I.js",
+      "kb": 73.28
+    },
+    "jassub_lazy_js": {
+      "name": "jassub-Dxq6E_TI.js",
+      "kb": 14
+    },
+    "track_paint_worker_js": {
+      "name": "trackPaintWorker-jSfxAwom.js",
+      "kb": 2.57
+    }
+  },
+  "browser_console_errors": []
+}
