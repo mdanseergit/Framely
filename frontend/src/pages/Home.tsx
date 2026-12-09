@@ -95,6 +95,13 @@ export default function Home() {
         setIngestError(e.ingestError);
       } else {
         setProbe(null);
+        setIngestError({
+          code: "probe_failed",
+          message: e.message || "Could not probe link — check that the Framely backend is running.",
+          action_label: "Upload the file instead",
+          action_type: "upload",
+          details: e.message || "Request failed",
+        });
       }
     } finally {
       setProbing(false);

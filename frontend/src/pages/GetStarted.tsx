@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, Terminal } from "lucide-react";
 import { Badge, Button, Card, CopyPrompt, Tabs } from "../ui";
+import { parseJsonBody } from "../lib/api";
 import clientsRaw from "../data/clients.json";
 
 interface ClientItem {
@@ -116,7 +117,7 @@ export default function GetStarted() {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
       });
       if (mcp.ok) {
-        const d = await mcp.json();
+        const d = await parseJsonBody<{ result?: { tools?: unknown[] } }>(mcp, "MCP tools check failed");
         setMcpTools(Array.isArray(d?.result?.tools) ? d.result.tools.length : 0);
       }
     } catch {
@@ -136,7 +137,7 @@ export default function GetStarted() {
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
         });
         if (mcp.ok) {
-          const d = await mcp.json();
+          const d = await parseJsonBody<{ result?: { tools?: unknown[] } }>(mcp, "MCP tools check failed");
           if (active) setMcpTools(Array.isArray(d?.result?.tools) ? d.result.tools.length : 0);
         }
       } catch {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Clock, Film, Sparkles } from "lucide-react";
 import { Badge, Button, Card, Input, Modal, Select } from "@/ui";
-import { API_BASE, type ProbeResult } from "@/lib/api";
+import { API_BASE, parseJsonBody, type ProbeResult } from "@/lib/api";
 
 export interface SetupConfig {
   language: string;
@@ -93,7 +93,7 @@ export function SetupModal({
     fetch(
       `${API_BASE}/api/v1/estimate?duration_seconds=${Math.round(dur)}&num_clips=${resolvedNumClips}&quality_mode=${qualityMode}`
     )
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r.ok ? parseJsonBody(r) : null))
       .then((d) => {
         if (d && d.label) setEtaEst(d);
       })

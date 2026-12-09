@@ -5,6 +5,7 @@ import {
   MessageSquare, RefreshCw, ThumbsUp, Download, Upload, Film, Layers
 } from "lucide-react";
 import { toast } from "sonner";
+import { parseJsonOrThrow } from "../lib/api";
 import { GEMINI_MODELS, OPENROUTER_MODELS, type LlmProvider } from "../lib/llmModels";
 
 type Tab = "thumbnails" | "titles" | "descriptions";
@@ -75,8 +76,7 @@ export default function YouTubeStudio() {
       fd.append("image_model", thumbImageModel);
       if (geminiKey) fd.append("api_key", geminiKey);
       const res = await fetch("/youtube/generate-thumbnail", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Thumbnail generation failed");
+      const data = await parseJsonOrThrow<{ thumbnails?: ThumbResult[] }>(res, "Thumbnail generation failed");
       setThumbResults(data.thumbnails || []);
       setSelectedThumb(0);
       toast.success(`${data.thumbnails?.length || 0} thumbnails generated!`);
@@ -111,8 +111,11 @@ export default function YouTubeStudio() {
       fd.append("llm_provider", selectedModel);
       if (geminiKey) fd.append("api_key", geminiKey);
       const res = await fetch("/youtube/generate-titles", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Title generation failed");
+      const data = await parseJsonOrThrow<{
+        titles?: string[];
+        transcript_summary?: string;
+        recommended?: TitleRecommended[];
+      }>(res, "Title generation failed");
       setTitles(data.titles || []);
       setTitleSummary(data.transcript_summary || "");
       setTitleRecommended(data.recommended || []);
@@ -142,8 +145,7 @@ export default function YouTubeStudio() {
           api_key: geminiKey,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Refinement failed");
+      const data = await parseJsonOrThrow<{ titles?: string[]; response?: string }>(res, "Refinement failed");
       setTitles(data.titles || []);
       setTitleChat(prev => [...prev, { role: "assistant", text: data.response || "Titles refined!" }]);
     } catch (e: any) {
@@ -166,8 +168,10 @@ export default function YouTubeStudio() {
       fd.append("llm_provider", selectedModel);
       if (geminiKey) fd.append("api_key", geminiKey);
       const res = await fetch("/youtube/generate-description", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Description generation failed");
+      const data = await parseJsonOrThrow<{ description?: string; chapters?: { time: string; title: string }[] }>(
+        res,
+        "Description generation failed"
+      );
       setDescription(data.description || "");
       setChapters(data.chapters || []);
       toast.success("Description generated!");

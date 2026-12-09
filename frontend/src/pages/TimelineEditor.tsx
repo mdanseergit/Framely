@@ -18,7 +18,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, type MediaAssetRecord } from "@/lib/api";
+import { api, parseJsonBody, type MediaAssetRecord } from "@/lib/api";
 import { Badge, Button, Card, Modal, Select, Skeleton } from "@/ui";
 import { useTimelineStore } from "@/timeline/store";
 import type { Timeline } from "@/timeline/types";
@@ -285,7 +285,9 @@ export default function TimelineEditor() {
           };
           if (a.waveform || binAsset?.waveform_path) {
             try {
-              const wf = await fetch(api.assetWaveformUrl(a.id)).then((r) => (r.ok ? r.json() : null));
+              const wf = await fetch(api.assetWaveformUrl(a.id)).then((r) =>
+                r.ok ? parseJsonBody<{ peaks_100hz?: number[]; peaks_10hz?: number[] }>(r) : null
+              );
               if (wf?.peaks_100hz) entry.peaks = wf.peaks_100hz;
               else if (wf?.peaks_10hz) entry.peaks = wf.peaks_10hz;
             } catch {
