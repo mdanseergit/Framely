@@ -165,11 +165,11 @@ pub fn build_clip_srt(words: &[DeepgramWord], start: f64, end: f64) -> String {
     cues.join("\n")
 }
 
-/// Escape text cleanly for FFmpeg drawtext filter.
+/// Escape text cleanly for FFmpeg drawtext filter inside single-quoted `text='...'`.
 fn escape_drawtext(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace(':', "\\:")
-        .replace('\'', "\\'")
+        .replace('\'', "\u{2019}")
         .replace('%', "\\%")
 }
 
@@ -751,17 +751,17 @@ pub fn build_edit_vf_chain(
 ) -> String {
     let mut vf_chain = if ratio == "9:16" && effective_layout == "fit" {
         format!(
-            "split=2[bg][fg];[bg]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},boxblur=16:2[bgb];[fg]scale={}:-2:force_original_aspect_ratio=decrease[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2,setsar=1",
+            "fps=30,split=2[bg][fg];[bg]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},boxblur=16:2[bgb];[fg]scale={}:-2:force_original_aspect_ratio=decrease[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2,setsar=1",
             target_w, target_h, target_w, target_h, target_w
         )
     } else if ratio == "9:16" {
         format!(
-            "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
+            "fps=30,scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
             target_w, target_h, target_w, target_h
         )
     } else {
         format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+            "fps=30,scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
             target_w, target_h, target_w, target_h
         )
     };
@@ -863,7 +863,7 @@ pub fn build_edit_vf_chain(
                 .clamp(20.0, 52.0) as i32;
             let hook_y = ((target_h as f64) * 0.14).round() as i32;
             vf_chain.push_str(&format!(
-                ",drawtext={}text='{}':fontsize={}:fontcolor={}:borderw=3:bordercolor={}:box=1:boxcolor=black@0.76:boxborderw=10:x=(w-text_w)/2:y={}:enable='between(t,0,2.8)'",
+                ",drawtext={}text='{}':fontsize={}:fontcolor={}:borderw=3:bordercolor={}:box=1:boxcolor=black@0.76:boxborderw=10:x=(w-text_w)/2:y={}:enable='between(t\\,0\\,2.8)'",
                 fontfile, escaped, hook_fs, tpl.primary_hex, tpl.stroke_hex, hook_y
             ));
         }
@@ -882,7 +882,7 @@ pub fn build_edit_vf_chain(
                 .clamp(16.0, 40.0) as i32;
             let lt_y = ((target_h as f64) * 0.65).round() as i32;
             vf_chain.push_str(&format!(
-                ",drawtext={}text='{}':fontsize={}:fontcolor={}:box=1:boxcolor=black@0.82:boxborderw=10:x=32:y={}:enable='between(t,1.2,4.8)'",
+                ",drawtext={}text='{}':fontsize={}:fontcolor={}:box=1:boxcolor=black@0.82:boxborderw=10:x=32:y={}:enable='between(t\\,1.2\\,4.8)'",
                 fontfile, escaped, lt_fs, tpl.highlight_hex, lt_y
             ));
         }
@@ -1226,6 +1226,39 @@ pub fn build_sfx_aeval_filter(sfx_cues: &[SfxCue]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::templates::resolve_template_with_intensity;
+
+    #[test]
+    fn drawtext_escapes_apostrophes_and_specials_without_breaking_quotes() {
+        let esc = escape_drawtext("Why is there 100% loot: It's wild!");
+        assert!(!esc.contains('\''));
+        assert!(esc.contains('\u{2019}'));
+        assert!(esc.contains("\\:"));
+        assert!(esc.contains("\\%"));
+    }
+
+    #[test]
+    fn vf_chain_caps_fps_at_30_and_escapes_enable_commas() {
+        let tpl = resolve_template_with_intensity("default", "balanced");
+        let pass = FastPassConfig {
+            draft: false,
+            ..Default::default()
+        };
+        let vf = build_edit_vf_chain(
+            1080,
+            1920,
+            "9:16",
+            "full",
+            25.0,
+            &pass,
+            &tpl,
+            Some("Oh, there's another!"),
+            Some("caps.ass"),
+        );
+        assert!(vf.starts_with("fps=30,"));
+        assert!(vf.contains("enable='between(t\\,0\\,2.8)'"));
+        assert!(!vf.contains("there's"));
+    }
 
     #[test]
     fn sfx_aeval_filter_escapes_commas_and_quotes_expression() {

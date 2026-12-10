@@ -381,6 +381,7 @@ pub async fn load_link_access_options(
             max_duration_seconds: max_dur,
             temp_dir: temp_dir.to_string(),
             allow_playlist: false,
+            skip_probe_in_download: false,
         }
     } else {
         pipeline::ingest::LinkAccessOptions {
@@ -477,8 +478,8 @@ async fn process_standard_task(
         shorts_render::{render_single_pass_clip, FastPassConfig, ShortsRenderOptions},
         story::{
             build_sentences, build_video_digest, generate_story_candidates,
-            refine_clip_boundaries_on_audio, select_story_blueprints, transcript_sha256,
-            ShortBlueprint,
+            refine_clips_batch_on_audio, select_story_blueprints, transcript_sha256,
+            BatchRefineRequest, ShortBlueprint,
         },
         transcribe::{
             build_transcript_for_prompt, classify_stt_error, transcribe_audio_chunked,
@@ -500,7 +501,7 @@ async fn process_standard_task(
         "processing",
     )
     .await;
-    let link_opts = load_link_access_options(db, &cfg.temp_dir).await;
+    let mut link_opts = load_link_access_options(db, &cfg.temp_dir).await;
     let stt_order = std::env::var("FRAMELY_STT_ORDER").unwrap_or_else(|_| "captions_first".into());
 
     let mut local_source_path: Option<PathBuf> = None;
@@ -590,6 +591,9 @@ async fn process_standard_task(
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
+    if probed_duration > 0.0 {
+        link_opts.skip_probe_in_download = true;
+    }
 
     // STAGE 1B: Audio-only fallback when captions missed (10-20x smaller than full 1080p video)
     let transcript = if let Some(tr) = transcript_opt {
@@ -676,6 +680,9 @@ async fn process_standard_task(
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
+    }
+    if probed_duration > 0.0 {
+        link_opts.skip_probe_in_download = true;
     }
 
     // Resolve Auto clip count (Step L2: ~1 clip / 3.5 min, min 3, max 30)
@@ -906,6 +913,9 @@ async fn process_standard_task(
     if check_cancelled(db, task_id_str).await {
         return Ok(());
     }
+    if probed_duration > 0.0 {
+        link_opts.skip_probe_in_download = true;
+    }
 
     // STAGE 3: Targeted Parallel Section Download (`--download-sections` +-2s or full cached if >60%)
     let clip_windows: Vec<(f64, f64)> = selected_bps
@@ -966,61 +976,66 @@ async fn process_standard_task(
             .unwrap_or_else(|| sources[0].clone())
     };
 
-    // STAGE 3B (N2): Refine ONLY chosen ranges (+-3s) on real audio via faster-whisper + silence snap
+    // STAGE 3B (N2): Refine chosen ranges (+-3s) in ONE batched faster-whisper process + silence snap
+    emit_progress(
+        db,
+        task_id_str,
+        50,
+        "Refining speech & clean sentence cuts...",
+        "processing",
+    )
+    .await;
     let temp_refine_dir = PathBuf::from(&cfg.temp_dir).join("audio_refine");
     let lang_hint = cfg.translate_language.clone();
-    let refined_jobs: Vec<(
+    let fallback_words = transcript.words.clone();
+    let mut staged: Vec<(usize, String, ShortBlueprint, SectionSource)> =
+        Vec::with_capacity(selected_bps.len());
+    let mut batch_reqs: Vec<BatchRefineRequest> = Vec::with_capacity(selected_bps.len());
+    for (idx, bp) in selected_bps.into_iter().enumerate() {
+        let cid = Uuid::new_v4().to_string();
+        let src = resolve_source(bp.src_start, bp.src_end);
+        batch_reqs.push(BatchRefineRequest {
+            id: cid.clone(),
+            media_path: src.path.clone(),
+            pad_slice_start: src.local_offset,
+            proposed_start: bp.src_start,
+            proposed_end: bp.src_end,
+        });
+        staged.push((idx, cid, bp, src));
+    }
+
+    let mut refined_map =
+        refine_clips_batch_on_audio(batch_reqs, &temp_refine_dir, &lang_hint).await;
+    let mut draft_jobs: Vec<(
         usize,
         String,
         ShortBlueprint,
         SectionSource,
         Vec<DeepgramWord>,
-    )> = stream::iter(selected_bps.into_iter().enumerate())
-        .map(|(idx, mut bp)| {
-            let src = resolve_source(bp.src_start, bp.src_end);
-            let rdir = temp_refine_dir.clone();
-            let lh = lang_hint.clone();
-            let fallback_words = transcript.words.clone();
-            async move {
-                let cid = Uuid::new_v4().to_string();
-                let mut clip_words = fallback_words;
-                if let Ok(ref_res) = refine_clip_boundaries_on_audio(
-                    &src.path,
-                    src.local_offset,
-                    bp.src_start,
-                    bp.src_end,
-                    &rdir,
-                    &lh,
-                )
-                .await
-                {
-                    if ref_res.end > ref_res.start + 10.0 {
-                        bp.src_start = ref_res.start;
-                        bp.src_end = ref_res.end;
-                        bp.duration = (ref_res.end - ref_res.start).max(1.0);
-                    }
-                    if ref_res.used_whisper && !ref_res.words.is_empty() {
-                        clip_words = ref_res.words;
-                        let new_text = clip_words
-                            .iter()
-                            .filter(|w| w.end >= bp.src_start && w.start <= bp.src_end)
-                            .map(|w| w.punctuated_word.as_deref().unwrap_or(&w.word))
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        if !new_text.trim().is_empty() {
-                            bp.transcript_text = new_text;
-                        }
-                    }
-                }
-                (idx, cid, bp, src, clip_words)
+    )> = Vec::with_capacity(staged.len());
+    for (idx, cid, mut bp, src) in staged {
+        let mut clip_words = fallback_words.clone();
+        if let Some(ref_res) = refined_map.remove(&cid) {
+            if ref_res.end > ref_res.start + 10.0 {
+                bp.src_start = ref_res.start;
+                bp.src_end = ref_res.end;
+                bp.duration = (ref_res.end - ref_res.start).max(1.0);
             }
-        })
-        .buffer_unordered(scheduler.profile.optimal_render_concurrency.clamp(1, 3))
-        .collect()
-        .await;
-
-    let mut draft_jobs = refined_jobs;
-    draft_jobs.sort_by_key(|j| j.0);
+            if ref_res.used_whisper && !ref_res.words.is_empty() {
+                clip_words = ref_res.words;
+                let new_text = clip_words
+                    .iter()
+                    .filter(|w| w.end >= bp.src_start && w.start <= bp.src_end)
+                    .map(|w| w.punctuated_word.as_deref().unwrap_or(&w.word))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !new_text.trim().is_empty() {
+                    bp.transcript_text = new_text;
+                }
+            }
+        }
+        draft_jobs.push((idx, cid, bp, src, clip_words));
+    }
 
     // STAGE 4A: Fast Parallel Draft Pass (`540x960` ultrafast) -> clips appear in UI immediately as each finishes!
     let total_clips = draft_jobs.len();
@@ -1158,6 +1173,9 @@ async fn process_standard_task(
 
     if check_cancelled(db, task_id_str).await {
         return Ok(());
+    }
+    if probed_duration > 0.0 {
+        link_opts.skip_probe_in_download = true;
     }
 
     // STAGE 4B: Parallel Full-Quality 1080x1920 Single-Pass Finals + QA Gate
@@ -1297,9 +1315,14 @@ async fn process_standard_task(
     let mut final_bytes = 0u64;
     let mut final_ok_count = 0usize;
     for res in final_stream {
-        if let Ok(fp) = res {
-            final_bytes += std::fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
-            final_ok_count += 1;
+        match res {
+            Ok(fp) => {
+                final_bytes += std::fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
+                final_ok_count += 1;
+            }
+            Err(e) => {
+                warn!("Final HD render failed for clip: {}", e);
+            }
         }
     }
     rec.end(
