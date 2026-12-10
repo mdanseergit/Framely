@@ -1236,6 +1236,8 @@ fn resolve_cached_source_for_clip(
     )
 }
 
+/// LEGACY: mutates EditPlan and calls `shorts_render::render_single_pass_clip` directly.
+/// Scheduled to emit non-destructive `TimelineOp` batches across clips in WP4.
 async fn bulk_edit_route(
     State(state): State<AppState>,
     Path(id): Path<String>,

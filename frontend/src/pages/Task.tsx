@@ -10,6 +10,7 @@ import {
   Edit3,
   RefreshCw,
   Send,
+  Sliders,
   ThumbsDown,
   ThumbsUp,
   XCircle,
@@ -17,6 +18,7 @@ import {
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { createTaskSSE } from "@/lib/sse";
+import { MediaBin } from "@/components/MediaBin";
 import { TemplateGalleryModal, type TemplateDef } from "@/components/TemplateGalleryModal";
 import { Badge, Button, Card, EmptyState, Input, Modal, ProgressBar, ScoreBadge, Select, Skeleton, Tabs } from "@/ui";
 
@@ -92,7 +94,7 @@ export default function TaskPage() {
 
   const [task, setTask] = useState<TaskDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"clips" | "transcript" | "summary">("clips");
+  const [activeTab, setActiveTab] = useState<"clips" | "transcript" | "summary" | "media">("clips");
   const [sortBy, setSortBy] = useState<"score" | "order" | "duration">("score");
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -111,6 +113,15 @@ export default function TaskPage() {
   const [applyingBulk, setApplyingBulk] = useState(false);
   const [relaxedClips, setRelaxedClips] = useState<Array<{ title: string; start_time: string; end_time: string; overall: number; why_it_works: string; transcript_text: string }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [timelineEditorEnabled, setTimelineEditorEnabled] = useState(() => import.meta.env.DEV);
+
+  useEffect(() => {
+    api.getFeatureSettings().then((f) => {
+      if (typeof f.timeline_editor === "boolean") {
+        setTimelineEditorEnabled(f.timeline_editor);
+      }
+    }).catch(() => {});
+  }, []);
 
   const fetchTask = async () => {
     if (!id) return;
@@ -480,9 +491,10 @@ export default function TaskPage() {
         <Tabs
           ariaLabel="Project sections"
           activeId={activeTab}
-          onChange={(t) => setActiveTab(t as "clips" | "transcript" | "summary")}
+          onChange={(t) => setActiveTab(t as "clips" | "transcript" | "summary" | "media")}
           items={[
             { id: "clips", label: "Clips", count: sortedClips.length },
+            { id: "media", label: "Media bin" },
             { id: "transcript", label: "Transcript" },
             { id: "summary", label: "Summary" },
           ]}
@@ -799,6 +811,16 @@ export default function TaskPage() {
                           </Button>
                         </a>
                       )}
+                      {timelineEditorEnabled && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          style={{ flexShrink: 0 }}
+                          onClick={() => navigate(`/task/${task.id}/timeline/${clip.id}`)}
+                        >
+                          <Sliders size={15} /> Edit timeline
+                        </Button>
+                      )}
                       <Button
                         variant="secondary"
                         size="sm"
@@ -890,6 +912,10 @@ export default function TaskPage() {
             <p style={{ color: "var(--fr-ink-muted)" }}>Summary highlights will populate after clip scoring.</p>
           )}
         </Card>
+      )}
+
+      {activeTab === "media" && id && (
+        <MediaBin projectId={id} />
       )}
 
       {/* Quick Publish Modal */}

@@ -7,7 +7,7 @@ import {
   User, Bot, Target, ShoppingBag, Link2
 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "../lib/api";
+import { api, parseJsonOrThrow } from "../lib/api";
 import { GEMINI_MODELS, OPENROUTER_MODELS, type LlmProvider } from "../lib/llmModels";
 
 const TTS_PROVIDERS = [
@@ -135,8 +135,7 @@ export default function Studio() {
           api_key: apiKey,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Script generation failed");
+      const data = await parseJsonOrThrow<{ script?: string }>(res, "Script generation failed");
       setScript(data.script || "");
       setScriptStatus("done");
     } catch (e: any) {
@@ -313,8 +312,10 @@ export default function Studio() {
           api_key: apiKey,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Analysis failed");
+      const data = await parseJsonOrThrow<{ script?: string; topic?: string; actor_description?: string }>(
+        res,
+        "Analysis failed"
+      );
       if (data.script) setScript(data.script);
       if (data.topic) setTopic(data.topic);
       if (data.actor_description) setShortsActorDesc(data.actor_description);

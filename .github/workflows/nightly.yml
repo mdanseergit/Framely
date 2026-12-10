@@ -1,0 +1,48 @@
+name: Nightly Long & Full Fuzz Suite
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  nightly-fuzz-and-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Install FFmpeg & Python PIL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-pil
+          npm --prefix frontend ci
+
+      - name: Build timeline_eval, timeline_parity & novaclip-api
+        working-directory: backend
+        run: |
+          cargo build -p novaclip-worker --bin timeline_eval --bin timeline_parity --no-default-features
+          cargo build -p novaclip-api --bin novaclip-api --no-default-features
+
+      - name: Full 2000-seed differential fuzz
+        env:
+          FUZZ_SEEDS: 2000
+        run: node tests/timeline-vectors/fuzz/run_diff_fuzz.mjs
+
+      - name: Parity v2 long & exotic fixtures (SSIM, LUFS -14 target, VFR/HEVC/10-bit/35s)
+        working-directory: backend
+        run: cargo run -p novaclip-worker --bin timeline_parity --no-default-features
+
+      - name: T1 Security, Rotation/Mirror & Quarantine Suite
+        run: node tests/upload/run_t1_security_tests.mjs
+
+      - name: T2 API Concurrency, Limits & Rebase Suite
+        run: node tests/timeline/run_t2_api_tests.mjs

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 use crate::pipeline::transcribe::{transcribe_with_faster_whisper, DeepgramWord};
@@ -622,6 +622,204 @@ fn is_leading_verbal_conjunction(tok: &str) -> bool {
     matches!(clean.as_str(), "so" | "and" | "but" | "or")
 }
 
+/// Input metadata for batch clip boundary refinement across one shared `faster-whisper` process.
+#[derive(Debug, Clone)]
+pub struct BatchRefineRequest {
+    pub id: String,
+    pub media_path: PathBuf,
+    pub pad_slice_start: f64,
+    pub proposed_start: f64,
+    pub proposed_end: f64,
+}
+
+struct ExtractedSlice {
+    slice_abs_start: f64,
+    slice_dur: f64,
+    wav_path: PathBuf,
+    silences: Vec<SilenceSpan>,
+}
+
+async fn extract_slice_and_silences(
+    req: &BatchRefineRequest,
+    temp_dir: &Path,
+) -> Option<ExtractedSlice> {
+    let pad_before = 4.0;
+    let pad_after = 6.5;
+    let slice_abs_start = (req.proposed_start - pad_before).max(0.0);
+    let local_ss = (slice_abs_start - req.pad_slice_start).max(0.0);
+    let slice_dur = (req.proposed_start - slice_abs_start)
+        + (req.proposed_end - req.proposed_start)
+        + pad_after;
+
+    let wav_path = temp_dir.join(format!("refine_{}.wav", uuid::Uuid::new_v4().simple()));
+    let extract = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-threads",
+            "1",
+            "-ss",
+            &format!("{:.3}", local_ss),
+            "-t",
+            &format!("{:.3}", slice_dur),
+            "-i",
+            req.media_path.to_str().unwrap_or_default(),
+            "-vn",
+            "-sn",
+            "-dn",
+            "-acodec",
+            "pcm_s16le",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            wav_path.to_str().unwrap_or_default(),
+        ])
+        .output()
+        .await;
+
+    if !extract
+        .as_ref()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+        || !wav_path.exists()
+    {
+        warn!(
+            "Could not extract WAV slice for Whisper refinement on {}",
+            req.media_path.display()
+        );
+        return None;
+    }
+
+    let silences = detect_silence_intervals(&wav_path, -32.0, 0.16)
+        .await
+        .into_iter()
+        .map(|sp| SilenceSpan {
+            start: slice_abs_start + sp.start,
+            end: slice_abs_start + sp.end,
+        })
+        .collect();
+
+    Some(ExtractedSlice {
+        slice_abs_start,
+        slice_dur,
+        wav_path,
+        silences,
+    })
+}
+
+fn finalize_refined_clip(
+    proposed_start: f64,
+    proposed_end: f64,
+    slice_end: f64,
+    silences: &[SilenceSpan],
+    mut words: Vec<DeepgramWord>,
+    slice_abs_start: f64,
+) -> RefinedClipAudio {
+    let used_whisper = !words.is_empty();
+    for w in &mut words {
+        w.start += slice_abs_start;
+        w.end += slice_abs_start;
+    }
+    let sentences = build_sentences(&words);
+    let (best_start, best_end, prev_word_end, next_word_start) =
+        select_refined_sentence_bounds(proposed_start, proposed_end, &words, &sentences);
+
+    let (snapped_s, snapped_e) = snap_bounds_with_neighbors(
+        best_start,
+        best_end,
+        prev_word_end,
+        next_word_start,
+        &words,
+        silences,
+        slice_end,
+    );
+    info!(
+        "Refined clip bounds [{:.2}..{:.2}] -> [{:.2}..{:.2}] (whisper={}, sents={})",
+        proposed_start,
+        proposed_end,
+        snapped_s,
+        snapped_e,
+        used_whisper,
+        sentences.len()
+    );
+
+    RefinedClipAudio {
+        start: snapped_s,
+        end: snapped_e,
+        words,
+        sentences,
+        used_whisper,
+    }
+}
+
+/// Extract all clip WAV slices in parallel and transcribe them inside a single `faster-whisper` process.
+pub async fn refine_clips_batch_on_audio(
+    requests: Vec<BatchRefineRequest>,
+    temp_dir: &Path,
+    language: &str,
+) -> std::collections::HashMap<String, RefinedClipAudio> {
+    use futures::stream::{self, StreamExt};
+    tokio::fs::create_dir_all(temp_dir).await.ok();
+
+    let extract_conc = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(4, 8))
+        .unwrap_or(4);
+    let extracted: Vec<(BatchRefineRequest, Option<ExtractedSlice>)> = stream::iter(requests)
+        .map(|req| async move {
+            let ex = extract_slice_and_silences(&req, temp_dir).await;
+            (req, ex)
+        })
+        .buffer_unordered(extract_conc)
+        .collect()
+        .await;
+
+    let batch_inputs: Vec<(String, PathBuf)> = extracted
+        .iter()
+        .filter_map(|(r, ex)| ex.as_ref().map(|e| (r.id.clone(), e.wav_path.clone())))
+        .collect();
+
+    let transcripts = crate::pipeline::transcribe::transcribe_batch_with_faster_whisper(
+        &batch_inputs,
+        "base",
+        language,
+        temp_dir,
+    )
+    .await
+    .unwrap_or_default();
+
+    let mut out = std::collections::HashMap::new();
+    for (req, ex_opt) in extracted {
+        if let Some(ex) = ex_opt {
+            let _ = tokio::fs::remove_file(&ex.wav_path).await;
+            let words = transcripts
+                .get(&req.id)
+                .map(|t| t.words.clone())
+                .unwrap_or_default();
+            let refined = finalize_refined_clip(
+                req.proposed_start,
+                req.proposed_end,
+                ex.slice_abs_start + ex.slice_dur,
+                &ex.silences,
+                words,
+                ex.slice_abs_start,
+            );
+            out.insert(req.id, refined);
+        } else {
+            out.insert(
+                req.id,
+                RefinedClipAudio {
+                    start: req.proposed_start,
+                    end: req.proposed_end,
+                    words: Vec::new(),
+                    sentences: Vec::new(),
+                    used_whisper: false,
+                },
+            );
+        }
+    }
+    out
+}
+
 /// Re-transcribe ONLY the chosen `[start - 3s, end + 6s]` audio slice with `faster-whisper`
 /// (recovering true punctuation and exact word timestamps) and snap cut points to real silence/VAD edges
 /// strictly between neighboring spoken words so neither opening nor closing sentences bleed.
@@ -634,104 +832,36 @@ pub async fn refine_clip_boundaries_on_audio(
     language: &str,
 ) -> Result<RefinedClipAudio> {
     tokio::fs::create_dir_all(temp_dir).await.ok();
-    let pad_before = 4.0;
-    let pad_after = 6.5;
-    let slice_abs_start = (proposed_start - pad_before).max(0.0);
-    let local_ss = (slice_abs_start - pad_slice_start).max(0.0);
-    let slice_dur =
-        (proposed_start - slice_abs_start) + (proposed_end - proposed_start) + pad_after;
-
-    let wav_path = temp_dir.join(format!("refine_{}.wav", uuid::Uuid::new_v4().simple()));
-    let extract = tokio::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-ss",
-            &format!("{:.3}", local_ss),
-            "-t",
-            &format!("{:.3}", slice_dur),
-            "-i",
-            media_path.to_str().unwrap_or_default(),
-            "-vn",
-            "-acodec",
-            "pcm_s16le",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            wav_path.to_str().unwrap_or_default(),
-        ])
-        .output()
-        .await;
-
-    let mut words = Vec::new();
-    let mut silences = Vec::new();
-    let mut used_whisper = false;
-
-    if extract
-        .as_ref()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-        && wav_path.exists()
-    {
-        silences = detect_silence_intervals(&wav_path, -32.0, 0.16)
-            .await
-            .into_iter()
-            .map(|sp| SilenceSpan {
-                start: slice_abs_start + sp.start,
-                end: slice_abs_start + sp.end,
-            })
-            .collect();
-
-        if let Ok(tr) = transcribe_with_faster_whisper(&wav_path, "base", language).await {
-            used_whisper = !tr.words.is_empty();
-            words = tr
-                .words
-                .into_iter()
-                .map(|mut w| {
-                    w.start += slice_abs_start;
-                    w.end += slice_abs_start;
-                    w
-                })
-                .collect();
-        }
-        let _ = tokio::fs::remove_file(&wav_path).await;
-    } else {
-        warn!(
-            "Could not extract WAV slice for Whisper refinement on {}",
-            media_path.display()
-        );
-    }
-
-    let sentences = build_sentences(&words);
-    let (best_start, best_end, prev_word_end, next_word_start) =
-        select_refined_sentence_bounds(proposed_start, proposed_end, &words, &sentences);
-
-    let (snapped_s, snapped_e) = snap_bounds_with_neighbors(
-        best_start,
-        best_end,
-        prev_word_end,
-        next_word_start,
-        &words,
-        &silences,
-        slice_abs_start + slice_dur,
-    );
-    info!(
-        "Refined clip bounds [{:.2}..{:.2}] -> [{:.2}..{:.2}] (whisper={}, sents={})",
+    let req = BatchRefineRequest {
+        id: "single".into(),
+        media_path: media_path.to_path_buf(),
+        pad_slice_start,
         proposed_start,
         proposed_end,
-        snapped_s,
-        snapped_e,
-        used_whisper,
-        sentences.len()
-    );
-
-    Ok(RefinedClipAudio {
-        start: snapped_s,
-        end: snapped_e,
-        words,
-        sentences,
-        used_whisper,
-    })
+    };
+    if let Some(ex) = extract_slice_and_silences(&req, temp_dir).await {
+        let words = transcribe_with_faster_whisper(&ex.wav_path, "base", language)
+            .await
+            .map(|tr| tr.words)
+            .unwrap_or_default();
+        let _ = tokio::fs::remove_file(&ex.wav_path).await;
+        return Ok(finalize_refined_clip(
+            proposed_start,
+            proposed_end,
+            ex.slice_abs_start + ex.slice_dur,
+            &ex.silences,
+            words,
+            ex.slice_abs_start,
+        ));
+    }
+    Ok(finalize_refined_clip(
+        proposed_start,
+        proposed_end,
+        proposed_end + 6.5,
+        &[],
+        Vec::new(),
+        (proposed_start - 4.0).max(0.0),
+    ))
 }
 
 fn select_refined_sentence_bounds(

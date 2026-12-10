@@ -1,0 +1,245 @@
+{
+  "timestamp": "2026-12-09T08:01:55.734Z",
+  "attacks": [
+    {
+      "case": "renamed_exe",
+      "status": 422,
+      "error": "File failed security validation: Executable binary files are rejected",
+      "passed": true
+    },
+    {
+      "case": "truncated_mp4",
+      "status": 422,
+      "error": "File failed security validation: File failed media container validation (corrupt or truncated)",
+      "passed": true
+    },
+    {
+      "case": "png_dimension_bomb",
+      "status": 422,
+      "error": "File failed security validation: Image dimensions 30000x30000 exceed safety limits (1..12000px)",
+      "passed": true
+    },
+    {
+      "case": "gif_frame_bomb",
+      "status": 422,
+      "error": "File failed security validation: Animated GIF exceeds maximum frame limit (600 frames)",
+      "passed": true
+    },
+    {
+      "case": "m3u8_as_mp4",
+      "status": 422,
+      "error": "File failed security validation: Playlist and concat text containers (m3u8/ffconcat/sdp) are rejected",
+      "passed": true
+    },
+    {
+      "case": "ffconcat_as_mp4",
+      "status": 422,
+      "error": "File failed security validation: Playlist and concat text containers (m3u8/ffconcat/sdp) are rejected",
+      "passed": true
+    },
+    {
+      "case": "svg_as_png",
+      "status": 422,
+      "error": "File failed security validation: SVG and XML documents are blocked for security; upload PNG, JPG, WebP, or GIF",
+      "passed": true
+    },
+    {
+      "case": "traversal_filename",
+      "status": 422,
+      "error": "Rejected unsafe filename: Path traversal segment rejected in filename",
+      "passed": true
+    },
+    {
+      "case": "bidi_unicode_filename",
+      "status": 422,
+      "error": "Rejected unsafe filename: Control or bidirectional override characters are not permitted in filenames",
+      "passed": true
+    },
+    {
+      "case": "absolute_path_filename",
+      "status": 422,
+      "error": "Rejected unsafe filename: Absolute paths are not permitted in filenames",
+      "passed": true
+    },
+    {
+      "case": "resumable_svg_extension",
+      "status": 422,
+      "passed": true
+    }
+  ],
+  "valid": [
+    {
+      "case": "rotated_portrait_video",
+      "id": "f74f4497-2b23-4520-9d8e-04351a97d4ee",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": 1500
+    },
+    {
+      "case": "wav_audio",
+      "id": "eff9851f-34df-4f68-b206-e0034b2e6dd2",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": 1200
+    },
+    {
+      "case": "png_image",
+      "id": "67a11520-3437-4997-8dd8-b7b5e9a09aba",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": null
+    },
+    {
+      "case": "srt_subtitle",
+      "id": "91d7ef99-a777-4e6f-ab02-3610e2a1e870",
+      "status": "ready",
+      "rotation": 0,
+      "duration_ms": null
+    }
+  ],
+  "resumable_cancel": {
+    "upload_id": "2b178c27-915a-4e54-bd56-956afa3d7c7f",
+    "cancelled": true
+  },
+  "cache_api": {
+    "timeline_editor": true,
+    "cleared_bytes": 768061
+  },
+  "rotation_checks": [
+    {
+      "case": "disp_90.mp4",
+      "proxy_dims": "540x960",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          230,
+          0,
+          2
+        ],
+        "film_blue": [
+          5,
+          0,
+          242
+        ]
+      }
+    },
+    {
+      "case": "disp_180.mp4",
+      "proxy_dims": "960x540",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          230,
+          0,
+          0
+        ],
+        "film_blue": [
+          1,
+          0,
+          243
+        ]
+      }
+    },
+    {
+      "case": "disp_270.mp4",
+      "proxy_dims": "540x960",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          231,
+          0,
+          4
+        ],
+        "film_blue": [
+          3,
+          0,
+          241
+        ]
+      }
+    },
+    {
+      "case": "disp_hflip.mp4",
+      "proxy_dims": "960x540",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          230,
+          0,
+          0
+        ],
+        "film_blue": [
+          1,
+          0,
+          243
+        ]
+      }
+    },
+    {
+      "case": "legacy_90.mkv",
+      "proxy_dims": "540x960",
+      "markerCheck": {
+        "proxy_red": [
+          251,
+          0,
+          0
+        ],
+        "proxy_blue": [
+          0,
+          0,
+          254
+        ],
+        "film_red": [
+          231,
+          0,
+          4
+        ],
+        "film_blue": [
+          3,
+          0,
+          241
+        ]
+      }
+    }
+  ],
+  "quarantine": {
+    "initial_count": 10,
+    "purged": 10,
+    "freed_bytes": 7918
+  }
+}

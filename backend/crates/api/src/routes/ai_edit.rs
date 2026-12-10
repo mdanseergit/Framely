@@ -262,8 +262,13 @@ pub async fn execute_ai_edit(
                             .collect()
                     })
                     .unwrap_or_default();
-                let merged_id = merge_clips_simple(state, task_id, &ids).await.ok();
-                results.push(json!({"action": "merge", "clip_ids": ids, "merged_clip_id": merged_id, "status": if merged_id.is_some() { "applied" } else { "failed" }}));
+                results.push(json!({
+                    "action": "merge",
+                    "clip_ids": ids,
+                    "deprecated": true,
+                    "status": "deprecated",
+                    "message": "Deprecated: use non-destructive timeline add_item ops instead"
+                }));
             }
             "error" => {
                 let msg = action["message"].as_str().unwrap_or("Unknown error");
@@ -283,356 +288,238 @@ pub async fn execute_ai_edit(
 
 async fn trim_clip_simple(
     state: &AppState,
-    task_id: &Uuid,
+    _task_id: &Uuid,
     clip_id: &str,
     start_offset: f64,
     end_offset: f64,
 ) -> anyhow::Result<()> {
-    let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
-    )
-    .bind(clip_id)
-    .bind(task_id.to_string())
-    .fetch_optional(&state.db)
-    .await?;
-
-    if let Some(clip) = clip {
-        let duration = clip.duration - start_offset - end_offset;
-        if duration <= 0.0 {
-            anyhow::bail!("Trim would produce empty clip");
-        }
-        let input = std::path::Path::new(&clip.file_path);
-        let parent = input.parent().unwrap_or(std::path::Path::new("."));
-        let output_name = format!("trim_{}.mp4", Uuid::new_v4().to_string().replace("-", ""));
-        let output_path = parent.join(&output_name);
-
-        let status = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-ss",
-                &start_offset.to_string(),
-                "-i",
-                &clip.file_path,
-                "-t",
-                &duration.to_string(),
-                "-c:v",
-                "libx264",
-                "-crf",
-                "18",
-                "-preset",
-                "fast",
-                "-c:a",
-                "aac",
-                output_path.to_str().unwrap(),
-            ])
-            .status()
-            .await?;
-
-        if status.success() {
-            sqlx::query(
-                "UPDATE generated_clips SET file_path = ?, filename = ?, duration = ?, updated_at = datetime('now') WHERE id = ?"
-            )
-            .bind(output_path.to_str().unwrap())
-            .bind(&output_name)
-            .bind(duration)
-            .bind(clip_id)
-            .execute(&state.db).await.ok();
+    let (doc, _) = crate::routes::timeline::load_or_derive_timeline(state, clip_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
+    let start_delta = (start_offset.max(0.0) * 1_000_000.0).round() as i64;
+    let end_delta = (end_offset.max(0.0) * 1_000_000.0).round() as i64;
+    let mut ops = Vec::new();
+    for tr in &doc.tracks {
+        if let Some(first) = tr.items.first() {
+            if tr.id == "v1" || tr.id == "a1" {
+                let new_dur = (first.duration_us - start_delta - end_delta).max(200_000);
+                ops.push(novaclip_worker::pipeline::timeline::TimelineOp::TrimItem {
+                    item_id: first.id.clone(),
+                    new_start_us: 0,
+                    new_duration_us: new_dur,
+                    new_source_in_us: first.source_in_us + start_delta,
+                    new_source_out_us: first.source_in_us + start_delta + new_dur,
+                    sync_captions: tr.id == "v1",
+                    mark_user_modified: Some(true),
+                });
+            }
         }
     }
+    crate::routes::timeline::apply_and_persist_timeline_ops(
+        state,
+        clip_id,
+        Some(doc.revision),
+        "AI Trim (timeline)",
+        ops,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
     Ok(())
 }
 
 async fn reburn_captions_simple(
     state: &AppState,
-    task_id: &Uuid,
+    _task_id: &Uuid,
     clip_id: &str,
     style_name: &str,
 ) -> anyhow::Result<()> {
-    let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
-    )
-    .bind(clip_id)
-    .bind(task_id.to_string())
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("Clip not found"))?;
-
-    let text = clip.transcript_text.as_deref().unwrap_or("").trim();
-    if text.is_empty() {
-        return Ok(());
-    }
-    let words_raw: Vec<&str> = text.split_whitespace().collect();
-    let step = clip.duration.max(1.0) / words_raw.len().max(1) as f64;
-    let words: Vec<novaclip_worker::pipeline::transcribe::DeepgramWord> = words_raw
-        .into_iter()
-        .enumerate()
-        .map(
-            |(i, w)| novaclip_worker::pipeline::transcribe::DeepgramWord {
-                word: w.to_string(),
-                start: i as f64 * step,
-                end: (i + 1) as f64 * step,
-                confidence: 1.0,
-                punctuated_word: Some(w.to_string()),
-                speaker: None,
-            },
-        )
-        .collect();
-    let refs: Vec<&novaclip_worker::pipeline::transcribe::DeepgramWord> = words.iter().collect();
-    let style = novaclip_worker::pipeline::caption::get_caption_style(
-        style_name,
-        "THEBOLDFONT",
-        44,
-        "#FFFFFF",
-    );
-    let out_dir = std::path::Path::new(&clip.file_path)
-        .parent()
-        .unwrap_or(std::path::Path::new("."));
-    let new_path = novaclip_worker::pipeline::caption::burn_captions(
-        std::path::Path::new(&clip.file_path),
-        out_dir,
-        &refs,
-        0.0,
-        &style,
-        clip.hook_title.as_deref(),
-        clip.duration,
-        1080,
-        1920,
-    )
-    .await?;
-    let fname = new_path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
-        .bind(new_path.to_string_lossy().to_string())
-        .bind(fname)
-        .bind(clip_id)
-        .execute(&state.db)
+    let (doc, _) = crate::routes::timeline::load_or_derive_timeline(state, clip_id)
         .await
-        .ok();
+        .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
+    let mut st = doc.caption_style_default.clone();
+    st.template_id = style_name.to_string();
+    crate::routes::timeline::apply_and_persist_timeline_ops(
+        state,
+        clip_id,
+        Some(doc.revision),
+        "Change captions (timeline)",
+        vec![
+            novaclip_worker::pipeline::timeline::TimelineOp::SetCaptionStyle {
+                scope: "all".into(),
+                track_id: None,
+                segment_id: None,
+                speaker: None,
+                style: serde_json::to_value(st)?,
+                mark_user_modified: None,
+            },
+        ],
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
     Ok(())
 }
 
 async fn reframe_clip_simple(
     state: &AppState,
-    task_id: &Uuid,
+    _task_id: &Uuid,
     clip_id: &str,
     preset: &str,
 ) -> anyhow::Result<()> {
-    let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
-    )
-    .bind(clip_id)
-    .bind(task_id.to_string())
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("Clip not found"))?;
-    let input = std::path::Path::new(&clip.file_path);
-    let out = input
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .join(format!(
-            "reframe_{}.mp4",
-            Uuid::new_v4().to_string().replace("-", "")
-        ));
-    let opts = novaclip_worker::pipeline::reframe::ReframeOptions::default();
-    novaclip_worker::pipeline::reframe::apply_vertical_reframe(input, &out, preset, 1, &opts)
-        .await?;
-    let fname = out
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
-        .bind(out.to_string_lossy().to_string())
-        .bind(fname)
-        .bind(clip_id)
-        .execute(&state.db)
+    let (doc, _) = crate::routes::timeline::load_or_derive_timeline(state, clip_id)
         .await
-        .ok();
+        .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
+    let mut ops = Vec::new();
+    if let Some(v_track) = doc.tracks.iter().find(|t| t.id == "v1") {
+        for item in &v_track.items {
+            let mut tr = item.transform.clone();
+            tr.fit = if preset == "fit" || preset == "letterbox" {
+                novaclip_worker::pipeline::timeline::FitMode::Fit
+            } else {
+                novaclip_worker::pipeline::timeline::FitMode::Fill
+            };
+            ops.push(
+                novaclip_worker::pipeline::timeline::TimelineOp::SetItemProps {
+                    item_id: item.id.clone(),
+                    opacity: None,
+                    transform: Some(tr),
+                    text: None,
+                    style: None,
+                    mark_user_modified: Some(true),
+                },
+            );
+        }
+    }
+    crate::routes::timeline::apply_and_persist_timeline_ops(
+        state,
+        clip_id,
+        Some(doc.revision),
+        &format!("Reframe {} (timeline)", preset),
+        ops,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
     Ok(())
 }
 
 async fn boost_clip_simple(
     state: &AppState,
-    task_id: &Uuid,
+    _task_id: &Uuid,
     clip_id: &str,
     intensity: &str,
 ) -> anyhow::Result<()> {
-    let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
-    )
-    .bind(clip_id)
-    .bind(task_id.to_string())
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("Clip not found"))?;
-    let input = std::path::Path::new(&clip.file_path);
-    let out = input
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .join(format!(
-            "boost_{}.mp4",
-            Uuid::new_v4().to_string().replace("-", "")
-        ));
-    novaclip_worker::pipeline::originality::apply_originality_boost(input, &out, intensity).await?;
-    let fname = out
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
-        .bind(out.to_string_lossy().to_string())
-        .bind(fname)
-        .bind(clip_id)
-        .execute(&state.db)
+    let (doc, _) = crate::routes::timeline::load_or_derive_timeline(state, clip_id)
         .await
-        .ok();
+        .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
+    let mut ops = Vec::new();
+    if let Some(v_track) = doc.tracks.iter().find(|t| t.id == "v1") {
+        if let Some(first) = v_track.items.first() {
+            let scale_boost = if intensity == "strong" || intensity == "hyped" {
+                1.08
+            } else {
+                1.04
+            };
+            ops.push(
+                novaclip_worker::pipeline::timeline::TimelineOp::SetKeyframes {
+                    item_id: first.id.clone(),
+                    keyframes: vec![
+                        novaclip_worker::pipeline::timeline::Keyframe {
+                            time_us: 0,
+                            prop: "scale".into(),
+                            value: 1.0,
+                            easing: Some("ease_in_out".into()),
+                        },
+                        novaclip_worker::pipeline::timeline::Keyframe {
+                            time_us: first.duration_us / 2,
+                            prop: "scale".into(),
+                            value: scale_boost,
+                            easing: Some("ease_in_out".into()),
+                        },
+                    ],
+                    preserve_user_modified: Some(true),
+                },
+            );
+        }
+    }
+    crate::routes::timeline::apply_and_persist_timeline_ops(
+        state,
+        clip_id,
+        Some(doc.revision),
+        &format!("Boost originality ({})", intensity),
+        ops,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
     Ok(())
 }
 
 async fn add_emoji_overlay_simple(
     state: &AppState,
-    task_id: &Uuid,
+    _task_id: &Uuid,
     clip_id: &str,
     mood: &str,
 ) -> anyhow::Result<()> {
-    let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-        "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
-    )
-    .bind(clip_id)
-    .bind(task_id.to_string())
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("Clip not found"))?;
-    let badge = match mood {
+    let (doc, _) = crate::routes::timeline::load_or_derive_timeline(state, clip_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
+    let mut ops = Vec::new();
+    if !doc.tracks.iter().any(|t| t.id == "o1") {
+        ops.push(novaclip_worker::pipeline::timeline::TimelineOp::AddTrack {
+            track: novaclip_worker::pipeline::timeline::Track {
+                id: "o1".into(),
+                track_type: novaclip_worker::pipeline::timeline::TrackType::Text,
+                order: 3,
+                name: "Overlays".into(),
+                muted: false,
+                locked: false,
+                hidden: false,
+                magnetic: false,
+                items: Vec::new(),
+                captions: Vec::new(),
+            },
+            index: None,
+        });
+    }
+    let sym = match mood {
         "shocked" => "WAIT WHAT?!",
         "mindblown" => "MIND BLOWN",
         "fire" => "FIRE MOMENT",
         _ => "HIGHLIGHT",
     };
-    let input = std::path::Path::new(&clip.file_path);
-    let out = input
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .join(format!(
-            "meme_{}.mp4",
-            Uuid::new_v4().to_string().replace("-", "")
-        ));
-    let vf = format!("drawtext=text='{}':fontsize=42:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=10:x=(w-text_w)/2:y=120", badge);
-    let status = tokio::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-i",
-            &clip.file_path,
-            "-vf",
-            &vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "18",
-            "-c:a",
-            "copy",
-            out.to_str().unwrap_or_default(),
-        ])
-        .status()
-        .await?;
-    if status.success() {
-        let fname = out
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        sqlx::query("UPDATE generated_clips SET file_path = ?, filename = ?, updated_at = datetime('now') WHERE id = ?")
-            .bind(out.to_string_lossy().to_string())
-            .bind(fname)
-            .bind(clip_id)
-            .execute(&state.db)
-            .await
-            .ok();
-    }
-    Ok(())
-}
-
-async fn merge_clips_simple(
-    state: &AppState,
-    task_id: &Uuid,
-    clip_ids: &[String],
-) -> anyhow::Result<String> {
-    if clip_ids.len() < 2 {
-        anyhow::bail!("Need at least 2 clips to merge");
-    }
-    let mut paths = Vec::new();
-    let mut total_dur = 0.0f64;
-    for cid in clip_ids {
-        if let Some(c) = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
-            "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
-        )
-        .bind(cid)
-        .bind(task_id.to_string())
-        .fetch_optional(&state.db)
-        .await?
-        {
-            paths.push(c.file_path);
-            total_dur += c.duration;
-        }
-    }
-    if paths.len() < 2 {
-        anyhow::bail!("Not enough valid clips to merge");
-    }
-    let parent = std::path::Path::new(&paths[0])
-        .parent()
-        .unwrap_or(std::path::Path::new("."));
-    let list_file = parent.join(format!("concat_{}.txt", Uuid::new_v4()));
-    let list_body = paths
-        .iter()
-        .map(|p| format!("file '{}'\n", p.replace('\'', "'\\''")))
-        .collect::<String>();
-    tokio::fs::write(&list_file, list_body).await?;
-    let merged_name = format!("merged_{}.mp4", Uuid::new_v4().to_string().replace("-", ""));
-    let merged_path = parent.join(&merged_name);
-    let status = tokio::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            list_file.to_str().unwrap_or_default(),
-            "-c",
-            "copy",
-            merged_path.to_str().unwrap_or_default(),
-        ])
-        .status()
-        .await?;
-    tokio::fs::remove_file(&list_file).await.ok();
-    if !status.success() {
-        anyhow::bail!("FFmpeg merge failed");
-    }
-    let new_id = Uuid::new_v4().to_string();
-    sqlx::query(
-        "INSERT INTO generated_clips (id, task_id, clip_order, filename, file_path, start_time, end_time, duration, virality_score, hook_score, engagement_score, value_score, shareability_score, hook_title, reasoning) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    ops.push(novaclip_worker::pipeline::timeline::TimelineOp::AddItem {
+        track_id: "o1".into(),
+        item: novaclip_worker::pipeline::timeline::Item {
+            id: format!("overlay-{}", Uuid::new_v4()),
+            track_id: "o1".into(),
+            start_us: 200_000,
+            duration_us: 1_500_000.min(doc.duration_us.max(200_000)),
+            asset_id: None,
+            source_in_us: 0,
+            source_out_us: 1_500_000.min(doc.duration_us.max(200_000)),
+            speed: 1.0,
+            volume: 0.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            opacity: 1.0,
+            transform: novaclip_worker::pipeline::timeline::Transform::default(),
+            keyframes: Vec::new(),
+            transition_in: None,
+            linked_group: None,
+            flags: novaclip_worker::pipeline::timeline::ItemFlags {
+                ai_generated: true,
+                user_modified: false,
+            },
+            text: Some(sym.into()),
+            style: Some(json!({ "role": "sticker", "mood": mood })),
+        },
+    });
+    crate::routes::timeline::apply_and_persist_timeline_ops(
+        state,
+        clip_id,
+        Some(doc.revision),
+        &format!("Add overlay ({})", mood),
+        ops,
     )
-    .bind(&new_id)
-    .bind(task_id.to_string())
-    .bind(99)
-    .bind(&merged_name)
-    .bind(merged_path.to_string_lossy().to_string())
-    .bind("00:00")
-    .bind(format!("{:.0}", total_dur))
-    .bind(total_dur)
-    .bind(80)
-    .bind(20)
-    .bind(20)
-    .bind(20)
-    .bind(20)
-    .bind("Merged highlight")
-    .bind("Merged via AI Edit")
-    .execute(&state.db)
-    .await?;
-    Ok(new_id)
+    .await
+    .map_err(|e| anyhow::anyhow!("{:?}", e.1 .0))?;
+    Ok(())
 }

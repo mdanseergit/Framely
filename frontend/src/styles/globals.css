@@ -205,3 +205,13 @@ a { color: inherit; text-decoration: none; }
   .fr-editor-desktop-panel { display: block; }
 }
 @media (max-width: 768px) { .clips-grid { grid-template-columns: 1fr; } .fr-container, .container { padding: 0 var(--fr-space-2); } }
+@media (max-width: 1023px) {
+  .fr-editor-stage {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .fr-editor-stage > aside {
+    border-left: none !important;
+    border-right: none !important;
+    border-bottom: var(--fr-border);
+  }
+}

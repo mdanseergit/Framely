@@ -1,25 +1,27 @@
-# Clip Quality Evaluation (`docs/CLIP_QUALITY.md` — Step N6)
+# Clip Quality Evaluation (`docs/CLIP_QUALITY.md` — Step N6 & WP3a Re-Baseline)
 
-**Date:** 2026-12-05  
-**Method:** Independent post-render evaluation (`framely eval-clips`): extracts audio from every finished `1080x1920` MP4 clip (54 clips across 9 real public YouTube videos), re-transcribes the rendered audio from scratch using local `faster-whisper (base)` + FFmpeg `silencedetect`, and grades the actual rendered speech rather than input YouTube captions.
+**Date:** 2026-12-09 *(N6 initial: 2026-12-05; WP3a fixed-evaluator re-baseline: 2026-12-09)*  
+**Frozen Evaluator (`wp3a-fixed-v2`):** Commit **`820d5c0c4967269bf2b579beb86a86060d5527c2`** (local tag `eval/wp3a-fixed-v2`). Frozen on `2026-12-09`: any future change to evaluator semantics in `text_boundary.rs` or `framely.rs::eval_single_clip_mp4` requires justification from human review labels (`tests/eval/human_labels.json`) or a newly documented failing unit test, a new `evaluator_version`, and a complete re-run of all baselines.  
+**Method:** Independent post-render evaluation (`framely eval-clips`): extracts audio from every finished `1080x1920` MP4 clip (54 clips across 9 real public YouTube videos), re-transcribes the rendered audio from scratch using local `faster-whisper (base)` + FFmpeg `silencedetect`, and grades the actual rendered speech using the shared language-aware validator (`text_boundary.rs`: silence never overrides trailing non-terminal tokens, and unpunctuated ends require syntactic completeness + real pause).
 
-## 1. Four-Mode Comparison Matrix
+## 1. Comparison Matrix (Including Fixed-Evaluator Re-Baseline Before Selector Fixes)
 
 | Pipeline / Selector Mode | Clips | Clean Sentence Start | Clean Sentence End / Pause | Hook Present | Weak Hook Rate | Payoff Present | Sponsor / Housekeeping Overlaps | Avg Score |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **OLD Zero-Key** (N1, cue striding) | 30 | 6.7% | 6.7% | 30.0% | 70.0% | 3.3% | 0 (base 5) | ~83 |
 | **OLD LLM** (N1, raw `[MM:SS]` chunks) | 30 | 6.7% | 16.7% | 16.7% | 83.3% | 10.0% | 0 (base 5) | ~84 |
-| **NEW Zero-Key** (StoryBlueprint + Whisper Refine, 9 fixtures) | **54** | **88.9%** | **87%** | **100%** | **11.1%** | **87%** | **0** | **89.3** |
+| **Original N6 Baseline** *(optimistic evaluator; superseded)* | **54** | **88.9%** | **87%** | **100%** | **11.1%** | **87%** | **0** | **89.3** |
+| **Fixed-Evaluator Baseline (WP3a 2a, before selector fixes)** | **54** | **87.0%** (47/54) | **77.8%** (42/54) | **100.0%** (54/54) | **22.2%** (12/54) | **77.8%** (42/54) | **0** | **89.3** |
 | **NEW Agent-Brain** (MCP `story_prepare/commit`) | Verified live (S1..S5) | Enforces `S1..Sn` & rejects `starts_dangling` (guard ok) | Enforces `ends_incomplete=false` | Required by rubric | Rejects fatal `weak_hook` | Critic-committed (ok) | Excluded by `VideoDigest` (0 zones) | 91 |
 
-### Target Check (Honest Assessment)
-- **Sentence-aligned starts (Target >= 98%):** Measured **88.9%** (48/54) — **BELOW 98%** (+82.2 pp over OLD 6.7%; 6 starts still triggered Whisper `starts_dangling`, mainly conversational *"And..."* / *"that..."* / *"They..."* continuations in rapid interviews/panels).
-- **Sentence-aligned ends or clean pause (Target >= 98%):** Measured **87%** (47/54) — **BELOW 98%** (+80.3 pp over OLD 6.7%; 5 of the 7 end misses occurred in a single noisy Kolkata street vlog `qVoXtlu7nS4` where ambient noise masked pauses and `faster-whisper-base` omitted trailing terminal periods).
-- **Hook present (Target >= 95%):** Measured **100%** — **MET**.
-- **Weak-hook rate (Target < 15%):** Measured **11.1%** — **MET** (down from 70.0% OLD Zero-Key / 83.3% OLD LLM).
-- **Payoff present (Target >= 90%):** Measured **87%** — **3.0 pp BELOW 90%** (tracks directly with `sentence_end_pct`; 5/9 videos hit **6/6 = 100%** across every metric).
-- **Sponsor fixture leaks (Target 0):** Measured **0** across 6 clips from `sjuisARFWn8` — **MET**.
-- **Duplicate pairs:** **0** — **MET**.
+### Fixed-Evaluator Re-Baseline Check (Target Assessment Before WP3a Selector Fixes)
+Measured by running `framely eval-clips --from-json docs/measurements/clip_quality.json` (`evaluator_version: wp3a-fixed-v2`) into [`docs/measurements/clip_quality_rebaseline.json`](measurements/clip_quality_rebaseline.json):
+- **Sentence-aligned starts (Target >= 98%):** **`87.0%`** (`47/54`, down from optimistic `88.9%` after adding multilingual non-English dangling starts such as Spanish `"Y os digo..."`) — **BELOW 98%**.
+- **Sentence-aligned ends or clean pause (Target >= 98%):** **`77.8%`** (`42/54`, down `-9.2 pp` from optimistic `87%` after fixing the `tail_pause` override so `"slight deviation from"`, trailing ellipsis `"telling us..."` / `"Uh..."`, `"come on"`, and unpunctuated `"2.07"` fail honestly) — **BELOW 98%**.
+- **Hook present (Target >= 95%):** **`100.0%`** (`54/54`) — **MET**.
+- **Weak-hook rate (Target < 15%):** **`22.2%`** (`12/54`, up from optimistic `11.1%` after flagging hooks ending on non-terminal prepositions/conjunctions/fragments such as `"that we"`, `"en"`, `"actually"`) — **ABOVE 15% TARGET**.
+- **Payoff present (Target >= 90%):** **`77.8%`** (`42/54`, down from optimistic `87%` alongside stricter end completeness) — **BELOW 90%**.
+- **Sponsor fixture leaks (Target 0):** **`0`** across 6 clips from `sjuisARFWn8` — **MET**; **Duplicate pairs:** **`0`** — **MET**.
 
 ## 2. Three OLD vs NEW Comparisons From the Same Videos
 

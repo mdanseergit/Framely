@@ -1,12 +1,16 @@
+use crate::routes::media_bin::data_root_for_temp;
 use crate::state::AppState;
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::{header, HeaderMap, StatusCode},
-    routing::{get, head, patch, post},
+    routing::{get, head, post},
     Json, Router,
 };
 use futures::StreamExt;
+use novaclip_worker::pipeline::media_ingest::{
+    quarantine_file, sanitize_display_filename, sniff_and_validate_upload,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -20,7 +24,9 @@ pub fn media_router() -> Router<AppState> {
         .route("/api/v1/uploads", post(create_resumable_upload))
         .route(
             "/api/v1/uploads/{id}",
-            head(head_resumable_upload).patch(patch_resumable_upload),
+            head(head_resumable_upload)
+                .patch(patch_resumable_upload)
+                .delete(cancel_resumable_upload),
         )
         .layer(DefaultBodyLimit::max(5 * 1024 * 1024 * 1024))
 }
@@ -96,7 +102,17 @@ async fn upload_video(
         )
     })? {
         if field.name().unwrap_or("") == "video" {
-            let filename = field.file_name().unwrap_or("upload.mp4").to_string();
+            let raw_filename = field.file_name().unwrap_or("upload.mp4").to_string();
+            let filename = sanitize_display_filename(&raw_filename).map_err(|e| {
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "error": format!("Unsafe filename rejected: {}", e),
+                        "code": "unsafe_filename",
+                        "quarantined": true
+                    })),
+                )
+            })?;
             let ext = std::path::Path::new(&filename)
                 .extension()
                 .and_then(|e| e.to_str())
@@ -143,10 +159,26 @@ async fn upload_video(
                 })?;
             }
             file.flush().await.ok();
+            drop(file);
+
+            if let Err(e) = sniff_and_validate_upload(std::path::Path::new(&path), &filename).await
+            {
+                let quarantine_dir = data_root_for_temp(&state.config.temp_dir).join("quarantine");
+                quarantine_file(std::path::Path::new(&path), &quarantine_dir, &e.to_string()).await;
+                return Err((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "error": format!("Upload failed security check: {}", e),
+                        "code": "validation_failed",
+                        "quarantined": true
+                    })),
+                ));
+            }
 
             return Ok(Json(json!({
                 "message": "Video uploaded",
                 "bytes": total_written,
+                "filename": filename,
                 "video_path": format!("upload://{}", unique_name)
             })));
         }
@@ -183,22 +215,34 @@ async fn create_resumable_upload(
             ),
         ));
     }
+    let clean_name = sanitize_display_filename(&req.filename).map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": format!("Unsafe filename rejected: {}", e), "code": "unsafe_filename"})),
+        )
+    })?;
+    let ext = std::path::Path::new(&clean_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let allowed_exts = [
+        "mp4", "mov", "mkv", "webm", "avi", "m4v", "mp3", "wav", "m4a", "aac", "ogg", "flac",
+        "png", "jpg", "jpeg", "webp", "gif", "ttf", "otf", "woff2", "srt", "vtt", "ass",
+    ];
+    if !allowed_exts.contains(&ext.as_str()) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(
+                json!({"error": format!("Unsupported or unsafe file extension '.{}'", ext), "code": "unsupported_extension"}),
+            ),
+        ));
+    }
+
     let uploads_dir = format!("{}/uploads", state.config.temp_dir);
     tokio::fs::create_dir_all(&uploads_dir).await.ok();
 
     let id = uuid::Uuid::new_v4().to_string();
-    let ext = std::path::Path::new(&req.filename)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("mp4")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>();
-    let ext = if ext.is_empty() {
-        "mp4".to_string()
-    } else {
-        ext
-    };
     let stored_name = format!("{}.{}", id, ext);
     let data_path = format!("{}/{}", uploads_dir, stored_name);
     let meta_path = format!("{}/{}.meta.json", uploads_dir, id);
@@ -210,7 +254,7 @@ async fn create_resumable_upload(
         )
     })?;
     let meta = UploadMeta {
-        filename: req.filename,
+        filename: clean_name,
         stored_name: stored_name.clone(),
         total_bytes: req.total_bytes,
     };
@@ -356,6 +400,31 @@ async fn patch_resumable_upload(
         "offset": written,
         "total_bytes": meta.total_bytes,
         "completed": completed,
+        "filename": meta.filename,
         "video_path": format!("upload://{}", meta.stored_name)
     })))
+}
+
+async fn cancel_resumable_upload(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let safe_id: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    if safe_id.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let uploads_dir = format!("{}/uploads", state.config.temp_dir);
+    let meta_path = format!("{}/{}.meta.json", uploads_dir, safe_id);
+    if let Ok(raw) = tokio::fs::read(&meta_path).await {
+        if let Ok(meta) = serde_json::from_slice::<UploadMeta>(&raw) {
+            tokio::fs::remove_file(format!("{}/{}", uploads_dir, meta.stored_name))
+                .await
+                .ok();
+        }
+        tokio::fs::remove_file(&meta_path).await.ok();
+    }
+    Ok(Json(json!({ "cancelled": true })))
 }

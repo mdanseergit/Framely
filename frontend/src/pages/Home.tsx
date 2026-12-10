@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle, ArrowRight, ChevronDown, ChevronUp, Upload } from "lucide-react";
+import { AlertCircle, ArrowRight, ChevronDown, ChevronUp, Upload, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, type IngestErrorPayload, type ProbeResult } from "@/lib/api";
-import { Badge, Button, Card, EmptyState, ProgressBar, Skeleton, Tabs } from "@/ui";
+import { api, type IngestErrorPayload, type MediaAssetRecord, type ProbeResult } from "@/lib/api";
+import { Badge, Button, Card, EmptyState, Modal, ProgressBar, Skeleton, Tabs } from "@/ui";
 import { SetupModal, type SetupConfig } from "@/components/SetupModal";
 
 type HomeMode = "clipping" | "moments" | "game" | "summarize";
@@ -53,7 +53,16 @@ export default function Home() {
   const [showErrorDetails, setShowErrorDetails] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [uploadEta, setUploadEta] = useState<number | null>(null);
+  const [uploadingLabel, setUploadingLabel] = useState<string>("Uploading footage");
+  const [rightsModalOpen, setRightsModalOpen] = useState(false);
+  const [uploadChoiceOpen, setUploadChoiceOpen] = useState(false);
+  const [rightsAccepted, setRightsAccepted] = useState<boolean>(
+    () => localStorage.getItem("framely_rights_accepted") === "1"
+  );
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
   const [setupOpen, setSetupOpen] = useState(false);
@@ -86,6 +95,13 @@ export default function Home() {
         setIngestError(e.ingestError);
       } else {
         setProbe(null);
+        setIngestError({
+          code: "probe_failed",
+          message: e.message || "Could not probe link — check that the Framely backend is running.",
+          action_label: "Upload the file instead",
+          action_type: "upload",
+          details: e.message || "Request failed",
+        });
       }
     } finally {
       setProbing(false);
@@ -117,37 +133,101 @@ export default function Home() {
     await runProbe(trimmed);
   };
 
-  const handleFileChosen = (file: File) => {
-    setSelectedFile(file);
+  const handleFilesChosen = (files: File[]) => {
+    if (files.length === 0) return;
+    setSelectedFiles(files);
+    setSelectedFile(files[0]);
     setProbe(null);
     setIngestError(null);
-    setSetupOpen(true);
+    if (!rightsAccepted) {
+      setRightsModalOpen(true);
+    } else {
+      setUploadChoiceOpen(true);
+    }
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragActive(false);
-    const f = e.dataTransfer.files[0];
-    if (f) handleFileChosen(f);
+    const list = Array.from(e.dataTransfer.files || []);
+    if (list.length > 0) handleFilesChosen(list);
+  };
+
+  const uploadQueuedFiles = async (files: File[]): Promise<MediaAssetRecord[]> => {
+    const projectTempId = `pending-${Date.now()}`;
+    const ctrl = new AbortController();
+    uploadAbortRef.current = ctrl;
+    const assets: MediaAssetRecord[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      setUploadingLabel(
+        files.length > 1 ? `Uploading ${i + 1}/${files.length}: ${f.name}` : `Uploading ${f.name}`
+      );
+      setUploadPct(0);
+      setUploadEta(null);
+      const res = await api.uploadProjectAsset(projectTempId, f, {
+        rightsConfirmed: true,
+        signal: ctrl.signal,
+        onProgress: (pct, eta) => {
+          setUploadPct(pct);
+          setUploadEta(eta ?? null);
+        },
+      });
+      assets.push(res.asset);
+    }
+    return assets;
+  };
+
+  const handleJustEditUpload = async () => {
+    const files = selectedFiles.length > 0 ? selectedFiles : selectedFile ? [selectedFile] : [];
+    if (files.length === 0 || submitting) return;
+    setUploadChoiceOpen(false);
+    setSubmitting(true);
+    try {
+      const assets = await uploadQueuedFiles(files);
+      const primary = assets[0];
+      const task = await api.createTask({
+        url: `asset://${primary.id}`,
+        source_title: primary.display_name,
+        processing_mode: "just_edit",
+        aspect_ratio: "9:16",
+        num_clips: 1,
+        caption_template: "default",
+        add_subtitles: true,
+        quality_mode: "fast",
+        asset_ids: assets.map((a) => a.id),
+      });
+      navigate(`/task/${task.task_id}`);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Could not prepare video timeline");
+      }
+    } finally {
+      uploadAbortRef.current = null;
+      setSubmitting(false);
+      setUploadPct(null);
+      setUploadEta(null);
+    }
   };
 
   const handleGenerate = async (cfg: SetupConfig) => {
     if (submitting) return;
     setSubmitting(true);
     try {
+      const files = selectedFiles.length > 0 ? selectedFiles : selectedFile ? [selectedFile] : [];
       let sourceUrl = linkInput.trim();
       let sourceTitle = probe?.title || sourceUrl;
+      let uploadedAssets: MediaAssetRecord[] = [];
 
-      if (selectedFile) {
-        setUploadPct(0);
-        const up = await api.uploadVideo(selectedFile, (pct) => setUploadPct(pct));
-        sourceUrl = up.video_path;
-        sourceTitle = selectedFile.name;
+      if (files.length > 0) {
+        uploadedAssets = await uploadQueuedFiles(files);
+        sourceUrl = `asset://${uploadedAssets[0].id}`;
+        sourceTitle = uploadedAssets[0].display_name;
       }
 
-      const task = await api.createTask({
-        url: sourceUrl,
-        source_title: sourceTitle,
+      const commonPayload = {
         aspect_ratio: cfg.aspectRatio,
         num_clips: cfg.numClips,
         caption_template: cfg.captionTemplate,
@@ -162,15 +242,43 @@ export default function Home() {
         filtered_words: cfg.keywords
           ? cfg.keywords.split(",").map((k) => k.trim()).filter(Boolean)
           : [],
+      };
+
+      const task = await api.createTask({
+        ...commonPayload,
+        url: sourceUrl,
+        source_title: sourceTitle,
+        asset_ids: uploadedAssets.map((a) => a.id),
       });
+
+      // Multi-source clipping: kick off per-source jobs linked to the shared Media Bin assets
+      if (uploadedAssets.length > 1) {
+        const extras = uploadedAssets.slice(1).filter((a) => a.kind === "video" || a.kind === "audio");
+        await Promise.all(
+          extras.map((extra) =>
+            api.createTask({
+              ...commonPayload,
+              url: `asset://${extra.id}`,
+              source_title: extra.display_name,
+              asset_ids: uploadedAssets.map((a) => a.id),
+            })
+          )
+        );
+      }
 
       setSetupOpen(false);
       navigate(`/task/${task.task_id}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not start clipping job");
+      if (err instanceof DOMException && err.name === "AbortError") {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Could not start clipping job");
+      }
     } finally {
+      uploadAbortRef.current = null;
       setSubmitting(false);
       setUploadPct(null);
+      setUploadEta(null);
     }
   };
 
@@ -242,27 +350,38 @@ export default function Home() {
           <input
             ref={fileInputRef}
             type="file"
-            accept="video/*,audio/*"
+            multiple
+            accept="video/*,audio/*,image/*,.mov,.mkv,.webm,.avi,.ttf,.otf,.woff2,.srt,.vtt,.ass"
             hidden
             onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleFileChosen(f);
+              const list = Array.from(e.target.files || []);
+              if (list.length > 0) handleFilesChosen(list);
+              e.target.value = "";
             }}
           />
           <span style={{ fontWeight: 600, color: "var(--fr-ink-muted)" }}>or</span>
           <Button variant="secondary" onClick={() => fileInputRef.current?.click()}>
             <Upload size={18} />
-            <span>Upload a file</span>
+            <span>Upload footage</span>
           </Button>
           <span style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)" }}>
             Works with: {SUPPORTED_LABELS.join(" · ")}
           </span>
         </div>
 
-        {/* Upload progress */}
+        {/* Upload progress + cancel */}
         {uploadPct !== null && (
-          <div style={{ maxWidth: "560px", margin: "0 auto 24px" }}>
-            <ProgressBar percent={uploadPct} label="Uploading video file" />
+          <div style={{ maxWidth: "560px", margin: "0 auto 24px", textAlign: "left" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+              <span style={{ fontWeight: 700, fontSize: "0.9rem" }}>
+                {uploadingLabel}
+                {uploadEta !== null ? ` (~${Math.ceil(uploadEta)}s left)` : ""}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => uploadAbortRef.current?.abort()}>
+                <X size={14} /> Cancel
+              </Button>
+            </div>
+            <ProgressBar percent={uploadPct} label={uploadingLabel} />
           </div>
         )}
 
@@ -461,12 +580,103 @@ export default function Home() {
       <SetupModal
         open={setupOpen}
         onClose={() => setSetupOpen(false)}
-        sourceLabel={selectedFile ? selectedFile.name : linkInput.trim()}
+        sourceLabel={
+          selectedFiles.length > 1
+            ? `${selectedFiles[0].name} + ${selectedFiles.length - 1} more`
+            : selectedFile
+              ? selectedFile.name
+              : linkInput.trim()
+        }
         probe={probe}
         probing={probing}
         submitting={submitting}
         onGenerate={handleGenerate}
       />
+
+      {/* First-upload Rights Notice */}
+      <Modal
+        open={rightsModalOpen}
+        onClose={() => {
+          setRightsModalOpen(false);
+          setSelectedFile(null);
+          setSelectedFiles([]);
+        }}
+        title="Confirm footage rights"
+        maxWidth="480px"
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <p style={{ lineHeight: 1.5 }}>
+            Uploads stay local on your machine. Please confirm that you own or have permission to edit and publish the files you upload.
+          </p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setRightsModalOpen(false);
+                setSelectedFile(null);
+                setSelectedFiles([]);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                localStorage.setItem("framely_rights_accepted", "1");
+                setRightsAccepted(true);
+                setRightsModalOpen(false);
+                api.updateFeatureSettings({ rights_notice_accepted: true }).catch(() => {});
+                setUploadChoiceOpen(true);
+              }}
+            >
+              I confirm &amp; continue
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Choice after uploading footage: Find the best clips vs Just edit this video */}
+      <Modal
+        open={uploadChoiceOpen}
+        onClose={() => setUploadChoiceOpen(false)}
+        title="How should we start with your footage?"
+        maxWidth="520px"
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          <p style={{ color: "var(--fr-ink-muted)" }}>
+            Selected: <strong>{selectedFiles.length > 1 ? `${selectedFiles.length} files` : selectedFile?.name}</strong>
+          </p>
+          <Card padding="sm" style={{ backgroundColor: "var(--fr-cream-2)" }}>
+            <div style={{ fontFamily: "var(--fr-font-heading)", fontWeight: 700, marginBottom: "6px" }}>
+              Find the best clips
+            </div>
+            <p style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)", marginBottom: "12px" }}>
+              AI scores your footage and cuts multiple upload-ready Shorts with captions and hooks.
+            </p>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setUploadChoiceOpen(false);
+                setSetupOpen(true);
+              }}
+            >
+              Find the best clips
+            </Button>
+          </Card>
+
+          <Card padding="sm">
+            <div style={{ fontFamily: "var(--fr-font-heading)", fontWeight: 700, marginBottom: "6px" }}>
+              Just edit this video
+            </div>
+            <p style={{ fontSize: "0.9rem", color: "var(--fr-ink-muted)", marginBottom: "12px" }}>
+              Skip moment selection — keep the full timeline intact with automatic captions ready to edit.
+            </p>
+            <Button variant="secondary" onClick={handleJustEditUpload}>
+              Just edit this video
+            </Button>
+          </Card>
+        </div>
+      </Modal>
     </main>
   );
 }

@@ -16,6 +16,8 @@ import NovaEdit from "./pages/NovaEdit";
 import Repurpose from "./pages/Repurpose";
 import YouTubeStudio from "./pages/YouTubeStudio";
 import DesignSystem from "./pages/DesignSystem";
+const SpikePreview = React.lazy(() => import("./pages/SpikePreview"));
+const TimelineEditor = React.lazy(() => import("./pages/TimelineEditor"));
 import GetStarted from "./pages/GetStarted";
 import Showcases from "./pages/Showcases";
 import Guides from "./pages/Guides";
@@ -48,6 +50,14 @@ function AppRoutes() {
         <Route path="/labs" element={<Labs />} />
         <Route path="/task/:id" element={<TaskPage />} />
         <Route path="/task/:id/edit/:clipId" element={<ClipEditor />} />
+        <Route
+          path="/task/:id/timeline/:clipId"
+          element={
+            <React.Suspense fallback={<div style={{ padding: 24 }}>Loading timeline editor...</div>}>
+              <TimelineEditor />
+            </React.Suspense>
+          }
+        />
         <Route path="/studio" element={<Studio />} />
         <Route path="/novaedit" element={<NovaEdit />} />
         <Route path="/repurpose" element={<Repurpose />} />
@@ -57,6 +67,16 @@ function AppRoutes() {
         <Route path="/guides" element={<Guides />} />
         <Route path="/faq" element={<Faq />} />
         {import.meta.env.DEV && <Route path="/design" element={<DesignSystem />} />}
+        {import.meta.env.DEV && (
+          <Route
+            path="/spike-preview"
+            element={
+              <React.Suspense fallback={<div style={{ padding: 24 }}>Loading preview...</div>}>
+                <SpikePreview />
+              </React.Suspense>
+            }
+          />
+        )}
       </Routes>
       <BrutalistToaster />
     </>

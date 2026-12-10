@@ -61,6 +61,8 @@ pub struct LinkAccessOptions {
     pub max_duration_seconds: i64,
     pub temp_dir: String,
     pub allow_playlist: bool,
+    #[serde(default)]
+    pub skip_probe_in_download: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -947,8 +949,8 @@ impl YtDlpResolver {
             1080
         };
         let format_spec = format!(
-            "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
-            height, height
+            "bestvideo[height<={}][vcodec^=avc1][fps<=30]+bestaudio[ext=m4a]/bestvideo[height<={}][vcodec^=avc1]+bestaudio/bestvideo[height<={}]+bestaudio/best[height<={}]/best",
+            height, height, height, height
         );
 
         let mut args: Vec<String> = vec![
@@ -960,15 +962,15 @@ impl YtDlpResolver {
             output_template,
             "--continue".into(),
             "--retries".into(),
-            "5".into(),
-            "--fragment-retries".into(),
-            "5".into(),
-            "--concurrent-fragments".into(),
             "4".into(),
+            "--fragment-retries".into(),
+            "4".into(),
+            "--concurrent-fragments".into(),
+            "8".into(),
+            "--socket-timeout".into(),
+            "15".into(),
             "--retry-sleep".into(),
-            "http:exp=1:30".into(),
-            "--http-chunk-size".into(),
-            "10M".into(),
+            "http:exp=1:15".into(),
             "--no-warnings".into(),
         ];
         if !opts.allow_playlist {
@@ -1423,26 +1425,28 @@ pub async fn download_link(
     validate_public_url(raw_url).await?;
     check_ffmpeg_present().await?;
 
-    // Check probe limits & disk space best-effort
-    if let Ok(probe) = probe_link(raw_url, opts).await {
-        let max_dur = if opts.max_duration_seconds > 0 {
-            opts.max_duration_seconds
-        } else {
-            DEFAULT_MAX_DURATION_SECS
-        };
-        if let Some(dur) = probe.duration_seconds {
-            if dur as i64 > max_dur {
-                return Err(IngestError {
-                    code: IngestErrorCode::UnsupportedSite,
-                    message: format!(
-                        "Video is {:.0} minutes long, exceeding the configured {} minute limit.",
-                        dur / 60.0,
-                        max_dur / 60
-                    ),
-                    action_label: "Adjust limit or upload file".into(),
-                    action_type: "open_link_access".into(),
-                    details: format!("duration={}s max={}s", dur, max_dur),
-                });
+    // Check probe limits & disk space best-effort (skip duplicate probe when Stage 1 already probed)
+    if !opts.skip_probe_in_download {
+        if let Ok(probe) = probe_link(raw_url, opts).await {
+            let max_dur = if opts.max_duration_seconds > 0 {
+                opts.max_duration_seconds
+            } else {
+                DEFAULT_MAX_DURATION_SECS
+            };
+            if let Some(dur) = probe.duration_seconds {
+                if dur as i64 > max_dur {
+                    return Err(IngestError {
+                        code: IngestErrorCode::UnsupportedSite,
+                        message: format!(
+                            "Video is {:.0} minutes long, exceeding the configured {} minute limit.",
+                            dur / 60.0,
+                            max_dur / 60
+                        ),
+                        action_label: "Adjust limit or upload file".into(),
+                        action_type: "open_link_access".into(),
+                        details: format!("duration={}s max={}s", dur, max_dur),
+                    });
+                }
             }
         }
     }

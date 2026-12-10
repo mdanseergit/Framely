@@ -37,16 +37,6 @@ pub fn tasks_router() -> Router<AppState> {
             "/tasks/{id}/clips/{clip_id}",
             delete(delete_clip).patch(trim_clip),
         )
-        .route("/tasks/{id}/clips/{clip_id}/split", post(split_clip))
-        .route(
-            "/tasks/{id}/clips/{clip_id}/regenerate",
-            post(regenerate_clip),
-        )
-        .route(
-            "/tasks/{id}/clips/{clip_id}/captions",
-            patch(update_captions),
-        )
-        .route("/tasks/{id}/clips/merge", post(merge_clips))
         .route("/tasks/{id}/watermark", post(upload_watermark))
         .route(
             "/tasks/{id}/transcript/upload",
@@ -381,6 +371,7 @@ struct CreateTaskRequest {
     quality_mode: Option<String>,
     template_id: Option<String>,
     intensity: Option<String>,
+    asset_ids: Option<Vec<String>>,
 }
 
 fn validate_aspect_ratio(ar: &str) -> &str {
@@ -424,7 +415,7 @@ async fn create_task(
         "repurpose"
     } else if url.contains("youtube.com") || url.contains("youtu.be") {
         "youtube"
-    } else if url.starts_with("upload://") {
+    } else if url.starts_with("upload://") || url.starts_with("asset://") {
         "upload"
     } else {
         "video_url"
@@ -592,6 +583,29 @@ async fn create_task(
         tracing::error!("Create task SQL error: {}", e);
         (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))
     })?;
+
+    let extra_assets = req.asset_ids.clone().unwrap_or_default();
+    for (idx, aid) in extra_assets.iter().enumerate() {
+        sqlx::query(
+            "INSERT OR IGNORE INTO project_sources (project_id, asset_id, sort_order) VALUES (?, ?, ?)",
+        )
+        .bind(task_id.to_string())
+        .bind(aid)
+        .bind(idx as i64)
+        .execute(&state.db)
+        .await
+        .ok();
+    }
+    if let Some(primary_aid) = url.strip_prefix("asset://") {
+        sqlx::query(
+            "INSERT OR IGNORE INTO project_sources (project_id, asset_id, sort_order) VALUES (?, ?, 0)",
+        )
+        .bind(task_id.to_string())
+        .bind(primary_aid)
+        .execute(&state.db)
+        .await
+        .ok();
+    }
 
     // Push to in-process job queue (replaces Redis LPUSH)
     state.job_tx.send(task_id).await.map_err(|_| {
@@ -1796,10 +1810,11 @@ async fn trim_clip(
     Path((task_id, clip_id)): Path<(Uuid, Uuid)>,
     Json(req): Json<TrimRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let cid = clip_id.to_string();
     let clip = sqlx::query_as::<_, novaclip_db::GeneratedClip>(
         "SELECT * FROM generated_clips WHERE id = ? AND task_id = ?",
     )
-    .bind(clip_id.to_string())
+    .bind(&cid)
     .bind(task_id.to_string())
     .fetch_optional(&state.db)
     .await
@@ -1818,123 +1833,49 @@ async fn trim_clip(
 
     let start_offset = req.start_offset.unwrap_or(0.0).max(0.0);
     let end_offset = req.end_offset.unwrap_or(0.0).max(0.0);
-    let input = std::path::Path::new(&clip.file_path);
-    let output_dir = input.parent().unwrap_or(std::path::Path::new("."));
-    let output_name = format!(
-        "trim_{}.mp4",
-        uuid::Uuid::new_v4().to_string().replace("-", "")
-    );
-    let output_path = output_dir.join(&output_name);
-
     let duration = clip.duration - start_offset - end_offset;
-    if duration <= 0.0 {
+    if duration <= 0.1 {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "Trim would produce empty clip"})),
         ));
     }
 
-    let status = tokio::process::Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-ss",
-            &start_offset.to_string(),
-            "-i",
-            &clip.file_path,
-            "-t",
-            &duration.to_string(),
-            "-c:v",
-            "libx264",
-            "-crf",
-            "18",
-            "-preset",
-            "fast",
-            "-c:a",
-            "aac",
-            output_path.to_str().unwrap(),
-        ])
-        .status()
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-        })?;
-
-    if !status.success() {
-        return Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": "FFmpeg trim failed"})),
-        ));
+    let (doc, _) = crate::routes::timeline::load_or_derive_timeline(&state, &cid).await?;
+    let mut ops = Vec::new();
+    let start_us_delta = (start_offset * 1_000_000.0).round() as i64;
+    let new_dur_us = (duration * 1_000_000.0).round() as i64;
+    for tr in &doc.tracks {
+        if let Some(first_item) = tr.items.first() {
+            if tr.id == "v1" || tr.id == "a1" {
+                ops.push(novaclip_worker::pipeline::timeline::TimelineOp::TrimItem {
+                    item_id: first_item.id.clone(),
+                    new_start_us: 0,
+                    new_duration_us: new_dur_us,
+                    new_source_in_us: first_item.source_in_us + start_us_delta,
+                    new_source_out_us: first_item.source_in_us + start_us_delta + new_dur_us,
+                    sync_captions: tr.id == "v1",
+                    mark_user_modified: Some(true),
+                });
+            }
+        }
     }
 
-    sqlx::query(
-        "UPDATE generated_clips SET file_path = ?, filename = ?, duration = ?, updated_at = datetime('now') WHERE id = ?"
+    let (updated_doc, _) = crate::routes::timeline::apply_and_persist_timeline_ops(
+        &state,
+        &cid,
+        Some(doc.revision),
+        "Trim clip (non-destructive)",
+        ops,
     )
-    .bind(output_path.to_str().unwrap())
-    .bind(&output_name)
-    .bind(duration)
-    .bind(clip_id.to_string())
-    .execute(&state.db)
-    .await
-    .ok();
+    .await?;
 
-    Ok(Json(
-        json!({"message": "Clip trimmed", "duration": duration}),
-    ))
-}
-
-#[derive(Deserialize)]
-struct SplitRequest {
-    split_time: f64,
-}
-
-async fn split_clip(
-    State(_state): State<AppState>,
-    Path((_task_id, _clip_id)): Path<(Uuid, Uuid)>,
-    Json(req): Json<SplitRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    Ok(Json(
-        json!({"message": "Split queued", "split_time": req.split_time}),
-    ))
-}
-
-async fn regenerate_clip(
-    State(_state): State<AppState>,
-    Path((_task_id, _clip_id)): Path<(Uuid, Uuid)>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    Ok(Json(json!({"message": "Regenerate queued"})))
-}
-
-#[derive(Deserialize)]
-struct CaptionsRequest {
-    caption_text: Option<String>,
-    position: Option<String>,
-    highlight_words: Option<Vec<String>>,
-}
-
-async fn update_captions(
-    State(_state): State<AppState>,
-    Path((_task_id, _clip_id)): Path<(Uuid, Uuid)>,
-    Json(_req): Json<CaptionsRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    Ok(Json(json!({"message": "Captions updated"})))
-}
-
-#[derive(Deserialize)]
-struct MergeRequest {
-    clip_ids: Vec<Uuid>,
-}
-
-async fn merge_clips(
-    State(_state): State<AppState>,
-    Path(_task_id): Path<Uuid>,
-    Json(req): Json<MergeRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    Ok(Json(
-        json!({"message": "Merge queued", "clip_ids": req.clip_ids}),
-    ))
+    Ok(Json(json!({
+        "message": "Clip trimmed in timeline",
+        "duration": duration,
+        "revision": updated_doc.revision,
+        "timeline": updated_doc
+    })))
 }
 
 struct ZipEntryMeta {

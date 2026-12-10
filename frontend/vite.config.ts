@@ -5,6 +5,13 @@ import path from "path";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  optimizeDeps: {
+    include: ["throughput", "abslink", "abslink/w3c", "lfa-ponyfill", "rvfc-polyfill"],
+    exclude: ["jassub"],
+  },
+  worker: {
+    format: "es",
+  },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
   },

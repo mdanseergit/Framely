@@ -63,7 +63,53 @@ pub async fn measure_loudness_lufs(clip_path: &Path) -> Option<f64> {
     json["input_i"].as_str()?.trim().parse::<f64>().ok()
 }
 
+/// Measure black frames, freeze frames, and integrated loudness (LUFS) in one single-pass FFmpeg run.
+async fn analyze_black_freeze_and_loudness(clip_path: &Path) -> ((usize, usize), Option<f64>) {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        tokio::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "2",
+                "-i",
+                clip_path.to_str().unwrap_or_default(),
+                "-vf",
+                "blackdetect=d=0.5:pix_th=0.10,freezedetect=n=0.003:d=1.5",
+                "-af",
+                "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output(),
+    )
+    .await;
+
+    let mut black = 0usize;
+    let mut freeze = 0usize;
+    let mut lufs = None;
+    if let Ok(Ok(o)) = out {
+        let s = String::from_utf8_lossy(&o.stderr);
+        black = s.matches("black_start:").count();
+        freeze = s.matches("freeze_start:").count();
+        if let (Some(sb), Some(eb)) = (s.rfind('{'), s.rfind('}')) {
+            if eb > sb {
+                if let Ok(v) = serde_json::from_str::<Value>(&s[sb..=eb]) {
+                    lufs = v["input_i"]
+                        .as_str()
+                        .and_then(|x| x.trim().parse::<f64>().ok());
+                }
+            }
+        }
+    }
+    ((black, freeze), lufs)
+}
+
 /// Check black frames and freeze frames on the rendered clip.
+#[allow(dead_code)]
 async fn detect_black_and_freeze(clip_path: &Path) -> (usize, usize) {
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(20),
@@ -120,7 +166,7 @@ async fn check_remux_ok(clip_path: &Path) -> bool {
     .unwrap_or(false)
 }
 
-/// Generate 4 frame thumbnails (15%, 40%, 65%, 85%) for agent `review_clip` inspection.
+/// Generate 4 frame thumbnails (15%, 40%, 65%, 85%) concurrently for agent `review_clip` inspection.
 pub async fn extract_review_thumbnails(
     clip_path: &Path,
     duration: f64,
@@ -130,13 +176,14 @@ pub async fn extract_review_thumbnails(
     let _ = tokio::fs::create_dir_all(out_dir).await;
     let dur = duration.max(1.0);
     let fracs = [0.15, 0.40, 0.65, 0.85];
-    let mut paths = Vec::new();
-    for (idx, f) in fracs.iter().enumerate() {
+    let futs = fracs.iter().enumerate().map(|(idx, f)| async move {
         let ts = (dur * f).min((dur - 0.1).max(0.0));
         let thumb_path = out_dir.join(format!("{}_qa_{}.jpg", clip_id, idx + 1));
         let ok = tokio::process::Command::new("ffmpeg")
             .args([
                 "-y",
+                "-threads",
+                "1",
                 "-ss",
                 &format!("{:.2}", ts),
                 "-i",
@@ -153,14 +200,19 @@ pub async fn extract_review_thumbnails(
             .unwrap_or(false);
         if ok && thumb_path.exists() {
             let abs = std::fs::canonicalize(&thumb_path).unwrap_or_else(|_| thumb_path.clone());
-            let clean = abs
-                .to_string_lossy()
-                .trim_start_matches("\\\\?\\")
-                .to_string();
-            paths.push(clean);
+            return Some(
+                abs.to_string_lossy()
+                    .trim_start_matches("\\\\?\\")
+                    .to_string(),
+            );
         }
-    }
-    paths
+        None
+    });
+    futures::future::join_all(futs)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Check SRT/caption strings for excessive line length / off-screen overflow risks at 1080x1920.
@@ -246,11 +298,12 @@ pub async fn run_clip_qa_gate(
         })
         .unwrap_or(0.0);
 
-    let (black_events, freeze_events) = detect_black_and_freeze(clip_path).await;
-    let loudness_lufs = measure_loudness_lufs(clip_path).await;
-    let remux_ok = check_remux_ok(clip_path).await;
+    let (((black_events, freeze_events), loudness_lufs), remux_ok, thumbnails) = tokio::join!(
+        analyze_black_freeze_and_loudness(clip_path),
+        check_remux_ok(clip_path),
+        extract_review_thumbnails(clip_path, dur, thumb_dir, clip_id),
+    );
     let cap_warns = check_caption_overflow(srt_text);
-    let thumbnails = extract_review_thumbnails(clip_path, dur, thumb_dir, clip_id).await;
 
     let dur_ok = if planned_duration > 0.0 {
         (dur - planned_duration).abs() <= 0.35

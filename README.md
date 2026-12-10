@@ -25,9 +25,10 @@ Framely turns long videos (talks, lectures, podcasts, VODs, local uploads up to 
 |---|---|---|
 | Core clipping pipeline (`download` → `transcribe` → `story` → `shorts_render`) | **Beta** | Tested locally on Windows GNU (`rustc 1.100.1`), Python + `faster-whisper 1.2.1`, FFmpeg `8.1.2` |
 | Web UI (`React 19` + `Vite 6` + `Tailwind 4`) | **Beta** | Lint, TypeScript (`tsc -b`), and production bundle verified in `frontend/` |
+| Timeline Editor (`Canvas + Web Audio + JASSUB` shell, behind `timeline_editor` flag) | **Beta** | Preview compositor, multi-track virtualized timeline, Playwright Chrome/Firefox E2E & axe checks passing ([TIMELINE_EDITOR.md](docs/TIMELINE_EDITOR.md)) |
 | MCP server (`/open/mcp` + stdio, **54 tools**) & OAuth 2.1/PKCE | **Beta** | Contract-verified in [tests/mcp/run_step_e_tests.mjs](tests/mcp/run_step_e_tests.mjs) |
 | Agent installer (`packages/framely-agents`, **13 clients**) | **Unverified** (host GUIs) | Schema-checked against docs (`2026-12-02`) + unit-tested; **not on npm yet** |
-| Docker Compose full stack (`:3000`, `:8000`) | **Unverified** locally | Dockerfile & Compose defined; live Compose verification runs in Ubuntu CI |
+| Docker Compose full stack (`:3000`, `:8000`) | **CI Verified** *(local Windows unverified)* | Full Compose build & Quick Start smoke clip passed in [`readme-quickstart` (`2026-12-09`)](https://github.com/mdanseergit/Framely/actions/runs/48266756202/job/148174037083) |
 | Windows MSVC build (`x86_64-pc-windows-msvc`) | **Unverified** locally | Host lacked VS Build Tools (`link.exe`); GNU verified locally, MSVC checked in CI |
 | `Studio`, `Nova Edit`, `Repurpose`, `YouTube Studio`, `AI Shorts` | **Labs** | Experimental routes present in [frontend/src/main.tsx](frontend/src/main.tsx) |
 | `Link-to-Video` (one-click generated video) | **Roadmap** | Planned; not implemented yet |
@@ -151,21 +152,20 @@ cp .env.example .env
 cp backend/.env.example backend/.env
 python -m venv backend/.venv-stt
 # Activate venv, then:
-pip install faster-whisper mediapipe==0.10.14 edge-tts
+pip install faster-whisper "mediapipe>=0.10.15,<0.11" edge-tts
 ```
 
-**3. Run API, Worker, and Frontend dev server (3 terminals):**
+**3. Run API + embedded worker and Frontend dev server (2 terminals, or add dedicated worker):**
 
 ```bash
-# Terminal 1 (API on :8000)
-cd backend && cargo run --bin novaclip-api
+# Terminal 1 (API + embedded worker on :8000; pass --no-default-features unless Vosk C libs are installed)
+cd backend && cargo run --no-default-features --bin novaclip-api
 
-# Terminal 2 (Worker)
-cd backend && cargo run --bin novaclip-worker
-
-# Terminal 3 (Vite UI on :5173, proxies API & MCP to :8000)
+# Terminal 2 (Vite UI on :5173, proxies API & MCP to :8000)
 cd frontend && npm ci && npm run dev
 ```
+
+*(Optional separate worker binary: `cd backend && cargo run --no-default-features --bin novaclip-worker`)*
 
 *Windows note:* The local GNU toolchain (`stable-x86_64-pc-windows-gnu`, `rustc 1.100.1`) compiled and passed tests in `C:\dev\Framely` using `--no-default-features` (unless Vosk native libs are configured via `VOSK_LIB_DIR`). Windows MSVC is checked in CI.
 

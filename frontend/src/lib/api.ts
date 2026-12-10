@@ -1,3 +1,7 @@
+import { extractApiError, parseJsonBody, parseJsonOrThrow, parseXhrJson } from "./safeJson";
+
+export { parseJsonBody, parseJsonOrThrow };
+
 const isTauriRuntime = typeof window !== "undefined" && "__TAURI__" in window;
 export const API_BASE = import.meta.env.VITE_API_URL || (isTauriRuntime ? "http://127.0.0.1:8000" : "");
 
@@ -47,6 +51,47 @@ export interface DoctorReport {
   checks: { name: string; status: string; detail: string; fix?: string | null }[];
 }
 
+export interface MediaAssetRecord {
+  id: string;
+  project_id: string;
+  kind: "video" | "audio" | "image" | "font" | "subtitle";
+  display_name: string;
+  sha256: string;
+  ext: string;
+  mime: string;
+  bytes: number;
+  duration_ms?: number | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  pix_fmt?: string | null;
+  is_vfr: number;
+  is_hdr: number;
+  rotation: number;
+  proxy_path?: string | null;
+  filmstrip_path?: string | null;
+  filmstrip_cols?: number | null;
+  filmstrip_rows?: number | null;
+  waveform_path?: string | null;
+  loudness_lufs?: number | null;
+  font_family?: string | null;
+  font_license?: string | null;
+  status: "normalizing" | "ready" | "quarantined" | "failed";
+  progress: number;
+  error_message?: string | null;
+  rights_confirmed: number;
+  used_in_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FeatureSettings {
+  timeline_editor: boolean;
+  rights_notice_accepted: boolean;
+  cache_budget_bytes: number;
+  cache_used_bytes: number;
+}
+
 export const api = {
   async createTask(payload: object) {
     const geminiKey = localStorage.getItem("novaclip_gemini_key");
@@ -65,20 +110,17 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(fullPayload),
     });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to create task");
   },
 
   async getTask(id: string) {
     const r = await fetch(`${API_BASE}/tasks/${id}`);
-    if (!r.ok) throw new Error("Task not found");
-    return r.json();
+    return parseJsonOrThrow(r, "Task not found");
   },
 
   async listTasks() {
     const r = await fetch(`${API_BASE}/tasks`);
-    if (!r.ok) throw new Error("Failed to fetch tasks");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to fetch tasks");
   },
 
   async deleteTask(id: string) {
@@ -93,8 +135,7 @@ export const api = {
 
   async resumeTask(id: string) {
     const r = await fetch(`${API_BASE}/tasks/${id}/resume`, { method: "POST" });
-    if (!r.ok) throw new Error("Resume failed");
-    return r.json();
+    return parseJsonOrThrow(r, "Resume failed");
   },
 
   async updateTask(id: string, payload: object) {
@@ -103,7 +144,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to update task");
   },
 
   async applySettings(id: string, payload: object) {
@@ -112,7 +153,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to apply settings");
   },
 
   async deleteClip(taskId: string, clipId: string) {
@@ -126,21 +167,52 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ start_offset: startOffset, end_offset: endOffset }),
     });
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to trim clip");
   },
 
-  async uploadVideo(file: File, onProgress?: (pct: number) => void): Promise<{ video_path: string }> {
+  async uploadVideo(
+    file: File,
+    onProgress?: (pct: number, etaSeconds?: number | null) => void,
+    signal?: AbortSignal
+  ): Promise<{ video_path: string; filename?: string; upload_id?: string }> {
     const CHUNK_BYTES = 8 * 1024 * 1024;
+    const startTs = performance.now();
     if (file.size <= CHUNK_BYTES) {
-      return new Promise<{ video_path: string }>((resolve, reject) => {
+      return new Promise<{ video_path: string; filename?: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const fd = new FormData();
         fd.append("video", file);
         xhr.open("POST", `${API_BASE}/media/upload`);
-        if (onProgress) xhr.upload.onprogress = (e) => onProgress((e.loaded / e.total) * 100);
+        if (signal) {
+          if (signal.aborted) {
+            reject(new DOMException("Upload cancelled", "AbortError"));
+            return;
+          }
+          signal.addEventListener("abort", () => {
+            xhr.abort();
+            reject(new DOMException("Upload cancelled", "AbortError"));
+          }, { once: true });
+        }
+        if (onProgress) {
+          xhr.upload.onprogress = (e) => {
+            const pct = e.total > 0 ? (e.loaded / e.total) * 100 : 0;
+            const elapsed = (performance.now() - startTs) / 1000;
+            const eta = elapsed > 0.25 && e.loaded > 0 ? Math.max(0, ((e.total - e.loaded) * elapsed) / e.loaded) : null;
+            onProgress(pct, eta);
+          };
+        }
         xhr.onload = () => {
-          if (xhr.status < 300) resolve(JSON.parse(xhr.responseText));
-          else reject(new Error(JSON.parse(xhr.responseText).error || "Upload failed"));
+          try {
+            const parsed = parseXhrJson<{ video_path: string; filename?: string; error?: string }>(
+              xhr.status,
+              xhr.responseText,
+              "Upload failed"
+            );
+            if (xhr.status < 300) resolve(parsed);
+            else reject(new Error(parsed.error || "Upload failed"));
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error(`Upload failed (${xhr.status})`));
+          }
         };
         xhr.onerror = () => reject(new Error("Upload failed"));
         xhr.send(fd);
@@ -152,47 +224,138 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ filename: file.name, total_bytes: file.size }),
+      signal,
     });
-    if (!initResp.ok) throw new Error((await initResp.json()).error || "Could not start upload");
-    const initData = await initResp.json();
+    const initData = await parseJsonOrThrow<{ upload_id: string; video_path?: string }>(
+      initResp,
+      "Could not start upload"
+    );
     const uploadId: string = initData.upload_id;
     let offset = 0;
 
-    while (offset < file.size) {
-      const end = Math.min(offset + CHUNK_BYTES, file.size);
-      const chunk = file.slice(offset, end);
-      let attempts = 0;
-      while (true) {
-        try {
-          const patchResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "Upload-Offset": String(offset),
-            },
-            body: chunk,
-          });
-          if (patchResp.status === 409) {
-            const headResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, { method: "HEAD" });
-            offset = Number(headResp.headers.get("upload-offset") || offset);
+    try {
+      while (offset < file.size) {
+        if (signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
+        const end = Math.min(offset + CHUNK_BYTES, file.size);
+        const chunk = file.slice(offset, end);
+        let attempts = 0;
+        while (true) {
+          if (signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
+          try {
+            const patchResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, {
+              method: "PATCH",
+              headers: {
+                "Content-Type": "application/octet-stream",
+                "Upload-Offset": String(offset),
+              },
+              body: chunk,
+              signal,
+            });
+            if (patchResp.status === 409) {
+              const headResp = await fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, { method: "HEAD", signal });
+              offset = Number(headResp.headers.get("upload-offset") || offset);
+              break;
+            }
+            const patchData = await parseJsonOrThrow<{
+              offset: number;
+              completed?: boolean;
+              video_path?: string;
+              filename?: string;
+            }>(patchResp, "Chunk upload failed");
+            offset = patchData.offset;
+            const elapsed = (performance.now() - startTs) / 1000;
+            const eta = elapsed > 0.25 && offset > 0 ? Math.max(0, ((file.size - offset) * elapsed) / offset) : null;
+            if (onProgress) onProgress((offset / file.size) * 100, eta);
+            if (patchData.completed) {
+              return { video_path: patchData.video_path ?? "", filename: patchData.filename || file.name, upload_id: uploadId };
+            }
             break;
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") throw err;
+            attempts++;
+            if (attempts >= 3) throw err;
+            await new Promise((r) => setTimeout(r, 800 * attempts));
           }
-          if (!patchResp.ok) throw new Error("Chunk upload failed");
-          const patchData = await patchResp.json();
-          offset = patchData.offset;
-          if (onProgress) onProgress((offset / file.size) * 100);
-          if (patchData.completed) {
-            return { video_path: patchData.video_path };
-          }
-          break;
-        } catch (err) {
-          attempts++;
-          if (attempts >= 3) throw err;
-          await new Promise((r) => setTimeout(r, 800 * attempts));
         }
       }
+      return { video_path: initData.video_path ?? "", filename: file.name, upload_id: uploadId };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        fetch(`${API_BASE}/api/v1/uploads/${uploadId}`, { method: "DELETE" }).catch(() => {});
+      }
+      throw err;
     }
-    return { video_path: initData.video_path };
+  },
+
+  async uploadProjectAsset(
+    projectId: string,
+    file: File,
+    opts?: {
+      rightsConfirmed?: boolean;
+      onProgress?: (pct: number, etaSeconds?: number | null) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<{ asset: MediaAssetRecord }> {
+    const uploaded = await this.uploadVideo(file, opts?.onProgress, opts?.signal);
+    const r = await fetch(`${API_BASE}/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        video_path: uploaded.video_path,
+        filename: file.name,
+        rights_confirmed: Boolean(opts?.rightsConfirmed),
+      }),
+      signal: opts?.signal,
+    });
+    return parseJsonOrThrow<{ asset: MediaAssetRecord }>(r, "Asset registration failed");
+  },
+
+  async listProjectAssets(projectId: string): Promise<{ assets: MediaAssetRecord[] }> {
+    const r = await fetch(`${API_BASE}/api/v1/projects/${encodeURIComponent(projectId)}/assets`);
+    return parseJsonOrThrow<{ assets: MediaAssetRecord[] }>(r, "Failed to load project media bin");
+  },
+
+  async deleteProjectAsset(projectId: string, assetId: string) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: "DELETE" }
+    );
+    return r.ok;
+  },
+
+  assetFileUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/file`;
+  },
+
+  assetProxyUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/proxy`;
+  },
+
+  assetFilmstripUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/filmstrip`;
+  },
+
+  assetWaveformUrl(assetId: string) {
+    return `${API_BASE}/api/v1/assets/${encodeURIComponent(assetId)}/waveform`;
+  },
+
+  async getFeatureSettings(): Promise<FeatureSettings> {
+    const r = await fetch(`${API_BASE}/api/v1/settings/features`);
+    return parseJsonOrThrow<FeatureSettings>(r, "Failed to load feature settings");
+  },
+
+  async updateFeatureSettings(payload: Partial<Pick<FeatureSettings, "timeline_editor" | "rights_notice_accepted" | "cache_budget_bytes">>): Promise<FeatureSettings> {
+    const r = await fetch(`${API_BASE}/api/v1/settings/features`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return parseJsonOrThrow<FeatureSettings>(r, "Failed to save feature settings");
+  },
+
+  async clearCache(): Promise<{ cleared_bytes: number; cache_used_bytes: number }> {
+    const r = await fetch(`${API_BASE}/api/v1/cache/clear`, { method: "POST" });
+    return parseJsonOrThrow<{ cleared_bytes: number; cache_used_bytes: number }>(r, "Failed to clear cache");
   },
 
   clipFileUrl(taskId: string, clipId: string) {
@@ -213,12 +376,12 @@ export const api = {
 
   async getCaptionTemplates() {
     const r = await fetch(`${API_BASE}/media/caption-templates`);
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to load caption templates");
   },
 
   async getBrollStatus() {
     const r = await fetch(`${API_BASE}/media/broll/status`);
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to load B-roll status");
   },
 
   async aiEdit(taskId: string, clipIds: string[], instruction: string) {
@@ -232,8 +395,7 @@ export const api = {
         ...(geminiKey ? { gemini_api_key: geminiKey } : {}),
       }),
     });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    return r.json();
+    return parseJsonOrThrow(r, "AI edit failed");
   },
 
   async translateCaptions(taskId: string, clipId: string, language: string) {
@@ -247,8 +409,7 @@ export const api = {
       method: "POST",
       body: fd,
     });
-    if (!r.ok) throw new Error((await r.json()).error || "Watermark upload failed");
-    return r.json();
+    return parseJsonOrThrow(r, "Watermark upload failed");
   },
 
   async aiPrompt(url: string, instruction: string) {
@@ -258,8 +419,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, instruction, ...(geminiKey ? { gemini_api_key: geminiKey } : {}) }),
     });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    return r.json();
+    return parseJsonOrThrow(r, "AI prompt failed");
   },
 
   async aiChat(url: string, params: object, messages: { role: string; content: string }[]) {
@@ -269,8 +429,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, params, messages, ...(geminiKey ? { gemini_api_key: geminiKey } : {}) }),
     });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    return r.json();
+    return parseJsonOrThrow(r, "AI chat failed");
   },
 
   async approveEditPlan(taskId: string, editPlan?: object) {
@@ -279,8 +438,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(editPlan ? { edit_plan: editPlan } : {}),
     });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to approve edit plan");
   },
 
   async replan(taskId: string, message: string) {
@@ -289,8 +447,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message }),
     });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    return r.json();
+    return parseJsonOrThrow(r, "Replan failed");
   },
 
   async publishVideo(taskId: string, payload: { clip_id?: string; platforms: string[]; title?: string; description?: string }) {
@@ -300,8 +457,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, ...(uploadpostKey ? { uploadpost_key: uploadpostKey } : {}) }),
     });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-    return r.json();
+    return parseJsonOrThrow(r, "Publish failed");
   },
 
   downloadAllUrl(taskId: string, clipIds?: string[]) {
@@ -317,9 +473,9 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, allow_playlist: allowPlaylist }),
     });
-    const body = await r.json();
+    const body = await parseJsonBody(r, "Could not probe link");
     if (!r.ok) {
-      const err = new Error(body?.error?.message || body?.error || "Could not probe link") as Error & {
+      const err = new Error(extractApiError(body, "Could not probe link", r.statusText)) as Error & {
         ingestError?: IngestErrorPayload;
       };
       if (body?.error && typeof body.error === "object") {
@@ -327,13 +483,12 @@ export const api = {
       }
       throw err;
     }
-    return body;
+    return body as ProbeResult;
   },
 
   async getLinkAccess(): Promise<LinkAccessSettings> {
     const r = await fetch(`${API_BASE}/api/v1/settings/link-access`);
-    if (!r.ok) throw new Error("Failed to load link access settings");
-    return r.json();
+    return parseJsonOrThrow<LinkAccessSettings>(r, "Failed to load link access settings");
   },
 
   async updateLinkAccess(payload: Partial<LinkAccessSettings> & { cookies_text?: string }): Promise<LinkAccessSettings> {
@@ -342,31 +497,27 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!r.ok) throw new Error("Failed to save link access settings");
-    return r.json();
+    return parseJsonOrThrow<LinkAccessSettings>(r, "Failed to save link access settings");
   },
 
   async clearCookies() {
     const r = await fetch(`${API_BASE}/api/v1/settings/link-access/cookies`, { method: "DELETE" });
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to clear cookies");
   },
 
   async getIngestSupport() {
     const r = await fetch(`${API_BASE}/api/v1/ingest/support`);
-    if (!r.ok) throw new Error("Failed to load ingest matrix");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to load ingest matrix");
   },
 
   async getDoctor(): Promise<DoctorReport> {
     const r = await fetch(`${API_BASE}/api/v1/doctor`);
-    if (!r.ok) throw new Error("Doctor check unavailable");
-    return r.json();
+    return parseJsonOrThrow<DoctorReport>(r, "Doctor check unavailable");
   },
 
   async listAgents() {
     const r = await fetch(`${API_BASE}/api/v1/agents`);
-    if (!r.ok) throw new Error("Failed to load connected agents");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to load connected agents");
   },
 
   async createAgentKey(name: string, scope = "read clip") {
@@ -375,22 +526,19 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, scope }),
     });
-    if (!r.ok) throw new Error("Failed to create agent key");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to create agent key");
   },
 
   async revokeAgent(id: string) {
     const r = await fetch(`${API_BASE}/api/v1/agents/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
-    if (!r.ok) throw new Error("Failed to revoke agent");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to revoke agent");
   },
 
   async getAgentLogs() {
     const r = await fetch(`${API_BASE}/api/v1/agents/logs`);
-    if (!r.ok) throw new Error("Failed to load agent logs");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to load agent logs");
   },
 
   async uploadTranscript(taskId: string, content: string, filename?: string) {
@@ -399,14 +547,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content, filename }),
     });
-    if (!r.ok) throw new Error((await r.json()).error || "Subtitle upload failed");
-    return r.json();
+    return parseJsonOrThrow(r, "Subtitle upload failed");
   },
 
   async listTemplates() {
     const r = await fetch(`${API_BASE}/api/v1/templates`);
-    if (!r.ok) throw new Error("Failed to load templates");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to load templates");
   },
 
   async saveTemplate(tpl: object) {
@@ -415,8 +561,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(tpl),
     });
-    if (!r.ok) throw new Error("Failed to save custom template");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to save custom template");
   },
 
   async extractTemplateLab(file: File, name: string, category = "Framely Signature") {
@@ -425,9 +570,7 @@ export const api = {
     fd.append("name", name);
     fd.append("category", category);
     const r = await fetch(`${API_BASE}/api/v1/templates/extract-lab`, { method: "POST", body: fd });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || "Template extraction failed");
-    return data;
+    return parseJsonOrThrow(r, "Template extraction failed");
   },
 
   async bulkEditTask(
@@ -445,9 +588,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || "Bulk edit failed");
-    return data;
+    return parseJsonOrThrow(r, "Bulk edit failed");
   },
 
   async undoClipEdit(taskId: string, clipId: string) {
@@ -455,9 +596,7 @@ export const api = {
       `${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/clips/${encodeURIComponent(clipId)}/undo-edit`,
       { method: "POST" }
     );
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || "Nothing to undo");
-    return data;
+    return parseJsonOrThrow(r, "Nothing to undo");
   },
 
   async previewClipFrame(
@@ -473,15 +612,15 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || "Preview frame failed");
-    return data as { data_url: string; template_id: string; intensity: string };
+    return parseJsonOrThrow<{ data_url: string; template_id: string; intensity: string }>(
+      r,
+      "Preview frame failed"
+    );
   },
 
   async listAiProviders() {
     const r = await fetch(`${API_BASE}/api/v1/ai/providers`);
-    if (!r.ok) throw new Error("Failed to load AI providers");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to load AI providers");
   },
 
   async saveAiProvider(payload: {
@@ -499,14 +638,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || "Failed to save provider");
-    return data;
+    return parseJsonOrThrow(r, "Failed to save provider");
   },
 
   async deleteAiProvider(id: string) {
     const r = await fetch(`${API_BASE}/api/v1/ai/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to delete provider");
   },
 
   async fetchAiModels(payload: { provider_id?: string; kind?: string; base_url?: string; api_key?: string }) {
@@ -515,9 +652,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || "Failed to fetch models");
-    return data;
+    return parseJsonOrThrow(r, "Failed to fetch models");
   },
 
   async testAiProvider(payload: { provider_id?: string; kind?: string; base_url?: string; api_key?: string; model?: string }) {
@@ -526,7 +661,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to test provider");
   },
 
   async saveAiSettings(payload: Record<string, unknown>) {
@@ -535,8 +670,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!r.ok) throw new Error("Failed to save AI settings");
-    return r.json();
+    return parseJsonOrThrow(r, "Failed to save AI settings");
   },
 
   async sendClipFeedback(taskId: string, clipId: string, thumb: 1 | -1, reason?: string) {
@@ -545,8 +679,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ thumb, reason }),
     });
-    if (!r.ok) throw new Error("Feedback failed");
-    return r.json();
+    return parseJsonOrThrow(r, "Feedback failed");
   },
 
   async storyEditClip(
@@ -559,14 +692,66 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || "Story edit failed");
-    return data;
+    return parseJsonOrThrow(r, "Story edit failed");
   },
 
   async showRelaxedClips(taskId: string) {
     const r = await fetch(`${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}/show-relaxed`, { method: "POST" });
-    if (!r.ok) throw new Error("Could not load relaxed candidates");
-    return r.json();
+    return parseJsonOrThrow(r, "Could not load relaxed candidates");
+  },
+
+  async getClipTimeline(clipId: string) {
+    const r = await fetch(`${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline`);
+    return parseJsonOrThrow(r, "Failed to load clip timeline");
+  },
+
+  async applyTimelineOps(
+    clipId: string,
+    payload: { expected_revision?: number; label?: string; ops: unknown[] }
+  ) {
+    const r = await fetch(`${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/ops`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonBody(r, "Failed to apply timeline ops");
+    if (r.status === 409) {
+      const err = new Error(data.error || "Revision conflict") as Error & {
+        status?: number;
+        currentRevision?: number;
+        serverTimeline?: unknown;
+      };
+      err.status = 409;
+      err.currentRevision = data.current_revision;
+      err.serverTimeline = data.timeline;
+      throw err;
+    }
+    if (!r.ok) throw new Error(extractApiError(data, "Failed to apply timeline ops", r.statusText));
+    return data;
+  },
+
+  async listTimelineRevisions(clipId: string) {
+    const r = await fetch(`${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/revisions`);
+    return parseJsonOrThrow(r, "Failed to load timeline revisions");
+  },
+
+  async restoreTimelineRevision(clipId: string, rev: number) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/restore/${rev}`,
+      { method: "POST" }
+    );
+    return parseJsonOrThrow(r, "Failed to restore revision");
+  },
+
+  async regenerateTimelineAi(clipId: string, resetAll = false) {
+    const r = await fetch(
+      `${API_BASE}/api/v1/clips/${encodeURIComponent(clipId)}/timeline/regenerate`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reset_all: resetAll }),
+      }
+    );
+    return parseJsonOrThrow(r, "Failed to regenerate timeline");
   },
 };

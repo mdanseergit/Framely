@@ -1,5 +1,5 @@
 # Multi-stage Rust build
-FROM rust:1.83-slim AS builder
+FROM rust:1-slim-bookworm AS builder
 
 ARG INSTALL_VOSK=1
 ENV VOSK_VERSION=0.3.45
@@ -25,10 +25,14 @@ RUN mkdir -p /build/models && \
 
 ENV VOSK_LIB_DIR=/build/models/vosk-linux-x86_64-0.3.45
 
-# Build API with local Vosk (when enabled) + Whisper STT enabled, and standalone worker
-RUN if [ "$INSTALL_VOSK" = "1" ]; then FEATURES="vosk,whisper"; else FEATURES="whisper"; fi && \
-    cargo build --release -p novaclip-api --features "$FEATURES" && \
-    cargo build --release -p novaclip-worker --no-default-features --features "$FEATURES"
+# Build API & standalone worker with local Vosk (optional) + faster-whisper sidecar in runtime image
+RUN if [ "$INSTALL_VOSK" = "1" ]; then \
+      cargo build --release -p novaclip-api --no-default-features --features vosk && \
+      cargo build --release -p novaclip-worker --no-default-features --features vosk; \
+    else \
+      cargo build --release -p novaclip-api --no-default-features && \
+      cargo build --release -p novaclip-worker --no-default-features; \
+    fi
 
 # API runtime (runs the full pipeline in-process, including Python AI reframe)
 FROM debian:bookworm-slim AS api
@@ -53,7 +57,7 @@ RUN apt-get update && apt-get install -y \
         edge-tts gtts \
         faster-whisper \
         numpy>=1.26 \
-        mediapipe==0.10.14 \
+        "mediapipe>=0.10.15,<0.11" \
         opencv-python>=4.10.0.84 \
         scenedetect>=0.6.4 \
         lap>=0.5.12
@@ -94,7 +98,7 @@ RUN apt-get update && apt-get install -y \
         edge-tts gtts \
         faster-whisper \
         numpy>=1.26 \
-        mediapipe==0.10.14 \
+        "mediapipe>=0.10.15,<0.11" \
         opencv-python>=4.10.0.84 \
         scenedetect>=0.6.4 \
         lap>=0.5.12

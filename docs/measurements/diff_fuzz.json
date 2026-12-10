@@ -1,0 +1,9 @@
+{
+  "measured_at": "2026-12-09T03:33:31.007Z",
+  "seeds": 2000,
+  "total_valid_ops": 109935,
+  "invalid_cases_matched": 10,
+  "max_initial_items": 60,
+  "elapsed_ms": 521457,
+  "mismatches": 0
+}

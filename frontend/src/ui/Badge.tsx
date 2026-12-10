@@ -26,6 +26,7 @@ export function Badge({ variant = "neutral", style, children, ...props }: BadgeP
         fontWeight: 700,
         textTransform: "uppercase",
         letterSpacing: "0.06em",
+        whiteSpace: "nowrap",
         border: "var(--fr-border-thin)",
         borderRadius: "var(--fr-radius)",
         ...STYLES[variant],
