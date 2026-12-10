@@ -949,8 +949,8 @@ impl YtDlpResolver {
             1080
         };
         let format_spec = format!(
-            "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
-            height, height
+            "bestvideo[height<={}][vcodec^=avc1][fps<=30]+bestaudio[ext=m4a]/bestvideo[height<={}][vcodec^=avc1]+bestaudio/bestvideo[height<={}]+bestaudio/best[height<={}]/best",
+            height, height, height, height
         );
 
         let mut args: Vec<String> = vec![

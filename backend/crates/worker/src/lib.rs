@@ -465,7 +465,6 @@ async fn process_standard_task(
     output_dir: &Path,
     task_id_str: &str,
 ) -> anyhow::Result<()> {
-    use futures::stream::{self, StreamExt};
     use pipeline::{
         analyze::{analyze_transcript_mapreduce, resolve_auto_clip_count},
         captions::fetch_and_validate_platform_captions,
@@ -595,12 +594,20 @@ async fn process_standard_task(
         link_opts.skip_probe_in_download = true;
     }
 
-    // STAGE 1B: Audio-only fallback when captions missed (10-20x smaller than full 1080p video)
+    // STAGE 1B: Audio-only fallback when captions missed; overlap full1080 prefetch when duration < 1800s
+    let mut prefetched_full_task: Option<tokio::task::JoinHandle<anyhow::Result<PathBuf>>> = None;
     let transcript = if let Some(tr) = transcript_opt {
         let sp_stt = rec.begin("transcribe");
         rec.end(sp_stt, 0, tr.words.len() as u64, "skipped_captions_hit");
         tr
     } else {
+        if local_source_path.is_none() && probed_duration > 0.0 && probed_duration < 1800.0 {
+            let pf_url = cfg.url.clone();
+            let pf_opts = link_opts.clone();
+            prefetched_full_task = Some(tokio::spawn(async move {
+                pipeline::download::download_full_cached(&pf_url, &pf_opts).await
+            }));
+        }
         let sp_aud_dl = rec.begin("audio_download");
         let wav_path = if let Some(ref p) = local_source_path {
             extract_audio(p, &cfg.temp_dir).await.map_err(|e| {
@@ -926,14 +933,23 @@ async fn process_standard_task(
     let (merged_ranges, covered_ratio) =
         merge_section_ranges(&clip_windows, duration, 7.5, adaptive_gap);
 
+    let use_sections = !merged_ranges.is_empty()
+        && covered_ratio <= 0.35
+        && duration >= 1800.0
+        && merged_ranges.len() <= 5
+        && prefetched_full_task.is_none();
     emit_progress(
         db,
         task_id_str,
         48,
-        &format!(
-            "Fetching video sections ({:.0}% of duration)...",
-            covered_ratio * 100.0
-        ),
+        &if use_sections {
+            format!(
+                "Fetching video sections ({:.0}% of duration)...",
+                covered_ratio * 100.0
+            )
+        } else {
+            "Downloading cached source video...".to_string()
+        },
         "processing",
     )
     .await;
@@ -946,6 +962,26 @@ async fn process_standard_task(
             path: local_p.clone(),
             local_offset: 0.0,
         }]
+    } else if let Some(pf_handle) = prefetched_full_task.take() {
+        match pf_handle.await {
+            Ok(Ok(full_p)) => vec![SectionSource {
+                range_start: 0.0,
+                range_end: duration.max(1.0),
+                path: full_p,
+                local_offset: 0.0,
+            }],
+            _ => {
+                acquire_clip_sources(
+                    &cfg.url,
+                    &merged_ranges,
+                    covered_ratio,
+                    duration,
+                    &link_opts,
+                    scheduler.profile.download_concurrency,
+                )
+                .await?
+            }
+        }
     } else {
         acquire_clip_sources(
             &cfg.url,
@@ -1037,151 +1073,10 @@ async fn process_standard_task(
         draft_jobs.push((idx, cid, bp, src, clip_words));
     }
 
-    // STAGE 4A: Fast Parallel Draft Pass (`540x960` ultrafast) -> clips appear in UI immediately as each finishes!
+    // STAGE 4: Unified Draft-Priority Streaming Worker Pool (no idle barrier between Drafts and Finals)
     let total_clips = draft_jobs.len();
     let temp_render_dir = PathBuf::from(&cfg.temp_dir).join("dag_render");
     tokio::fs::create_dir_all(&temp_render_dir).await.ok();
-
-    let sp_draft = rec.begin("draft_render");
-    let draft_done = Arc::new(Mutex::new(0usize));
-    let mut draft_records = Vec::with_capacity(total_clips);
-
-    let draft_stream = stream::iter(draft_jobs.clone())
-        .map(|(idx, clip_id, bp, src, clip_words)| {
-            let words = clip_words;
-            let db = db.clone();
-            let out_dir = output_dir.to_path_buf();
-            let tmp_dir = temp_render_dir.clone();
-            let task_str = task_id_str.to_string();
-            let ratio = cfg.aspect_ratio.clone();
-            let layout = cfg.reframe_layout.clone();
-            let tpl = cfg.caption_template.clone();
-            let font_fam = cfg.font_family.clone();
-            let font_sz = cfg.font_size;
-            let done_ctr = Arc::clone(&draft_done);
-            let sem = Arc::clone(&scheduler.render_sem);
-            let threads = scheduler.profile.ffmpeg_threads_per_job;
-
-            async move {
-                let _permit = sem.acquire_owned().await.ok();
-                let s = bp.src_start;
-                let e = bp.src_end;
-                let title = bp.title.clone();
-                let opts = ShortsRenderOptions {
-                    clip_id: clip_id.clone(),
-                    task_id: task_str.clone(),
-                    start: s,
-                    end: e,
-                    title: title.clone(),
-                    score: bp.scores.overall,
-                    clip_order: idx + 1,
-                    ratio,
-                    layout: if layout == "auto" { "full".into() } else { layout },
-                    caption_style: tpl.clone(),
-                    font_family: font_fam,
-                    font_size: font_sz,
-                    hook_text: Some(bp.hook.text.clone()),
-                    trim_silences: false,
-                    denoise_audio: false,
-                    watermark_path: cfg.watermark_path.as_ref().map(PathBuf::from),
-                    segments: None,
-                };
-                let pass = FastPassConfig {
-                    draft: true,
-                    local_offset: src.local_offset,
-                    encoder: "libx264".into(),
-                    threads,
-                    run_qa: false,
-                    zoom_punch: false,
-                    fade_transitions: false,
-                    progress_bar: false,
-                    color_grade: "clean".into(),
-                    edit_plan: None,
-                };
-                let (draft_mp4, _) = render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &words, &opts, &pass).await?;
-                let fname = draft_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
-                let dur = (e - s).max(1.0);
-                let bp_json = serde_json::to_string(&bp).ok();
-                let flaws_json = serde_json::to_string(&bp.fatal_flaws).unwrap_or_else(|_| "[]".into());
-                sqlx::query(
-                    r#"INSERT INTO generated_clips
-                        (id, task_id, clip_order, filename, file_path, start_time, end_time, duration,
-                         transcript_text, relevance_score, virality_score, hook_score, engagement_score,
-                         value_score, shareability_score, hook_type, hook_title, reasoning,
-                         render_status, draft_file_path, template_id, qa_passed,
-                         blueprint_json, why_it_works, hook_technique, outro_type, sentence_start_id, sentence_end_id, critic_passed, fatal_flaws_json)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
-                )
-                .bind(&clip_id)
-                .bind(&task_str)
-                .bind(idx as i32)
-                .bind(&fname)
-                .bind(draft_mp4.to_str().unwrap_or_default())
-                .bind(&bp.start_time)
-                .bind(&bp.end_time)
-                .bind(dur)
-                .bind(&bp.transcript_text)
-                .bind((bp.scores.overall as f64) / 100.0)
-                .bind(bp.scores.overall)
-                .bind(bp.scores.hook / 4)
-                .bind(bp.scores.emotion / 4)
-                .bind(bp.scores.arc_completeness / 4)
-                .bind(bp.scores.shareability / 4)
-                .bind(&bp.hook.technique)
-                .bind(&bp.hook.text)
-                .bind(&bp.why_it_works)
-                .bind("draft")
-                .bind(draft_mp4.to_str().unwrap_or_default())
-                .bind(&tpl)
-                .bind(0i64)
-                .bind(&bp_json)
-                .bind(&bp.why_it_works)
-                .bind(&bp.hook.technique)
-                .bind(&bp.outro.outro_type)
-                .bind(&bp.sentence_start_id)
-                .bind(&bp.sentence_end_id)
-                .bind(if bp.critic_passed { 1i64 } else { 0i64 })
-                .bind(&flaws_json)
-                .execute(&db)
-                .await?;
-
-                let mut guard = done_ctr.lock().await;
-                *guard += 1;
-                let done_n = *guard;
-                let pct = 52 + ((done_n * 20) / total_clips.max(1)) as i32;
-                emit_progress(&db, &task_str, pct, &format!("Preview draft {}/{} ready", done_n, total_clips), "processing").await;
-                Ok::<(usize, String, PathBuf), anyhow::Error>((idx, clip_id, draft_mp4))
-            }
-        })
-        .buffer_unordered(scheduler.profile.optimal_render_concurrency.clamp(1, 4))
-        .collect::<Vec<_>>()
-        .await;
-
-    let mut draft_bytes = 0u64;
-    for res in draft_stream {
-        if let Ok((idx, cid, dp)) = res {
-            draft_bytes += std::fs::metadata(&dp).map(|m| m.len()).unwrap_or(0);
-            draft_records.push((idx, cid, dp));
-        }
-    }
-    rec.end(
-        sp_draft,
-        draft_bytes,
-        (total_clips * 900) as u64,
-        &format!("{}_drafts", draft_records.len()),
-    );
-
-    if check_cancelled(db, task_id_str).await {
-        return Ok(());
-    }
-    if probed_duration > 0.0 {
-        link_opts.skip_probe_in_download = true;
-    }
-
-    // STAGE 4B: Parallel Full-Quality 1080x1920 Single-Pass Finals + QA Gate
-    let sp_final = rec.begin("final_render");
-    let eta_shared = Arc::new(Mutex::new(eta_tracker));
-    let final_done = Arc::new(Mutex::new(0usize));
 
     let task_meta: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT template_id, intensity FROM tasks WHERE id = ?")
@@ -1198,142 +1093,382 @@ async fn process_standard_task(
         .and_then(|r| r.1.clone())
         .unwrap_or_else(|| "balanced".into());
 
-    let final_stream = stream::iter(draft_jobs)
-        .map(|(idx, clip_id, bp, src, clip_words)| {
-            let words = clip_words;
-            let db = db.clone();
-            let out_dir = output_dir.to_path_buf();
-            let tmp_dir = temp_render_dir.clone();
-            let task_str = task_id_str.to_string();
-            let ratio = cfg.aspect_ratio.clone();
-            let layout = cfg.reframe_layout.clone();
-            let tpl = task_tpl_id.clone().unwrap_or_else(|| cfg.caption_template.clone());
-            let intensity = task_intensity.clone();
-            let font_fam = cfg.font_family.clone();
-            let font_sz = cfg.font_size;
-            let done_ctr = Arc::clone(&final_done);
-            let eta_mtx = Arc::clone(&eta_shared);
-            let sem = Arc::clone(&scheduler.render_sem);
-            let encoder = scheduler.profile.selected_encoder.clone();
-            let threads = scheduler.profile.ffmpeg_threads_per_job;
+    let mut sp_draft_opt = Some(rec.begin("draft_render"));
+    let mut sp_final_opt = None;
+    let draft_done = Arc::new(Mutex::new(0usize));
+    let final_done = Arc::new(Mutex::new(0usize));
+    let eta_shared = Arc::new(Mutex::new(eta_tracker));
 
-            async move {
-                let _permit = sem.acquire_owned().await.ok();
-                let c_t0 = std::time::Instant::now();
-                let s = bp.src_start;
-                let e = bp.src_end;
-                let title = bp.title.clone();
-                let tpl_def = pipeline::templates::resolve_template_with_intensity(&tpl, &intensity);
-                let plan = pipeline::templates::EditPlan {
-                    template_id: tpl_def.id.clone(),
-                    intensity: intensity.clone(),
-                    hook_text: Some(bp.hook.text.clone()),
-                    lower_third_name: None,
-                    emphasis_words: Vec::new(),
-                    zoom_cues: Vec::new(),
-                    sfx_cues: Vec::new(),
-                    broll_queries: Vec::new(),
-                    music_mood: Some(tpl_def.music_mood.clone()),
-                    transition: if tpl_def.fade_transitions { Some("fade".into()) } else { None },
-                    color_grade: Some(tpl_def.color_grade.clone()),
-                    profanity_mask: false,
-                    trim_silences: tpl_def.trim_silences,
-                    auto_emoji: false,
-                    progress_bar: Some(tpl_def.progress_bar),
-                };
-                let plan_json = serde_json::to_string(&plan).ok();
-                let opts = ShortsRenderOptions {
-                    clip_id: clip_id.clone(),
-                    task_id: task_str.clone(),
-                    start: s,
-                    end: e,
-                    title,
-                    score: bp.scores.overall,
-                    clip_order: idx + 1,
-                    ratio,
-                    layout: if layout == "auto" { tpl_def.default_layout.clone() } else { layout },
-                    caption_style: tpl_def.id.clone(),
-                    font_family: font_fam,
-                    font_size: font_sz,
-                    hook_text: Some(bp.hook.text.clone()),
-                    trim_silences: tpl_def.trim_silences,
-                    denoise_audio: true,
-                    watermark_path: cfg.watermark_path.as_ref().map(PathBuf::from),
-                    segments: None,
-                };
-                let pass = FastPassConfig {
-                    draft: false,
-                    local_offset: src.local_offset,
-                    encoder,
-                    threads,
-                    run_qa: true,
-                    zoom_punch: tpl_def.zoom_punch,
-                    fade_transitions: tpl_def.fade_transitions,
-                    progress_bar: tpl_def.progress_bar,
-                    color_grade: tpl_def.color_grade.clone(),
-                    edit_plan: Some(plan),
-                };
-                let (final_mp4, qa_opt) = render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &words, &opts, &pass).await?;
-                let qa_ok = qa_opt.as_ref().map(|q| q.passed).unwrap_or(true);
-                let fname = final_mp4.file_name().unwrap_or_default().to_string_lossy().to_string();
+    type DraftJobItem = (
+        usize,
+        String,
+        ShortBlueprint,
+        SectionSource,
+        Vec<DeepgramWord>,
+    );
+    enum Stage4Outcome {
+        Draft(anyhow::Result<(DraftJobItem, PathBuf)>),
+        Final(anyhow::Result<PathBuf>),
+    }
 
-                sqlx::query(
-                    "UPDATE generated_clips SET file_path = ?, filename = ?, render_status = 'final', template_id = ?, edit_plan_json = ?, qa_passed = ?, updated_at = datetime('now') WHERE id = ?",
-                )
-                .bind(final_mp4.to_str().unwrap_or_default())
-                .bind(&fname)
-                .bind(&tpl_def.id)
-                .bind(&plan_json)
-                .bind(if qa_ok { 1i64 } else { 0i64 })
-                .bind(&clip_id)
-                .execute(&db)
-                .await?;
+    let make_draft_fut = |item: DraftJobItem| {
+        let (idx, clip_id, bp, src, clip_words) = item.clone();
+        let db = db.clone();
+        let out_dir = output_dir.to_path_buf();
+        let tmp_dir = temp_render_dir.clone();
+        let task_str = task_id_str.to_string();
+        let ratio = cfg.aspect_ratio.clone();
+        let layout = cfg.reframe_layout.clone();
+        let tpl = cfg.caption_template.clone();
+        let font_fam = cfg.font_family.clone();
+        let font_sz = cfg.font_size;
+        let done_ctr = Arc::clone(&draft_done);
+        let sem = Arc::clone(&scheduler.render_sem);
+        let threads = scheduler.profile.ffmpeg_threads_per_job;
+        let wm = cfg.watermark_path.as_ref().map(PathBuf::from);
 
-                let mut guard = done_ctr.lock().await;
-                *guard += 1;
-                let done_n = *guard;
-                let pct = 72 + ((done_n * 27) / total_clips.max(1)) as i32;
-                let mut eta_g = eta_mtx.lock().await;
-                eta_g.observe_clip_done(c_t0.elapsed().as_secs_f64());
-                let snap = eta_g.update(pct, total_clips.saturating_sub(done_n));
-                sqlx::query("UPDATE tasks SET eta_low_seconds = ?, eta_high_seconds = ? WHERE id = ?")
-                    .bind(snap.low_seconds)
-                    .bind(snap.high_seconds)
-                    .bind(&task_str)
-                    .execute(&db)
-                    .await
-                    .ok();
+        Box::pin(async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let s = bp.src_start;
+            let e = bp.src_end;
+            let title = bp.title.clone();
+            let opts = ShortsRenderOptions {
+                clip_id: clip_id.clone(),
+                task_id: task_str.clone(),
+                start: s,
+                end: e,
+                title,
+                score: bp.scores.overall,
+                clip_order: idx + 1,
+                ratio,
+                layout: if layout == "auto" {
+                    "full".into()
+                } else {
+                    layout
+                },
+                caption_style: tpl.clone(),
+                font_family: font_fam,
+                font_size: font_sz,
+                hook_text: Some(bp.hook.text.clone()),
+                trim_silences: false,
+                denoise_audio: false,
+                watermark_path: wm,
+                segments: None,
+            };
+            let pass = FastPassConfig {
+                draft: true,
+                local_offset: src.local_offset,
+                encoder: "libx264".into(),
+                threads,
+                run_qa: false,
+                zoom_punch: false,
+                fade_transitions: false,
+                progress_bar: false,
+                color_grade: "clean".into(),
+                edit_plan: None,
+            };
+            let (draft_mp4, _) =
+                render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &clip_words, &opts, &pass)
+                    .await?;
+            let fname = draft_mp4
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let dur = (e - s).max(1.0);
+            let bp_json = serde_json::to_string(&bp).ok();
+            let flaws_json = serde_json::to_string(&bp.fatal_flaws).unwrap_or_else(|_| "[]".into());
+            sqlx::query(
+                r#"INSERT INTO generated_clips
+                    (id, task_id, clip_order, filename, file_path, start_time, end_time, duration,
+                     transcript_text, relevance_score, virality_score, hook_score, engagement_score,
+                     value_score, shareability_score, hook_type, hook_title, reasoning,
+                     render_status, draft_file_path, template_id, qa_passed,
+                     blueprint_json, why_it_works, hook_technique, outro_type, sentence_start_id, sentence_end_id, critic_passed, fatal_flaws_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
+            )
+            .bind(&clip_id)
+            .bind(&task_str)
+            .bind(idx as i32)
+            .bind(&fname)
+            .bind(draft_mp4.to_str().unwrap_or_default())
+            .bind(&bp.start_time)
+            .bind(&bp.end_time)
+            .bind(dur)
+            .bind(&bp.transcript_text)
+            .bind((bp.scores.overall as f64) / 100.0)
+            .bind(bp.scores.overall)
+            .bind(bp.scores.hook / 4)
+            .bind(bp.scores.emotion / 4)
+            .bind(bp.scores.arc_completeness / 4)
+            .bind(bp.scores.shareability / 4)
+            .bind(&bp.hook.technique)
+            .bind(&bp.hook.text)
+            .bind(&bp.why_it_works)
+            .bind("draft")
+            .bind(draft_mp4.to_str().unwrap_or_default())
+            .bind(&tpl)
+            .bind(0i64)
+            .bind(&bp_json)
+            .bind(&bp.why_it_works)
+            .bind(&bp.hook.technique)
+            .bind(&bp.outro.outro_type)
+            .bind(&bp.sentence_start_id)
+            .bind(&bp.sentence_end_id)
+            .bind(if bp.critic_passed { 1i64 } else { 0i64 })
+            .bind(&flaws_json)
+            .execute(&db)
+            .await?;
 
-                emit_progress(&db, &task_str, pct, &format!("Final HD clip {}/{} ready ({})", done_n, total_clips, format_eta_text(&snap)), "processing").await;
-                Ok::<PathBuf, anyhow::Error>(final_mp4)
-            }
+            let mut guard = done_ctr.lock().await;
+            *guard += 1;
+            let done_n = *guard;
+            let pct = 52 + ((done_n * 20) / total_clips.max(1)) as i32;
+            emit_progress(
+                &db,
+                &task_str,
+                pct,
+                &format!("Preview draft {}/{} ready", done_n, total_clips),
+                "processing",
+            )
+            .await;
+            Ok::<(DraftJobItem, PathBuf), anyhow::Error>((item, draft_mp4))
         })
-        .buffer_unordered(scheduler.profile.optimal_render_concurrency.clamp(1, 4))
-        .collect::<Vec<_>>()
-        .await;
+    };
 
+    let make_final_fut = |item: DraftJobItem| {
+        let (idx, clip_id, bp, src, clip_words) = item;
+        let db = db.clone();
+        let out_dir = output_dir.to_path_buf();
+        let tmp_dir = temp_render_dir.clone();
+        let task_str = task_id_str.to_string();
+        let ratio = cfg.aspect_ratio.clone();
+        let layout = cfg.reframe_layout.clone();
+        let tpl = task_tpl_id
+            .clone()
+            .unwrap_or_else(|| cfg.caption_template.clone());
+        let intensity = task_intensity.clone();
+        let font_fam = cfg.font_family.clone();
+        let font_sz = cfg.font_size;
+        let done_ctr = Arc::clone(&final_done);
+        let eta_mtx = Arc::clone(&eta_shared);
+        let sem = Arc::clone(&scheduler.render_sem);
+        let encoder = scheduler.profile.selected_encoder.clone();
+        let threads = scheduler.profile.ffmpeg_threads_per_job;
+        let wm = cfg.watermark_path.as_ref().map(PathBuf::from);
+
+        Box::pin(async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let c_t0 = std::time::Instant::now();
+            let s = bp.src_start;
+            let e = bp.src_end;
+            let title = bp.title.clone();
+            let tpl_def = pipeline::templates::resolve_template_with_intensity(&tpl, &intensity);
+            let plan = pipeline::templates::EditPlan {
+                template_id: tpl_def.id.clone(),
+                intensity: intensity.clone(),
+                hook_text: Some(bp.hook.text.clone()),
+                lower_third_name: None,
+                emphasis_words: Vec::new(),
+                zoom_cues: Vec::new(),
+                sfx_cues: Vec::new(),
+                broll_queries: Vec::new(),
+                music_mood: Some(tpl_def.music_mood.clone()),
+                transition: if tpl_def.fade_transitions {
+                    Some("fade".into())
+                } else {
+                    None
+                },
+                color_grade: Some(tpl_def.color_grade.clone()),
+                profanity_mask: false,
+                trim_silences: tpl_def.trim_silences,
+                auto_emoji: false,
+                progress_bar: Some(tpl_def.progress_bar),
+            };
+            let plan_json = serde_json::to_string(&plan).ok();
+            let opts = ShortsRenderOptions {
+                clip_id: clip_id.clone(),
+                task_id: task_str.clone(),
+                start: s,
+                end: e,
+                title,
+                score: bp.scores.overall,
+                clip_order: idx + 1,
+                ratio,
+                layout: if layout == "auto" {
+                    tpl_def.default_layout.clone()
+                } else {
+                    layout
+                },
+                caption_style: tpl_def.id.clone(),
+                font_family: font_fam,
+                font_size: font_sz,
+                hook_text: Some(bp.hook.text.clone()),
+                trim_silences: tpl_def.trim_silences,
+                denoise_audio: false,
+                watermark_path: wm,
+                segments: None,
+            };
+            let pass = FastPassConfig {
+                draft: false,
+                local_offset: src.local_offset,
+                encoder,
+                threads,
+                run_qa: true,
+                zoom_punch: tpl_def.zoom_punch,
+                fade_transitions: tpl_def.fade_transitions,
+                progress_bar: tpl_def.progress_bar,
+                color_grade: tpl_def.color_grade.clone(),
+                edit_plan: Some(plan),
+            };
+            let (final_mp4, qa_opt) =
+                render_single_pass_clip(&src.path, &out_dir, &tmp_dir, &clip_words, &opts, &pass)
+                    .await?;
+            let qa_ok = qa_opt.as_ref().map(|q| q.passed).unwrap_or(true);
+            let fname = final_mp4
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+
+            sqlx::query(
+                "UPDATE generated_clips SET file_path = ?, filename = ?, render_status = 'final', template_id = ?, edit_plan_json = ?, qa_passed = ?, updated_at = datetime('now') WHERE id = ?",
+            )
+            .bind(final_mp4.to_str().unwrap_or_default())
+            .bind(&fname)
+            .bind(&tpl_def.id)
+            .bind(&plan_json)
+            .bind(if qa_ok { 1i64 } else { 0i64 })
+            .bind(&clip_id)
+            .execute(&db)
+            .await?;
+
+            let mut guard = done_ctr.lock().await;
+            *guard += 1;
+            let done_n = *guard;
+            let pct = 72 + ((done_n * 27) / total_clips.max(1)) as i32;
+            let mut eta_g = eta_mtx.lock().await;
+            eta_g.observe_clip_done(c_t0.elapsed().as_secs_f64());
+            let snap = eta_g.update(pct, total_clips.saturating_sub(done_n));
+            sqlx::query("UPDATE tasks SET eta_low_seconds = ?, eta_high_seconds = ? WHERE id = ?")
+                .bind(snap.low_seconds)
+                .bind(snap.high_seconds)
+                .bind(&task_str)
+                .execute(&db)
+                .await
+                .ok();
+
+            emit_progress(
+                &db,
+                &task_str,
+                pct,
+                &format!(
+                    "Final HD clip {}/{} ready ({})",
+                    done_n,
+                    total_clips,
+                    format_eta_text(&snap)
+                ),
+                "processing",
+            )
+            .await;
+            Ok::<PathBuf, anyhow::Error>(final_mp4)
+        })
+    };
+
+    let render_conc = scheduler.profile.optimal_render_concurrency.clamp(1, 4);
+    let mut draft_queue: std::collections::VecDeque<DraftJobItem> =
+        draft_jobs.into_iter().collect();
+    let mut final_queue: std::collections::VecDeque<DraftJobItem> =
+        std::collections::VecDeque::with_capacity(total_clips);
+    let mut active_futs: futures::stream::FuturesUnordered<
+        std::pin::Pin<Box<dyn std::future::Future<Output = Stage4Outcome> + Send>>,
+    > = futures::stream::FuturesUnordered::new();
+
+    let mut drafts_in_flight = 0usize;
+    for _ in 0..render_conc {
+        if let Some(item) = draft_queue.pop_front() {
+            let fut = make_draft_fut(item);
+            active_futs.push(Box::pin(async move { Stage4Outcome::Draft(fut.await) }));
+            drafts_in_flight += 1;
+        }
+    }
+
+    let mut draft_bytes = 0u64;
+    let mut draft_ok_count = 0usize;
     let mut final_bytes = 0u64;
     let mut final_ok_count = 0usize;
-    for res in final_stream {
-        match res {
-            Ok(fp) => {
+
+    while let Some(outcome) = futures::stream::StreamExt::next(&mut active_futs).await {
+        match outcome {
+            Stage4Outcome::Draft(Ok((item, dp))) => {
+                drafts_in_flight = drafts_in_flight.saturating_sub(1);
+                draft_bytes += std::fs::metadata(&dp).map(|m| m.len()).unwrap_or(0);
+                draft_ok_count += 1;
+                final_queue.push_back(item);
+            }
+            Stage4Outcome::Draft(Err(e)) => {
+                drafts_in_flight = drafts_in_flight.saturating_sub(1);
+                warn!("Draft render failed for clip: {}", e);
+            }
+            Stage4Outcome::Final(Ok(fp)) => {
                 final_bytes += std::fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
                 final_ok_count += 1;
             }
-            Err(e) => {
+            Stage4Outcome::Final(Err(e)) => {
                 warn!("Final HD render failed for clip: {}", e);
             }
         }
+
+        if sp_draft_opt.is_some() && draft_queue.is_empty() && drafts_in_flight == 0 {
+            if let Some(sp_draft) = sp_draft_opt.take() {
+                rec.end(
+                    sp_draft,
+                    draft_bytes,
+                    (total_clips * 900) as u64,
+                    &format!("{}_drafts", draft_ok_count),
+                );
+            }
+            if check_cancelled(db, task_id_str).await {
+                return Ok(());
+            }
+        }
+
+        while active_futs.len() < render_conc {
+            if let Some(item) = draft_queue.pop_front() {
+                let fut = make_draft_fut(item);
+                active_futs.push(Box::pin(async move { Stage4Outcome::Draft(fut.await) }));
+                drafts_in_flight += 1;
+            } else if let Some(item) = final_queue.pop_front() {
+                if sp_final_opt.is_none() {
+                    sp_final_opt = Some(rec.begin("final_render"));
+                }
+                let fut = make_final_fut(item);
+                active_futs.push(Box::pin(async move { Stage4Outcome::Final(fut.await) }));
+            } else {
+                break;
+            }
+        }
     }
-    rec.end(
-        sp_final,
-        final_bytes,
-        (final_ok_count * 900) as u64,
-        &format!(
-            "{}_finals_{}",
-            final_ok_count, scheduler.profile.selected_encoder
-        ),
-    );
+
+    if let Some(sp_draft) = sp_draft_opt.take() {
+        rec.end(
+            sp_draft,
+            draft_bytes,
+            (total_clips * 900) as u64,
+            &format!("{}_drafts", draft_ok_count),
+        );
+    }
+    if let Some(sp_final) = sp_final_opt {
+        rec.end(
+            sp_final,
+            final_bytes,
+            (final_ok_count * 900) as u64,
+            &format!(
+                "{}_finals_{}",
+                final_ok_count, scheduler.profile.selected_encoder
+            ),
+        );
+    }
 
     let total_wall_s = rec.pipeline_start.elapsed().as_secs_f64().max(0.1);
     let init_mid_s = eta_shared.lock().await.initial_est.initial_mid_seconds as f64;

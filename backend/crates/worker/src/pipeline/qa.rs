@@ -63,7 +63,53 @@ pub async fn measure_loudness_lufs(clip_path: &Path) -> Option<f64> {
     json["input_i"].as_str()?.trim().parse::<f64>().ok()
 }
 
+/// Measure black frames, freeze frames, and integrated loudness (LUFS) in one single-pass FFmpeg run.
+async fn analyze_black_freeze_and_loudness(clip_path: &Path) -> ((usize, usize), Option<f64>) {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        tokio::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "2",
+                "-i",
+                clip_path.to_str().unwrap_or_default(),
+                "-vf",
+                "blackdetect=d=0.5:pix_th=0.10,freezedetect=n=0.003:d=1.5",
+                "-af",
+                "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output(),
+    )
+    .await;
+
+    let mut black = 0usize;
+    let mut freeze = 0usize;
+    let mut lufs = None;
+    if let Ok(Ok(o)) = out {
+        let s = String::from_utf8_lossy(&o.stderr);
+        black = s.matches("black_start:").count();
+        freeze = s.matches("freeze_start:").count();
+        if let (Some(sb), Some(eb)) = (s.rfind('{'), s.rfind('}')) {
+            if eb > sb {
+                if let Ok(v) = serde_json::from_str::<Value>(&s[sb..=eb]) {
+                    lufs = v["input_i"]
+                        .as_str()
+                        .and_then(|x| x.trim().parse::<f64>().ok());
+                }
+            }
+        }
+    }
+    ((black, freeze), lufs)
+}
+
 /// Check black frames and freeze frames on the rendered clip.
+#[allow(dead_code)]
 async fn detect_black_and_freeze(clip_path: &Path) -> (usize, usize) {
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(20),
@@ -136,6 +182,8 @@ pub async fn extract_review_thumbnails(
         let ok = tokio::process::Command::new("ffmpeg")
             .args([
                 "-y",
+                "-threads",
+                "1",
                 "-ss",
                 &format!("{:.2}", ts),
                 "-i",
@@ -250,9 +298,8 @@ pub async fn run_clip_qa_gate(
         })
         .unwrap_or(0.0);
 
-    let ((black_events, freeze_events), loudness_lufs, remux_ok, thumbnails) = tokio::join!(
-        detect_black_and_freeze(clip_path),
-        measure_loudness_lufs(clip_path),
+    let (((black_events, freeze_events), loudness_lufs), remux_ok, thumbnails) = tokio::join!(
+        analyze_black_freeze_and_loudness(clip_path),
         check_remux_ok(clip_path),
         extract_review_thumbnails(clip_path, dur, thumb_dir, clip_id),
     );

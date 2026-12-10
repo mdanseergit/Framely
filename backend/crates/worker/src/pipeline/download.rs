@@ -380,8 +380,8 @@ pub async fn acquire_clip_sources(
         1080
     };
     let fmt = format!(
-        "bestvideo[height<={}]+bestaudio/best[height<={}]/best",
-        h, h
+        "bestvideo[height<={}][vcodec^=avc1][fps<=30]+bestaudio[ext=m4a]/bestvideo[height<={}][vcodec^=avc1]+bestaudio/bestvideo[height<={}]+bestaudio/best[height<={}]/best",
+        h, h, h, h
     );
 
     info!(

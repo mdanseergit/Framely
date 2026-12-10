@@ -626,8 +626,13 @@ pub async fn render_single_pass_clip(
     };
 
     let run_encode = |encoder_name: &str| {
+        let f_threads = pass.threads.clamp(1, 3).to_string();
         let mut args = vec![
             "-y".to_string(),
+            "-filter_threads".into(),
+            f_threads.clone(),
+            "-filter_complex_threads".into(),
+            f_threads,
             "-ss".into(),
             format!("{:.3}", pre_seek),
             "-i".into(),
@@ -795,7 +800,7 @@ pub fn build_edit_vf_chain(
                     })
                     .collect();
                 vf_chain.push_str(&format!(
-                    ",scale=w='trunc(iw*if({}\\,1.08\\,1.0)/2)*2':h='trunc(ih*if({}\\,1.08\\,1.0)/2)*2':eval=frame,crop={}:{}",
+                    ",scale=w='trunc(iw*if({}\\,1.08\\,1.0)/2)*2':h='trunc(ih*if({}\\,1.08\\,1.0)/2)*2':eval=frame:flags=bilinear,crop={}:{}",
                     conds.join("+"),
                     conds.join("+"),
                     target_w,

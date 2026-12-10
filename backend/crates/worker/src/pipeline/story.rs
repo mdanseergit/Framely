@@ -633,7 +633,6 @@ pub struct BatchRefineRequest {
 }
 
 struct ExtractedSlice {
-    req: BatchRefineRequest,
     slice_abs_start: f64,
     slice_dur: f64,
     wav_path: PathBuf,
@@ -641,7 +640,7 @@ struct ExtractedSlice {
 }
 
 async fn extract_slice_and_silences(
-    req: BatchRefineRequest,
+    req: &BatchRefineRequest,
     temp_dir: &Path,
 ) -> Option<ExtractedSlice> {
     let pad_before = 4.0;
@@ -656,6 +655,8 @@ async fn extract_slice_and_silences(
     let extract = tokio::process::Command::new("ffmpeg")
         .args([
             "-y",
+            "-threads",
+            "1",
             "-ss",
             &format!("{:.3}", local_ss),
             "-t",
@@ -663,6 +664,8 @@ async fn extract_slice_and_silences(
             "-i",
             req.media_path.to_str().unwrap_or_default(),
             "-vn",
+            "-sn",
+            "-dn",
             "-acodec",
             "pcm_s16le",
             "-ar",
@@ -697,7 +700,6 @@ async fn extract_slice_and_silences(
         .collect();
 
     Some(ExtractedSlice {
-        req,
         slice_abs_start,
         slice_dur,
         wav_path,
@@ -759,12 +761,15 @@ pub async fn refine_clips_batch_on_audio(
     use futures::stream::{self, StreamExt};
     tokio::fs::create_dir_all(temp_dir).await.ok();
 
+    let extract_conc = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(4, 8))
+        .unwrap_or(4);
     let extracted: Vec<(BatchRefineRequest, Option<ExtractedSlice>)> = stream::iter(requests)
         .map(|req| async move {
-            let ex = extract_slice_and_silences(req.clone(), temp_dir).await;
+            let ex = extract_slice_and_silences(&req, temp_dir).await;
             (req, ex)
         })
-        .buffer_unordered(4)
+        .buffer_unordered(extract_conc)
         .collect()
         .await;
 
@@ -834,7 +839,7 @@ pub async fn refine_clip_boundaries_on_audio(
         proposed_start,
         proposed_end,
     };
-    if let Some(ex) = extract_slice_and_silences(req, temp_dir).await {
+    if let Some(ex) = extract_slice_and_silences(&req, temp_dir).await {
         let words = transcribe_with_faster_whisper(&ex.wav_path, "base", language)
             .await
             .map(|tr| tr.words)
